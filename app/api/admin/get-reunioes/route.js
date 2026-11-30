@@ -29,7 +29,7 @@ export async function GET(request) {
           ON legacy.data = d.data_reuniao AND legacy.tipo = 'Meio de Semana'
       ) d ON d.calendario_id = r.id
       LEFT JOIN LATERAL (
-        SELECT COALESCE(jsonb_agg(jsonb_build_object('nome_parte', a.nome_parte,
+        SELECT COALESCE(jsonb_agg(jsonb_build_object('id', a.id, 'nome_parte', a.nome_parte,
             'nome_completo', p.nome_completo) ORDER BY a.id), '[]'::jsonb) AS designacoes
         FROM designacoes_reuniao a JOIN publicadores p ON p.id = a.publicador_id
         WHERE a.reuniao_id = r.id OR (a.reuniao_id IS NULL

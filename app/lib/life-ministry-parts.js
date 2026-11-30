@@ -40,8 +40,7 @@ export function getPartTitles(schedule, shorten = true) {
     return titles;
 }
 
-export function reconstructLifeMinistryAssignments(schedule, rows) {
-    const assignments = {};
+export function matchLifeMinistrySlots(schedule, rows) {
     const byTitle = new Map();
     const titles = getPartTitles(schedule);
     // Both title formats occur in saved records. Preserve slot order for students and assistants.
@@ -53,14 +52,37 @@ export function reconstructLifeMinistryAssignments(schedule, rows) {
         }
     }
     const external = schedule.participantes_externos || [];
-    for (const participant of external) {
-        if (Object.hasOwn(titles, participant.parte_id)) assignments[participant.parte_id] = participant.nome_completo;
-    }
+    const occupied = new Set(external.filter(person => Object.hasOwn(titles, person.parte_id)).map(person => person.parte_id));
+    const matches = new Map();
     for (const row of rows) {
+        const slot = schedule.designacoes_slots?.[row.id];
+        if (slot && Object.hasOwn(titles, slot)) {
+            occupied.add(slot);
+            matches.set(slot, row);
+        }
+    }
+    const explicitRows = new Set(matches.values());
+    for (const row of rows) {
+        if (explicitRows.has(row)) continue;
         if (external.some(p => p.nome_parte === row.nome_parte && p.nome_completo === row.nome_completo)) continue;
         const keys = byTitle.get(normalizePartTitle(row.nome_parte)) || byTitle.get(normalizePartTitle(truncatePartTitle(row.nome_parte))) || [];
-        const key = keys.find(candidate => !Object.hasOwn(assignments, candidate));
-        if (key) assignments[key] = row.nome_chamado?.trim() || row.nome_completo;
+        const key = keys.find(candidate => !occupied.has(candidate));
+        if (key) {
+            occupied.add(key);
+            matches.set(key, row);
+        }
+    }
+    return matches;
+}
+
+export function reconstructLifeMinistryAssignments(schedule, rows) {
+    const assignments = {};
+    const titles = getPartTitles(schedule);
+    for (const participant of schedule.participantes_externos || []) {
+        if (Object.hasOwn(titles, participant.parte_id)) assignments[participant.parte_id] = participant.nome_completo;
+    }
+    for (const [key, row] of matchLifeMinistrySlots(schedule, rows)) {
+        assignments[key] = row.nome_chamado?.trim() || row.nome_completo;
     }
     return assignments;
 }

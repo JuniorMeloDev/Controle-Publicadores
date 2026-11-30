@@ -20,6 +20,7 @@ function savingRoute(specialParticipants = []) {
     const client = { query: async (sql, params) => {
         calls.push({ sql, params });
         if (sql.includes('SELECT id, nome_completo')) return { rows: [{ id: 900001, nome_completo: publisher }] };
+        if (sql.includes('INSERT INTO designacoes_reuniao')) return { rows: [{ id: 940001 }] };
         return { rows: [] };
     }, release() {} };
     const route = loadRoute('../../app/api/admin/salvar-designacoes/route.js', {
@@ -42,6 +43,16 @@ test('a student without a publisher record is saved in the program without creat
     assert.equal(program.participantes_externos[0].parte_id, 'tesouro_0');
     assert.equal(route.calls.filter(c => c.sql.includes('INSERT INTO designacoes_reuniao')).length, 1);
     assert.equal(route.calls.some(c => c.sql.includes('INSERT INTO publicadores')), false);
+});
+
+test('saving only an assistant records the explicit slot for the history', async () => {
+    const route = savingRoute();
+    const result = await route.POST({ json: async () => ({
+        scheduleData: schedule, meetingDate: '2030-01-09', assignments: { ministerio_0_2: publisher },
+    }) });
+    assert.equal(result.status, 201);
+    const record = route.calls.find(call => call.sql.includes("'{designacoes_slots}'"));
+    assert.deepEqual(JSON.parse(record.params[1]), { 940001: 'ministerio_0_2' });
 });
 
 test('participants without records cannot be silently assigned as chairman', async () => {
@@ -90,6 +101,11 @@ test('restoring an external student keeps student and assistant in the correct s
     ], { ...schedule, participantes_externos: [{ parte_id: 'ministerio_0_1', nome_completo: guest, nome_parte: title }] });
     assert.equal(result.ministerio_0_1, guest);
     assert.equal(result.ministerio_0_2, publisher);
+
+    const assistantOnly = context.map([{ id: 940001, nome_parte: title, nome_completo: publisher }],
+        { ...schedule, designacoes_slots: { 940001: 'ministerio_0_2' } });
+    assert.equal(assistantOnly.ministerio_0_1, '');
+    assert.equal(assistantOnly.ministerio_0_2, publisher);
 });
 
 test('special participants return to renamed Living parts and prayers after reload', () => {

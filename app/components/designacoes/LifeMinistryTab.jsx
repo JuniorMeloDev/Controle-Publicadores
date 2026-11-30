@@ -19,6 +19,7 @@ import { requestMeetingProgram } from '@/app/lib/import-programs-client';
 import { fetchLifeMinistryExportDetails, meetingExportKey } from '@/app/lib/life-ministry-export';
 import { buildLifeMinistryWhatsAppMessage, lifeMinistryWhatsAppUrl } from '@/app/lib/life-ministry-whatsapp';
 import { DesignationPeriodFilters, designationToolbarClass, designationActionClass, designationListHeaderClass } from './DesignationLayout';
+import { LifeMinistryHistory } from './LifeMinistryHistory';
 
 // --- CONSTANTES ---
 const MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -65,9 +66,15 @@ const mapSavedToAssignments = (savedRows, schedule) => {
   if (!savedRows) savedRows = [];
   const externalParticipants = schedule.participantes_externos || [];
   const externalByPart = new Map(externalParticipants.map(p => [p.parte_id, p.nome_completo]));
+  const savedByPart = new Map(externalByPart);
   const rowsByPart = {};
   savedRows.forEach(row => {
     if (externalParticipants.some(p => p.nome_parte === row.nome_parte && p.nome_completo === row.nome_completo)) return;
+    const savedSlot = schedule.designacoes_slots?.[row.id];
+    if (savedSlot) {
+      savedByPart.set(savedSlot, row.nome_completo);
+      return;
+    }
     if (!rowsByPart[row.nome_parte]) rowsByPart[row.nome_parte] = [];
     rowsByPart[row.nome_parte].push(row.nome_completo);
   });
@@ -103,9 +110,7 @@ const mapSavedToAssignments = (savedRows, schedule) => {
       newAssignments[`vida_${idx}`] = popAssignment(truncatePartTitle(part.title));
     }
   });
-  // Special participants can take any part, including renamed Living parts.
-  // Their stable slot is stored in the programme, independently of its title.
-  for (const [partId, name] of externalByPart) newAssignments[partId] = name;
+  for (const [partId, name] of savedByPart) newAssignments[partId] = name;
   return newAssignments;
 };
 
@@ -1367,17 +1372,20 @@ export function LifeMinistryTab() {
             <p className="text-gray-500 text-sm mt-1">Abra uma reunião para preencher as designações.</p>
           </div>
 
-          <label role="button" tabIndex={isParsing || !canImport ? -1 : 0} aria-disabled={isParsing || !canImport}
-            onKeyDown={event => {
-              if ((event.key === 'Enter' || event.key === ' ') && !isParsing && canImport) {
-                event.preventDefault(); event.currentTarget.querySelector('input').click();
-              }
-            }}
-            className={`${designationActionClass} text-white ${isParsing || !canImport ? 'bg-purple-400 cursor-not-allowed opacity-70' : 'bg-purple-600 hover:bg-purple-700 cursor-pointer'}`}>
-            {isParsing ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <UploadCloud size={16} className="shrink-0" />}
-            {isParsing ? 'Importando…' : 'Importar RTF'}
-            <input type="file" multiple accept=".rtf, .txt" className="hidden" onChange={handleFilesParse} disabled={isParsing || !canImport} />
-          </label>
+          <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
+            <LifeMinistryHistory />
+            <label role="button" tabIndex={isParsing || !canImport ? -1 : 0} aria-disabled={isParsing || !canImport}
+              onKeyDown={event => {
+                if ((event.key === 'Enter' || event.key === ' ') && !isParsing && canImport) {
+                  event.preventDefault(); event.currentTarget.querySelector('input').click();
+                }
+              }}
+              className={`${designationActionClass} text-white ${isParsing || !canImport ? 'bg-purple-400 cursor-not-allowed opacity-70' : 'bg-purple-600 hover:bg-purple-700 cursor-pointer'}`}>
+              {isParsing ? <Loader2 className="w-4 h-4 animate-spin shrink-0" /> : <UploadCloud size={16} className="shrink-0" />}
+              {isParsing ? 'Importando…' : 'Importar RTF'}
+              <input type="file" multiple accept=".rtf, .txt" className="hidden" onChange={handleFilesParse} disabled={isParsing || !canImport} />
+            </label>
+          </div>
         </div>
 
         {pendingMeeting && <div role="status" className="bg-purple-50 border border-purple-200 rounded-xl p-5 text-purple-900">

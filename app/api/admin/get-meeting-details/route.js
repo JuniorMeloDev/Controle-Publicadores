@@ -31,7 +31,7 @@ export async function GET(req) {
 
     // 2. Fetch Assignments
     const resAssign = await client.query(`
-      SELECT d.nome_parte, p.nome_completo, p.nome_chamado
+      SELECT d.id, d.nome_parte, p.nome_completo, p.nome_chamado
       FROM designacoes_reuniao d
       JOIN publicadores p ON d.publicador_id = p.id
       WHERE d.data_reuniao = $1
