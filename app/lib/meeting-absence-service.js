@@ -1,5 +1,6 @@
 import { addCalendarDays, dateOnly, meetingCancellation } from './meeting-calendar.js';
-import { absenceMessage } from './meeting-absence.js';
+import { absenceMessage, absenceReport } from './meeting-absence.js';
+import { absencePdfAttachment } from './meeting-absence-pdf.js';
 
 export async function ensureAbsenceTables(client) {
     await client.query(`
@@ -49,7 +50,9 @@ export async function deliverAbsenceEmails(client, { settings, today, sendMail }
                 SELECT 1 FROM assistencia_detalhe a WHERE a.reuniao_id = $1 AND a.publicador_id = p.id
                 AND a.modalidade IN ('Presencial', 'Zoom')
             ) ORDER BY g.nome_grupo NULLS LAST, p.nome_completo`, [meeting.id]);
-        const message = absenceMessage(meeting, absent);
+        const report = absenceReport(meeting, absent);
+        const message = absenceMessage(report);
+        let pdf;
         for (const recipient of recipients) {
             // Never start a fresh delivery for an old meeting, even if recipients changed.
             const claim = await client.query(`INSERT INTO assistencia_email_envios (reuniao_id, publicador_id, status)
@@ -62,7 +65,8 @@ export async function deliverAbsenceEmails(client, { settings, today, sendMail }
                 RETURNING reuniao_id`, [meeting.id, recipient.id, dateOnly(meeting.data) === yesterday]);
             if (!claim.rows.length) { totals.skipped++; continue; }
             try {
-                const result = await sendMail({ to: recipient.email.trim(), ...message });
+                pdf ||= absencePdfAttachment(report);
+                const result = await sendMail({ to: recipient.email.trim(), ...message, attachments: [await pdf] });
                 if (result?.rejected?.length) throw new Error('Destinatário recusado.');
             } catch {
                 await client.query("UPDATE assistencia_email_envios SET status = 'falhou', atualizado_em = NOW() WHERE reuniao_id = $1 AND publicador_id = $2", [meeting.id, recipient.id]);

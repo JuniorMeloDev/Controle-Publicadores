@@ -42,7 +42,7 @@ export async function GET(request) {
         let logo;
         const absence = await deliverAbsenceEmails(client, { settings, today, sendMail: async message => {
             logo ||= await getEmailLogoAttachment();
-            return transporter.sendMail({ from: emailSender(process.env.EMAIL_USER), ...message, attachments: [logo] });
+            return transporter.sendMail({ from: emailSender(process.env.EMAIL_USER), ...message, attachments: [logo, ...message.attachments] });
         } });
         if (!settings.emailEnabled) return NextResponse.json({ message: 'Relatórios de ausentes processados.', absence, ...pushResult }, { status: absence.failed || pushFailed ? 503 : 200 });
         const assignments = await getActiveAssignments(client, { today });

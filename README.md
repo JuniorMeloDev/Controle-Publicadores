@@ -93,7 +93,9 @@ reuniões sem assistência salva após esta atualização não geram relatórios
 Presencial e Zoom contam como presença. A lista de ausentes inclui publicadores
 dos grupos ativos e os sem grupo, seguindo a tela de assistência.
 Reuniões canceladas e conflitos com eventos do calendário são ignorados.
-Quando todos estiverem presentes, o e-mail informa que não há ausentes.
+O corpo do e-mail e o PDF anexo apresentam a lista por grupo, com uma seção
+**Sem grupo** quando necessário. O PDF usa o cabeçalho da Congregação Praia dos
+Corais. Quando todos estiverem presentes, o e-mail e o PDF informam que não há ausentes.
 
 As tabelas de controle são criadas automaticamente ao salvar a assistência ou
 executar a regra. O registro de assistência salva é gravado na mesma transação

@@ -1,8 +1,7 @@
 // Service Worker para PWA do Controle de Publicadores
-const CACHE_NAME = 'controle-publicadores-v2';
+const CACHE_NAME = 'controle-publicadores-v3';
 
 const STATIC_ASSETS = [
-  new Request('/', { credentials: 'omit' }),
   '/manifest.json',
   '/favicon.ico',
   '/file.svg',
@@ -50,6 +49,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
+  // A página inicial depende do cookie da sessão. Sempre consulte o servidor.
+  if (url.origin === self.location.origin && url.pathname === '/') {
+    event.respondWith(fetch(event.request).catch(offlineResponse));
+    return;
+  }
+
   // Estratégia Network First para páginas, com fallback para o cache
   event.respondWith(
     fetch(event.request)
@@ -69,18 +74,17 @@ self.addEventListener('fetch', (event) => {
         if (cachedResponse) {
           return cachedResponse;
         }
-        // Se for requisição de navegação HTML, retornar a home do cache se existir
-        if (event.request.mode === 'navigate') {
-          const fallbackHome = await caches.match('/');
-          if (fallbackHome) return fallbackHome;
-        }
-        return new Response('Offline - Conteúdo indisponível sem conexão', {
-          status: 503,
-          headers: { 'Content-Type': 'text/plain; charset=utf-8' }
-        });
+        return offlineResponse();
       })
   );
 });
+
+function offlineResponse() {
+  return new Response('Sem conexão. Conecte-se à internet e atualize a página.', {
+    status: 503,
+    headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+  });
+}
 
 const noticeHash = id => typeof id === 'string' && /^[1-9][0-9]{0,18}$/.test(id) ? `#aviso-campo-${id}` : '';
 const isGeneralId = id => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);

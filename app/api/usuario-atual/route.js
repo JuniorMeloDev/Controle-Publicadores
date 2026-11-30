@@ -1,62 +1,40 @@
-﻿import { verify } from 'jsonwebtoken';
-import { cookies } from 'next/headers';
 import { Pool } from '@neondatabase/serverless';
 import { NextResponse } from 'next/server';
-import { getUserAccess } from '@/app/lib/server-access';
+import { getUserAccess, getUserIdFromRequest } from '@/app/lib/server-access';
 
-const pool = new Pool({
-  connectionString: process.env.POSTGRES_URL,
-});
-
-const JWT_SECRET = process.env.JWT_SECRET;
+const pool = new Pool({ connectionString: process.env.POSTGRES_URL });
 
 export const dynamic = 'force-dynamic';
 
-export async function GET() {
-  const cookieStore = await cookies();
-  const token = cookieStore.get('auth_token');
+function profileResponse(body, status) {
+  return NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
+}
 
-  if (!token) {
-    return NextResponse.json({ message: 'NÃ£o autenticado' }, { status: 401 });
-  }
+export async function GET(request) {
+  const userId = getUserIdFromRequest(request);
+  if (!userId) return profileResponse({ message: 'Não autenticado' }, 401);
 
+  let client;
   try {
-    // Decodifica o token
-    const decoded = verify(token.value, JWT_SECRET);
-    
-    const client = await pool.connect();
-    try {
-      const access = await getUserAccess(client, decoded.userId);
-      
-      if (!access) {
-        return NextResponse.json({ message: 'UsuÃ¡rio nÃ£o encontrado' }, { status: 404 });
-      }
+    client = await pool.connect();
+    const access = await getUserAccess(client, userId);
+    if (!access) return profileResponse({ message: 'Usuário não encontrado' }, 404);
 
-      const user = access.user;
-      const privilegios = Array.isArray(user.privilegios) ? user.privilegios : [];
-      
-      // Verifica privilÃ©gios
-      const isAnciao = privilegios.includes('anciao');
-      const isServo = privilegios.includes('servo_ministerial');
-
-      const permissions = access?.permissions;
-
-      return NextResponse.json({ 
-        id: String(decoded.userId), // <--- FORÇA O ID COMO STRING
-        nome_completo: user.nome_completo, 
-        nome_chamado: user.nome_chamado,
-        isAnciao: isAnciao,
-        isServo: isServo,
-        isSuperAdmin: access?.isSuperAdmin === true,
-        permissions
-      }, { status: 200 });
-
-    } finally {
-      client.release();
-    }
-
-  } catch (err) {
-    console.error('Erro ao verificar token:', err);
-    return NextResponse.json({ message: 'Token invÃ¡lido' }, { status: 401 });
+    const { user, permissions } = access;
+    const privilegios = Array.isArray(user.privilegios) ? user.privilegios : [];
+    return profileResponse({
+      id: String(userId),
+      nome_completo: user.nome_completo,
+      nome_chamado: user.nome_chamado,
+      isAnciao: privilegios.includes('anciao'),
+      isServo: privilegios.includes('servo_ministerial'),
+      isSuperAdmin: access.isSuperAdmin === true,
+      permissions
+    }, 200);
+  } catch (error) {
+    console.error('Falha ao consultar o perfil da sessão:', error.code || error.name);
+    return profileResponse({ message: 'Não foi possível consultar seu perfil agora.' }, 503);
+  } finally {
+    client?.release();
   }
 }

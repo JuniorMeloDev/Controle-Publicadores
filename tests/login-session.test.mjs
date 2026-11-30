@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { serialize, parse } from 'cookie';
+import { loadRoute } from './helpers/load-source.mjs';
 import { linkLoginDevicePush, pushDeviceId, pushEnabledOnLogin, revokePushDevice, PUSH_DEVICE_COOKIE, PUSH_LOGIN_COOKIE } from '../app/lib/push-subscriptions.js';
 
 const secret = 'fictional-login-session-test-secret';
@@ -42,9 +43,66 @@ test('login uses matching JWT and cookie lifetimes and extends only explicit rem
     const expected = value === true ? 30 * 24 * 60 * 60 : 8 * 60 * 60;
     assert.equal(claims.exp - claims.iat, expected);
     assert.match(cookie, new RegExp(`Max-Age=${expected}(;|$)`));
-    for (const flag of ['HttpOnly', 'Secure', 'SameSite=Strict', 'Path=/']) assert.ok(cookie.includes(flag));
+    for (const flag of ['HttpOnly', 'Secure', 'SameSite=Lax', 'Path=/']) assert.ok(cookie.includes(flag));
+    if (value === true) assert.equal(jwt.verify(parse(cookie).auth_token, secret, { clockTimestamp: claims.iat + 7 * 86400 }).userId, 990001);
     assert.throws(() => jwt.verify(parse(cookie).auth_token, secret, { clockTimestamp: claims.exp }), /expired/);
   }
+});
+
+test('session profile distinguishes invalid credentials from temporary database failures', async () => {
+  let authenticatedId = null, fail = true, missing = false, connections = 0, releases = 0;
+  const { GET } = loadRoute('../../app/api/usuario-atual/route.js', {
+    getUserIdFromRequest: () => authenticatedId,
+    getUserAccess: async () => {
+      if (fail) throw new Error('Database unavailable');
+      if (missing) return null;
+      return { user: { nome_completo: 'Publicador fictício', privilegios: ['anciao'] }, permissions: {} };
+    },
+    NextResponse: { json: (body, options) => ({ body, ...options }) },
+    Pool: class { async connect() { connections++; return { release() { releases++; } }; } },
+  });
+  assert.equal((await GET({})).status, 401);
+  assert.equal(connections, 0);
+  authenticatedId = 990001;
+  const unavailable = await GET({});
+  assert.equal(unavailable.status, 503);
+  assert.equal(unavailable.headers['Cache-Control'], 'private, no-store');
+  assert.equal(releases, 1);
+  fail = false;
+  const recovered = await GET({});
+  assert.equal(recovered.status, 200);
+  assert.equal(recovered.body.id, '990001');
+  assert.equal(recovered.body.isAnciao, true);
+  missing = true;
+  assert.equal((await GET({})).status, 404);
+});
+
+test('installed app loads its entry point from the network and never falls back to cached login', async () => {
+  const listeners = {};
+  const origin = 'https://pwa.example.test';
+  const request = { url: origin + '/', method: 'GET', mode: 'navigate', headers: new Headers() };
+  const redirect = Response.redirect(origin + '/admin/dashboard', 307);
+  let offline = false;
+  vm.runInNewContext(readFileSync(new URL('../public/sw.js', import.meta.url), 'utf8'), {
+    URL, Response,
+    fetch: async received => {
+      assert.equal(received, request);
+      if (offline) throw new Error('Offline');
+      return redirect;
+    },
+    caches: { match: async () => new Response('Stale login page') },
+    self: { location: { origin }, addEventListener: (type, callback) => { listeners[type] = callback; } },
+  });
+  function openApp() {
+    let response;
+    listeners.fetch({ request, respondWith: promise => { response = promise; } });
+    return response;
+  }
+  assert.equal(await openApp(), redirect);
+  offline = true;
+  const unavailable = await openApp();
+  assert.equal(unavailable.status, 503);
+  assert.match(await unavailable.text(), /Sem conexão/);
 });
 
 test('remember-device option does not allow login with an incorrect password', async () => {

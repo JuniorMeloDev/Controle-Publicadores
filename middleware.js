@@ -8,6 +8,12 @@ const JWT_SECRET = process.env.JWT_SECRET;
 export const runtime = 'nodejs';
 const pool = new Pool({ connectionString: process.env.POSTGRES_URL });
 
+function redirectForSession(url) {
+  const response = NextResponse.redirect(url);
+  response.headers.set('Cache-Control', 'private, no-store');
+  return response;
+}
+
 export async function middleware(request) {
   const { pathname } = request.nextUrl;
   const protectedExtra = ['/api/recuperar-designacoes', '/api/enviar-relatorio-mensal/manual'].includes(pathname);
@@ -33,14 +39,14 @@ export async function middleware(request) {
       client = await pool.connect();
       const access = await getUserAccess(client, userId);
       if (!access) {
-        const response = NextResponse.redirect(new URL('/', request.url));
+        const response = redirectForSession(new URL('/', request.url));
         response.cookies.delete('auth_token');
         return response;
       }
       if (!canAccessRoute(access, pathname, request.method)) {
         const url = request.nextUrl.clone();
         url.pathname = '/admin/dashboard'; url.search = '';
-        return NextResponse.redirect(url);
+        return redirectForSession(url);
       }
     } catch {
       return NextResponse.json({ message: 'Não foi possível verificar seu acesso.' }, { status: 503 });
@@ -58,7 +64,7 @@ export async function middleware(request) {
       
       const url = request.nextUrl.clone();
       url.pathname = '/';
-      return NextResponse.redirect(url);
+      return redirectForSession(url);
     }
   }
   // --- FIM DA MUDANÇA ---
@@ -67,7 +73,7 @@ export async function middleware(request) {
     if (hasVerifiedToken) {
       const url = request.nextUrl.clone();
       url.pathname = '/admin/dashboard'; 
-      return NextResponse.redirect(url);
+      return redirectForSession(url);
     }
   }
 

@@ -144,7 +144,7 @@ export default function LoginPage() {
               />
               <span>
                 <span className="block font-medium">Manter conectado neste dispositivo</span>
-                <span id="manter-conectado-ajuda" className="mt-1 block text-xs text-gray-500"></span>
+                <span id="manter-conectado-ajuda" className="mt-1 block text-xs text-gray-500">Mantém a sessão por até 30 dias após entrar.</span>
               </span>
             </label>
           )}

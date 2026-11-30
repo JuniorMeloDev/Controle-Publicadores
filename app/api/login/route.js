@@ -65,7 +65,7 @@ export async function POST(req) {
       secure: process.env.NODE_ENV === 'production', // Só enviar em HTTPS
       maxAge: sessionDuration,
       path: '/', // Válido para o site inteiro
-      sameSite: 'strict',
+      sameSite: 'lax', // Reconhece a sessão ao abrir o app por um link de outro site.
     });
 
     // 7. Envia a resposta de sucesso com o cookie no cabeçalho
