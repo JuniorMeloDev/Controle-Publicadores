@@ -8,8 +8,9 @@ export function publicSpeechMessage(talk) {
 }
 
 export function cleaningMessage(item) {
-  return ['\u{1F9F9} *LIMPEZA*', `\u{1F4C5} ${dateLabel(item.data)}`, '',
-    `\u{1F465} Grupo: *${item.grupo || 'A definir'}*`, '',
+  const general = Array.isArray(item.grupos_ids);
+  return [general ? '\u{1F9F9} *LIMPEZA GERAL*' : '\u{1F9F9} *LIMPEZA*', `\u{1F4C5} ${dateLabel(item.data)}`, '',
+    `\u{1F465} ${general ? 'Grupos' : 'Grupo'}: *${item.grupo || 'A definir'}*`, '',
     `\u{1F9FD} *Tarefas:*\n${item.tarefas || 'A definir'}`, '',
     `\u{1F464} Responsáveis: *${item.responsaveis || 'A definir'}*`].join('\n');
 }

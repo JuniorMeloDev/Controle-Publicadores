@@ -1,3 +1,5 @@
+import { eligibleCleaningGroup } from './cleaning-groups.js';
+
 // Read each assignment from its owning table so edits and removals are reflected immediately.
 const normalizeName = expression => `lower(translate(regexp_replace(trim(${expression}), '\\s+', ' ', 'g'),
     'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc'))`;
@@ -53,10 +55,17 @@ export async function getPublisherAssignments(client, { publisherId, futureOnly 
 
             UNION ALL
             SELECT 'limpeza-' || l.id || '-' || p.id, p.id, l.data,
-                'Limpeza semanal', concat_ws(' — ', l.grupo, l.tarefas),
+                CASE WHEN l.grupos_ids IS NULL THEN 'Limpeza semanal' ELSE 'Limpeza Geral' END,
+                concat_ws(' — ', CASE WHEN l.grupos_ids IS NULL THEN l.grupo ELSE (
+                    SELECT string_agg(g.nome_grupo, ', ' ORDER BY g.nome_grupo) FROM grupos g
+                    WHERE g.id = ANY(l.grupos_ids) AND ${eligibleCleaningGroup}
+                ) END, l.tarefas),
                 'Limpeza Semanal', 'limpeza_semanal', l.reuniao_id
             FROM limpeza_semanal l
-            JOIN publicadores p ON EXISTS (
+            JOIN publicadores p ON CASE WHEN l.grupos_ids IS NOT NULL THEN EXISTS (
+                SELECT 1 FROM grupos g WHERE g.id = p.grupo_id
+                    AND g.id = ANY(l.grupos_ids) AND ${eligibleCleaningGroup}
+            ) ELSE EXISTS (
                 SELECT 1 FROM grupos g WHERE g.id = p.grupo_id
                     AND ${normalizeName('g.nome_grupo')} = ${normalizeName('l.grupo')}
             ) OR EXISTS (
@@ -65,7 +74,7 @@ export async function getPublisherAssignments(client, { publisherId, futureOnly 
                 WHERE ${normalizeName('responsavel.nome')} = ${normalizeName('p.nome_completo')}
                     OR (${normalizeName('responsavel.nome')} = ${normalizeName('p.nome_chamado')}
                         AND NULLIF(trim(p.nome_chamado), '') IS NOT NULL)
-            )
+            ) END
         )
         SELECT a.*, p.nome_completo, p.nome_chamado
         FROM assignments a JOIN publicadores p ON p.id = a.publicador_id

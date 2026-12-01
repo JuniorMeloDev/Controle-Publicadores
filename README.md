@@ -174,8 +174,11 @@ Em **Reuniões → Gerar reuniões do mês**, escolha o mês e confira a prévia
 As datas aparecem automaticamente nas quatro abas de Designações: meio de semana
 em Vida e Ministério, fim de semana em Discursos Públicos, e todas as reuniões
 em Privilégios Mecânicos e Limpeza. A criação prepara a agenda; os responsáveis
-continuam sendo escolhidos em cada aba. A limpeza tem uma designação por reunião,
-permitindo repetir o grupo nas duas reuniões da semana.
+continuam sendo escolhidos em cada aba. A limpeza semanal tem uma designação por
+reunião. **Limpeza Geral** permite marcar vários grupos na mesma designação e
+pode ser agendada no mesmo dia da limpeza semanal. Os publicadores dos grupos
+selecionados recebem o aviso conforme os prazos e as preferências de limpeza
+configurados. A migração acima também habilita a Limpeza Geral em bancos existentes.
 
 Em Vida e Ministério, as reuniões sem conteúdo aparecem como **Programação
 pendente**. Selecione o ano da apostila antes de importar o RTF. A semana do arquivo

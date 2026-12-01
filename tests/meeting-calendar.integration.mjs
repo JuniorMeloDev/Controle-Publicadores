@@ -7,6 +7,7 @@ import nextEnv from '@next/env';
 import pg from 'pg';
 import { loadModule, loadRoute } from './helpers/load-source.mjs';
 import { importMeetingProgram } from '../app/lib/jw-program-service.js';
+import { validateCleaningGroups } from '../app/lib/cleaning-groups.js';
 
 nextEnv.loadEnvConfig(process.cwd());
 const calendar = await loadModule('../../app/lib/meeting-calendar.js');
@@ -26,7 +27,7 @@ vm.runInContext(serviceSource + '\nglobalThis.service = { getCalendarContext, wi
 const dependencies = {
     Pool: class { connect() { return client; } }, ...calendar, ...visits, ...dates, ...summary, ...serviceContext.service,
     getUserIdFromRequest: () => 990001, getUserPermissions: async () => ({}), isAllowed: () => true,
-    registerAuditLog: async () => {}, getPartTitles
+    registerAuditLog: async () => {}, getPartTitles, validateCleaningGroups
 };
 const route = name => loadRoute(`../../app/api/admin/${name}/route.js`, dependencies);
 const request = body => ({ json: async () => body, url: 'http://example.test/api' });
@@ -41,6 +42,8 @@ try {
         CREATE TEMP TABLE configuracoes_gerais (ano INT, dia_meio_semana TEXT, dia_fim_semana TEXT);
         CREATE TEMP TABLE eventos_especiais (data DATE, tipo TEXT, nome TEXT);
         CREATE TEMP TABLE publicadores (id INT PRIMARY KEY, nome_completo TEXT, nome_chamado TEXT);
+        CREATE TEMP TABLE grupos (id INT PRIMARY KEY, nome_grupo TEXT, ativo BOOLEAN);
+        INSERT INTO grupos VALUES (1, 'Grupo fictício', TRUE), (2, 'Outro grupo', TRUE), (3, 'Inativos', TRUE);
         INSERT INTO configuracoes_gerais VALUES (2030, 'Quarta-feira', 'Domingo');
         INSERT INTO publicadores VALUES (900001, 'Publicador fictício', 'Fictício');
         INSERT INTO reunioes_registro VALUES (910001, '2030-01-09', 'Meio de Semana'), (910002, '2030-01-13', 'Fim de Semana');
@@ -123,7 +126,18 @@ try {
     const speech = await route('discursos').POST(request({ reuniao_id: pendingSpeech.reuniao_id, data: '2030-01-19', orador: 'Outro fictício', tema: 'Outro tema', presidente_id: 900001 }));
     assert.equal(speech.status, 201);
     assert.equal(calendar.dateOnly(speech.body.data), '2030-01-20');
-    const cleaned = await route('limpeza').POST(request({ reuniao_id: pendingSpeech.reuniao_id, data: '2030-01-19', tarefas: 'Tarefa fictícia', grupo: 'Grupo fictício' }));
+    const cleaningRoute = route('limpeza');
+    const general = await cleaningRoute.POST(request({ reuniao_id: pendingSpeech.reuniao_id, tarefas: 'Tarefa geral', grupos_ids: [1, 2] }));
+    assert.equal(general.status, 200, general.body.error);
+    const onDate = (await cleaningRoute.GET({ url: 'http://example.test/api?start=2030-01-19&end=2030-01-19' })).body;
+    assert.equal(onDate.length, 2);
+    assert.ok(onDate.some(row => row.id === null), 'The weekly slot remains pending when only the general cleaning exists.');
+    const filtered = (await cleaningRoute.GET({ url: 'http://example.test/api?group=Outro+grupo' })).body;
+    assert.equal(filtered.length, 1);
+    assert.equal(filtered[0].id, general.body.id);
+    const invalidGroups = await cleaningRoute.POST(request({ reuniao_id: pendingSpeech.reuniao_id, tarefas: 'Tarefa geral', grupos_ids: [1, 3] }));
+    assert.equal(invalidGroups.status, 400);
+    const cleaned = await cleaningRoute.POST(request({ reuniao_id: pendingSpeech.reuniao_id, data: '2030-01-19', tarefas: 'Tarefa fictícia', grupo: 'Grupo fictício' }));
     assert.equal(cleaned.status, 200, cleaned.body.error);
     const duplicate = await route('limpeza').POST(request({ reuniao_id: pendingSpeech.reuniao_id, data: '2030-01-20', tarefas: 'Tarefa fictícia', grupo: 'Grupo fictício' }));
     assert.equal(duplicate.status, 400);

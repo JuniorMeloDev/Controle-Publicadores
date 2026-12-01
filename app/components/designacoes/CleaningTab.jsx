@@ -28,8 +28,8 @@ export function CleaningTab() {
   const [items, setItems] = useState([]);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [availableGroups, setAvailableGroups] = useState([]);
   const [groupLeaders, setGroupLeaders] = useState([]);
+  const availableGroups = groupLeaders.map(item => item.nome_grupo);
   const [groupsLoading, setGroupsLoading] = useState(true);
   const [taskDefaults, setTaskDefaults] = useState({ meio_semana: '', fim_semana: '' });
   const [defaultsLoading, setDefaultsLoading] = useState(true);
@@ -54,10 +54,14 @@ export function CleaningTab() {
   const [date, setDate] = useState('');
   const [tasks, setTasks] = useState('');
   const [group, setGroup] = useState('');
+  const [general, setGeneral] = useState(false);
+  const [selectedGroups, setSelectedGroups] = useState([]);
   const [responsibles, setResponsibles] = useState('');
   const [editId, setEditId] = useState(null);
   const [meetingId, setMeetingId] = useState(null);
   const [error, setError] = useState('');
+  const [saveError, setSaveError] = useState('');
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     fetchGroups();
@@ -94,7 +98,6 @@ export function CleaningTab() {
           if(res.ok) {
               const data = await res.json();
               setGroupLeaders(data);
-              setAvailableGroups(data.map(item => item.nome_grupo));
           } else {
               setError('Não foi possível carregar os responsáveis dos grupos. Atualize a página para tentar novamente.');
           }
@@ -135,12 +138,18 @@ export function CleaningTab() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!canEdit) return;
-    if (!date || !tasks || !group) return;
+    if (!canEdit || saving) return;
+    if (!date || !tasks.trim() || (general ? !selectedGroups.length : !group)) {
+      setSaveError('Informe a data, as tarefas e os grupos designados.');
+      return;
+    }
 
+    setSaving(true);
+    setSaveError('');
     try {
       const method = editId ? 'PUT' : 'POST';
-      const body = { data: date, tarefas: tasks, grupo: group, responsaveis: responsibles, reuniao_id: meetingId };
+      const body = { data: date, tarefas: tasks, responsaveis: responsibles, reuniao_id: meetingId,
+        ...(general ? { grupos_ids: selectedGroups } : { grupo: group }) };
       if (editId) body.id = editId;
 
       const res = await fetch('/api/admin/limpeza', {
@@ -154,18 +163,23 @@ export function CleaningTab() {
         closeModal();
       } else { const result = await res.json(); throw new Error(result.error || result.message || 'Erro ao salvar limpeza.'); }
     } catch (error) {
-      setError(error.message);
+      setSaveError(error.message);
+    } finally {
+      setSaving(false);
     }
   };
 
-  const openNewModal = () => {
+  const openNewModal = (isGeneral = false) => {
       if (!canEdit || groupsLoading) return;
       setEditId(null);
       setMeetingId(null);
       setDate('');
       setTasks('');
       setGroup('');
+      setGeneral(isGeneral);
+      setSelectedGroups([]);
       setResponsibles('');
+      setSaveError('');
       setIsModalOpen(true);
   };
 
@@ -175,8 +189,13 @@ export function CleaningTab() {
       setMeetingId(item.reuniao_id);
       setDate(new Date(item.data).toISOString().split('T')[0]);
       setTasks(item.tarefas || (!item.id ? defaultTasksForDate(item.data.slice(0, 10)) : ''));
-      setGroup(item.grupo || '');
-      setResponsibles(item.responsaveis?.trim() ? item.responsaveis : defaultsForGroup(item.grupo));
+      const groups = Array.isArray(item.grupos_ids) ? item.grupos_ids.filter(id => groupLeaders.some(group => group.id === id)) : [];
+      const isGeneral = Array.isArray(item.grupos_ids);
+      setGeneral(isGeneral);
+      setSelectedGroups(groups);
+      setGroup(isGeneral ? '' : item.grupo || '');
+      setResponsibles(item.responsaveis?.trim() ? item.responsaveis : isGeneral ? defaultsForGroups(groups) : defaultsForGroup(item.grupo));
+      setSaveError('');
       setIsModalOpen(true);
   };
 
@@ -201,9 +220,17 @@ export function CleaningTab() {
   };
 
   const defaultsForGroup = (name) => getCleaningResponsibles(groupLeaders.find(item => item.nome_grupo === name));
+  const defaultsForGroups = ids => [...new Set(groupLeaders.filter(item => ids.includes(item.id))
+    .flatMap(item => getCleaningResponsibles(item).split('\n')).filter(Boolean))].join('\n');
+  const suggestedResponsibles = general ? defaultsForGroups(selectedGroups) : defaultsForGroup(group);
   const handleGroupChange = (name) => {
     setResponsibles(current => changeCleaningGroup(current, defaultsForGroup(group), defaultsForGroup(name)));
     setGroup(name);
+  };
+  const toggleGeneralGroup = id => {
+    const next = selectedGroups.includes(id) ? selectedGroups.filter(value => value !== id) : [...selectedGroups, id];
+    setResponsibles(current => changeCleaningGroup(current, suggestedResponsibles, defaultsForGroups(next)));
+    setSelectedGroups(next);
   };
 
   return (
@@ -215,7 +242,8 @@ export function CleaningTab() {
           <p className="text-sm text-gray-500 mt-1">Organize os grupos e as tarefas de cada reunião.</p>
         </div>
         <Button variant="outline" disabled={!canEdit || defaultsLoading} onClick={() => { setDefaultsDraft({ ...taskDefaults }); setDefaultsError(''); setDefaultsOpen(true); }} className={designationActionClass}>Tarefas padrão</Button>
-        <Button onClick={openNewModal} disabled={!canEdit || groupsLoading || defaultsLoading} className={`${designationActionClass} bg-purple-600 hover:bg-purple-700 text-white`}>
+        <Button variant="outline" onClick={() => openNewModal(true)} disabled={!canEdit || groupsLoading || defaultsLoading} className={designationActionClass}>Limpeza Geral</Button>
+        <Button onClick={() => openNewModal()} disabled={!canEdit || groupsLoading || defaultsLoading} className={`${designationActionClass} bg-purple-600 hover:bg-purple-700 text-white`}>
           <Plus className="w-4 h-4" /> Nova designação
         </Button>
       </div>
@@ -246,12 +274,14 @@ export function CleaningTab() {
         ) : (
           <div className="p-4 space-y-3 md:p-0 md:space-y-0 md:divide-y md:divide-gray-100">
             {items.map(item => {
+              const isGeneral = Array.isArray(item.grupos_ids);
+              const title = isGeneral ? 'Limpeza Geral' : item.grupo || 'Grupo a definir';
               const meetingDate = new Date(`${item.data.slice(0, 10)}T12:00:00Z`);
               const dateLabel = meetingDate.toLocaleDateString('pt-BR', { timeZone: 'UTC', weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric' });
               const status = item.cancelado ? `Cancelada: ${item.motivo_cancelamento || 'Reunião cancelada'}` : !item.grupo || !item.tarefas ? 'Designações pendentes' : 'Designação completa';
               const statusClass = `text-xs ${item.cancelado ? 'text-red-600' : 'text-purple-600'}`;
-              const deleteButton = item.id && !item.cancelado && <DesignationRowActions label={`Limpeza de ${dateLabel}`}
-                message={cleaningMessage(item)} filename={`limpeza-${formatDateForFile(item.data)}`}
+              const deleteButton = item.id && !item.cancelado && <DesignationRowActions label={`${isGeneral ? 'Limpeza Geral' : 'Limpeza'} de ${dateLabel}`}
+                message={cleaningMessage(item)} filename={`${isGeneral ? 'limpeza-geral' : 'limpeza'}-${formatDateForFile(item.data)}`}
                 canPdf={isAllowed(permissions, 'designacoes_pdf', 'actions')}
                 onDelete={canEdit ? () => setPendingDelete(item) : undefined} />;
               return <div key={item.id || `reuniao-${item.reuniao_id}`}>
@@ -261,9 +291,10 @@ export function CleaningTab() {
                     className="flex flex-1 min-w-0 items-center gap-4 px-4 py-3 text-left hover:bg-purple-50/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-purple-500 disabled:cursor-default">
                     <span className="flex items-center justify-center shrink-0 w-10 h-10 rounded-full bg-purple-100 text-purple-600 font-bold">{item.data.slice(8, 10)}</span>
                     <span className="flex-1 min-w-0 space-y-1">
-                      <span className="block text-base font-semibold">{item.grupo || 'Grupo a definir'}</span>
+                      <span className="block text-base font-semibold">{title}</span>
                       <span className="block text-sm text-gray-500">{dateLabel}</span>
                       <span className={`block ${statusClass}`}>{status}</span>
+                      {isGeneral && item.grupo && <span className="block text-sm text-gray-600">Grupos: {item.grupo}</span>}
                       {item.tarefas && <span className="block text-sm text-gray-600 line-clamp-1">{item.tarefas}</span>}
                       {item.responsaveis && <span className="block text-xs text-gray-500 line-clamp-1">Responsáveis: {item.responsaveis}</span>}
                     </span>
@@ -283,7 +314,8 @@ export function CleaningTab() {
                   </CardHeader>
                   <CardContent className="p-4 space-y-3">
                     <p className={statusClass}>{status}</p>
-                    <p className="flex items-center gap-2 text-base"><Users className="w-4 h-4 shrink-0 text-gray-400" />{item.grupo || 'Grupo a definir'}</p>
+                    <p className="flex items-center gap-2 text-base"><Users className="w-4 h-4 shrink-0 text-gray-400" />{title}</p>
+                    {isGeneral && item.grupo && <p className="text-sm text-gray-600">Grupos: {item.grupo}</p>}
                     {item.tarefas && <p className="text-sm text-gray-600 break-words">{item.tarefas}</p>}
                     {item.responsaveis && <p className="text-xs text-gray-500 break-words">Responsáveis: {item.responsaveis}</p>}
                     {!item.cancelado && <Button disabled={!canEdit || groupsLoading} onClick={() => openEditModal(item)} variant="outline" className="h-10 w-full text-purple-700">
@@ -301,11 +333,11 @@ export function CleaningTab() {
         description={`A designação do grupo ${pendingDelete.grupo || 'não definido'} em ${pendingDelete.data.slice(0, 10).split('-').reverse().join('/')} será removida. A reunião continuará no calendário para uma nova designação.`}
         onConfirm={() => handleDelete(pendingDelete.id)} onCancel={() => setPendingDelete(null)} />}
 
-      <Dialog open={isModalOpen} onOpenChange={setIsModalOpen}>
+      <Dialog open={isModalOpen} onOpenChange={open => { if (!saving && !open) closeModal(); }}>
         <DialogContent className="w-[calc(100%-2rem)] max-w-2xl max-h-[90dvh] overflow-y-auto bg-white text-gray-900 font-medium">
             <DialogHeader>
-                <DialogTitle>{editId ? 'Editar Designação' : 'Nova Designação de Limpeza'}</DialogTitle>
-                <DialogDescription>Preencha os dados da semana de limpeza.</DialogDescription>
+                <DialogTitle>{general ? (editId ? 'Editar Limpeza Geral' : 'Limpeza Geral') : editId ? 'Editar Designação' : 'Nova Designação de Limpeza'}</DialogTitle>
+                <DialogDescription>{general ? 'Escolha os grupos que participarão da limpeza.' : 'Preencha os dados da semana de limpeza.'}</DialogDescription>
             </DialogHeader>
 
             <form onSubmit={handleSubmit} className="space-y-4 py-4">
@@ -314,7 +346,16 @@ export function CleaningTab() {
                     <Label>Data da Reunião (ou Semana)</Label>
                     <Input className="text-gray-900 font-medium" type="date" disabled={Boolean(meetingId)} value={date} onChange={e => changeDate(e.target.value)} required />
                   </div>
-                   <div className="space-y-2">
+                  {general ? <fieldset className="min-w-0">
+                    <legend className="mb-2 text-sm font-medium">Grupos designados</legend>
+                    {groupLeaders.length ? <div className="max-h-48 space-y-1 overflow-y-auto rounded-md border border-gray-200 p-2">
+                      {groupLeaders.map(item => <label key={item.id} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-md px-2 py-1.5 text-sm hover:bg-purple-50">
+                        <input type="checkbox" checked={selectedGroups.includes(item.id)} onChange={() => toggleGeneralGroup(item.id)}
+                          className="size-4 shrink-0 accent-purple-600" />
+                        <span>{item.nome_grupo}</span>
+                      </label>)}
+                    </div> : <p className="text-sm text-gray-500">Nenhum grupo disponível.</p>}
+                  </fieldset> : <div className="space-y-2">
                     <Label>Grupo Designado</Label>
                     <Select value={group} onValueChange={handleGroupChange} required>
                         <SelectTrigger className="text-gray-900 font-medium">
@@ -326,7 +367,7 @@ export function CleaningTab() {
                             ))}
                         </SelectContent>
                     </Select>
-                  </div>
+                  </div>}
                 </div>
                 
                 <div className="space-y-2">
@@ -351,14 +392,15 @@ export function CleaningTab() {
                         value={responsibles}
                         onChange={e => setResponsibles(e.target.value)}
                     />
-                    <p className="text-xs text-gray-500">Preenchido com o SG e o ajudante do grupo. Você pode editar os nomes manualmente.</p>
-                    {defaultsForGroup(group) && <Button type="button" variant="outline" onClick={() => setResponsibles(defaultsForGroup(group))} className="h-9 text-sm">Usar SG e ajudante</Button>}
+                    <p className="text-xs text-gray-500">{general ? 'As sugestões incluem o SG e o ajudante dos grupos selecionados.' : 'Preenchido com o SG e o ajudante do grupo.'} Você pode editar os nomes manualmente.</p>
+                    {suggestedResponsibles && <Button type="button" variant="outline" onClick={() => setResponsibles(suggestedResponsibles)} className="h-9 text-sm">Usar SG e ajudante</Button>}
                 </div>
 
+                {saveError && <p role="alert" className="text-sm text-red-700">{saveError}</p>}
                 <DialogFooter className="grid grid-cols-1 sm:grid-cols-2 gap-2 sm:space-x-0">
-                    <Button type="button" variant="outline" onClick={closeModal} className="h-10 w-full">Cancelar</Button>
-                    <Button type="submit" disabled={!canEdit} className="h-10 w-full bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-50">
-                        {editId ? 'Salvar Alterações' : 'Adicionar Designação'}
+                    <Button type="button" variant="outline" onClick={closeModal} disabled={saving} className="h-10 w-full">Cancelar</Button>
+                    <Button type="submit" disabled={!canEdit || saving || (general && !selectedGroups.length)} className="h-10 w-full bg-purple-600 hover:bg-purple-700 text-white disabled:opacity-50">
+                        {saving ? 'Salvando…' : editId ? 'Salvar Alterações' : general ? 'Adicionar Limpeza Geral' : 'Adicionar Designação'}
                     </Button>
                 </DialogFooter>
             </form>

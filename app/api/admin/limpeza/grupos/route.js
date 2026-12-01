@@ -2,6 +2,7 @@ import { authorizeRequest } from '@/app/lib/request-authorization';
 import { NextResponse } from 'next/server';
 import { Pool } from 'pg';
 import { ensureGroupLeadership } from '@/app/lib/field-group-server';
+import { eligibleCleaningGroup } from '@/app/lib/cleaning-groups';
 
 const pool = new Pool({ connectionString: process.env.POSTGRES_URL });
 
@@ -11,7 +12,7 @@ export async function GET(request) {
   const client = await pool.connect();
   try {
     await ensureGroupLeadership(client);
-    const result = await client.query(`SELECT g.nome_grupo,
+    const result = await client.query(`SELECT g.id, g.nome_grupo,
       COALESCE(NULLIF(TRIM(s.nome_chamado), ''), s.nome_completo) AS superintendente_nome,
       COALESCE(NULLIF(TRIM(a.nome_chamado), ''), a.nome_completo) AS ajudante_nome
       FROM grupos g
@@ -19,6 +20,7 @@ export async function GET(request) {
         AND 'anciao' = ANY(s.privilegios)
       LEFT JOIN publicadores a ON a.id = g.ajudante_id AND a.grupo_id = g.id
         AND a.privilegios && ARRAY['anciao', 'servo_ministerial']::varchar[]
+      WHERE ${eligibleCleaningGroup}
       ORDER BY g.nome_grupo`);
     return NextResponse.json(result.rows, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch {

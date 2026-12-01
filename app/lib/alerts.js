@@ -65,7 +65,7 @@ export function buildNotifications({ assignments, settings, today, reportPending
         const date = dateKey(a.data_reuniao);
         const days = daysBetween(today, date);
         if (days < 0 || days > (cleaning ? settings.cleaningDays : settings.assignmentDays)) return [];
-        return [{ id: `${a.id}:${date}:${a.nome_parte}`, title: cleaning ? 'Limpeza do seu grupo' : a.nome_parte,
+        return [{ id: `${a.id}:${date}:${a.nome_parte}`, title: cleaning && a.nome_parte !== 'Limpeza Geral' ? 'Limpeza do seu grupo' : a.nome_parte,
             detail: cleaning ? a.descricao_semana : a.categoria, date, category: cleaning ? 'limpeza' : 'designacao',
             href: '/admin/designacoes', overdue: false }];
     });
