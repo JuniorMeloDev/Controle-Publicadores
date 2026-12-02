@@ -4,7 +4,7 @@
 
 import Link from 'next/link';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Search, ShieldCheck, Star, X, Plus, ChevronDown, ChevronUp, Shuffle, ClipboardCheck } from 'lucide-react';
+import { Search, ShieldCheck, Star, X, Plus, ChevronDown, ChevronUp, Shuffle, ClipboardCheck, Download } from 'lucide-react';
 import { normalizeString } from '@/lib/utils'; 
 
 export default function FiltroELista({ 
@@ -12,7 +12,9 @@ export default function FiltroELista({
     selectedId, 
     onPublicadorSelect, 
     onNovoPublicador,
-    onStartTransfer
+    onStartTransfer,
+    onExport,
+    exporting = false,
 }) {
   const [search, setSearch] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
@@ -87,7 +89,7 @@ export default function FiltroELista({
           </div>
           
           {/* GRUPO DE BOTÕES DE AÇÃO: shrink-0 garante que eles não sejam espremidos */}
-          <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto justify-end">
+          <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
             
             <Link href="/admin/gerenciar/atualizacoes" title="Atualizações cadastrais" aria-label="Atualizações cadastrais" className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border border-gray-200 bg-white hover:bg-gray-50 text-gray-700 shadow-xs transition-colors">
               <ClipboardCheck size={14} className="text-gray-500" /><span className="hidden sm:inline">Atualizações cadastrais</span>
@@ -100,6 +102,12 @@ export default function FiltroELista({
             >
                 <Shuffle size={14} className="text-gray-500" />
                 <span className="hidden sm:inline">Trocar Grupo</span>
+            </button>
+            <button type="button" onClick={() => onExport(grupoSelecionado)} disabled={exporting}
+                title="Exportar publicadores por grupo em PDF"
+                className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50 disabled:opacity-60">
+                <Download size={14} aria-hidden="true" />
+                {exporting ? 'Exportando…' : 'Exportar'}
             </button>
             
             {/* BOTÃO NOVO PUBLICADOR */}

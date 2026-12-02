@@ -31,6 +31,7 @@ function GerenciarContent() {
   const [publicadores, setPublicadores] = useState([]);
   const [gruposList, setGruposList] = useState([]); 
   const [isLoadingList, setIsLoadingList] = useState(true);
+  const [exporting, setExporting] = useState(false);
   const [selectedPublicadorId, setSelectedPublicadorId] = useState(null);
   const [modoNovo, setModoNovo] = useState(false);
   
@@ -133,6 +134,30 @@ function GerenciarContent() {
 
   const handleMessageDismiss = () => { setSuccessMessage(null); setErrorMessage(null); };
 
+  const handleExport = async (grupo) => {
+    if (exporting) return;
+    setExporting(true);
+    handleMessageDismiss();
+    try {
+      const query = grupo ? `?${new URLSearchParams({ grupo })}` : '';
+      const response = await fetch(`/api/admin/get-publicadores/grupos-pdf${query}`, { cache: 'no-store' });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        throw new Error(result.message || 'Não foi possível exportar os publicadores.');
+      }
+      const url = URL.createObjectURL(await response.blob());
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = 'publicadores-por-grupo.pdf';
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error) {
+      setErrorMessage(error.message);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const isSheetOpen = !!selectedPublicadorId || modoNovo || isTransferSheetOpen;
 
   return (
@@ -153,6 +178,8 @@ function GerenciarContent() {
                     onPublicadorSelect={handleSelect}
                     onNovoPublicador={handleNovoPublicador}
                     onStartTransfer={handleStartTransfer} 
+                    onExport={handleExport}
+                    exporting={exporting}
                 />
             )}
           </div>
