@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from 'node:crypto';
+import { refusalRecipientCondition } from './assignment-refusal-responsibles.js';
 
 export const responseLabels = { sem_resposta: 'Sem resposta — designação válida', sim: 'Confirmada', nao: 'Recusada — aguardando substituição' };
 export const hashToken = token => createHash('sha256').update(token).digest('hex');
@@ -18,6 +19,10 @@ export async function ensureResponseTables(client) {
     destinatario_id INTEGER NOT NULL REFERENCES publicadores(id) ON DELETE CASCADE,
     criado_em TIMESTAMPTZ NOT NULL DEFAULT NOW(), enviado_em TIMESTAMPTZ, tentativa_em TIMESTAMPTZ,
     UNIQUE (versao, destinatario_id)
+  );
+  CREATE TABLE IF NOT EXISTS designacoes_recusas_responsaveis (
+    origem TEXT PRIMARY KEY,
+    publicador_id INTEGER NOT NULL REFERENCES publicadores(id) ON DELETE CASCADE
   )`);
 }
 
@@ -51,7 +56,9 @@ export async function recordAssignmentResponse(client, assignment, answer, sourc
     WHERE versao=$1 AND resposta='sem_resposta' AND expira_em > NOW() RETURNING versao`, [version, answer, source]);
   if (!rows.length) return false;
   if (answer === 'nao') await client.query(`INSERT INTO designacoes_recusas_avisos (versao, destinatario_id)
-    SELECT $1, a.publicador_id FROM acessos_app a WHERE a.super_admin=TRUE
-      OR a.permissoes->'actions'->'designacoes_confirmacoes' = 'true'::jsonb ON CONFLICT DO NOTHING`, [version]);
+    SELECT $1, p.id FROM publicadores p
+    LEFT JOIN acessos_app a ON a.publicador_id=p.id
+    LEFT JOIN grupos g ON g.id=p.grupo_id
+    WHERE ${refusalRecipientCondition('$2')} ON CONFLICT DO NOTHING`, [version, assignment.origem ?? null]);
   return true;
 }

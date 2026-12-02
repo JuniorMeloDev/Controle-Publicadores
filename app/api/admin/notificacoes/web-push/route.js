@@ -13,5 +13,6 @@ async function handle(request, method) {
 }
 
 export async function GET(request) { return handle(request, 'GET'); }
+export async function POST(request) { return handle(request, 'POST'); }
 export async function PUT(request) { return handle(request, 'PUT'); }
 export async function DELETE(request) { return handle(request, 'DELETE'); }

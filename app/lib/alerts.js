@@ -1,4 +1,5 @@
 import { buildEmailHtml, brandEmailText } from './email-layout.js';
+import { isChairmanshipPart } from './life-ministry-parts.js';
 
 export const DEFAULT_ALERT_SETTINGS = Object.freeze({
     assignmentsEnabled: true,
@@ -55,7 +56,7 @@ export function previousReportPeriod(today) {
 
 export function meaningfulAssignments(assignments) {
     // These parts are already covered by the chairman's assignment.
-    return assignments.filter(a => !/^(Comentários (iniciais|finais)|Cântico\s)/i.test(a.nome_parte));
+    return assignments.filter(a => !isChairmanshipPart(a.nome_parte));
 }
 
 export function buildNotifications({ assignments, settings, today, reportPending = false }) {

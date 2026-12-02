@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server.js';
-import { fieldPushVapid } from './field-push.js';
+import { deliverPushRows, fieldPushVapid } from './field-push.js';
 import { disableDevicePush, parsePushSubscription, pushDeviceId, pushEnabledOnLogin, PUSH_DEVICE_COOKIE, PUSH_LOGIN_COOKIE, readDevicePush, saveDevicePush } from './push-subscriptions.js';
 
 function respond(body, status = 200) {
   return NextResponse.json(body, { status, headers: { 'Cache-Control': 'private, no-store' } });
 }
 
-export async function handleDevicePush(request, method, { db, userId, general = false, vapid = fieldPushVapid() }) {
+export async function handleDevicePush(request, method, { db, userId, general = false, vapid = fieldPushVapid(), send }) {
   if (method !== 'GET' && request.headers.get('origin') !== new URL(request.url).origin) {
     return respond({ message: 'Origem da solicitação inválida.' }, 403);
   }
@@ -22,6 +22,21 @@ export async function handleDevicePush(request, method, { db, userId, general = 
     }
     const body = await request.json();
     if (body?.userId !== userId) return respond({ message: 'Sua conta mudou. Atualize a página e tente novamente.' }, 409);
+    if (method === 'POST') {
+      if (general || userId === null) return respond({ message: 'Entre na sua conta para testar o envio.' }, 403);
+      if (!vapid) return respond({ message: 'As notificações no aparelho ainda não foram configuradas.' }, 503);
+      if (!deviceId || typeof body.endpoint !== 'string' || body.endpoint.length > 1800) {
+        return respond({ message: 'Ative as notificações personalizadas neste aparelho antes de testar.' }, 409);
+      }
+      const { rows } = await db.query(`SELECT aparelho_id, endpoint, chaves FROM web_push_inscricoes
+        WHERE aparelho_id = $1 AND publicador_id = $2 AND endpoint = $3 AND chave_vapid = $4
+          AND (expira_em IS NULL OR expira_em > NOW())`, [deviceId, userId, body.endpoint, vapid.publicKey]);
+      if (!rows.length) return respond({ message: 'Ative novamente as notificações neste aparelho antes de testar.' }, 409);
+      const result = await deliverPushRows(db, rows, () => ({ payload: { deviceTest: true }, topic: 'teste-aparelho' }), vapid, send);
+      if (result.sent) return respond({ message: 'Teste aceito pelo serviço de notificações. Confira a central de notificações do aparelho.' });
+      if (result.skipped) return respond({ message: 'A inscrição venceu. Ative novamente as notificações neste aparelho.' }, 409);
+      return respond({ message: 'O serviço de notificações recusou o teste ou não respondeu. Tente novamente.' }, 502);
+    }
     const includeGeneral = !general && userId !== null && body.includeGeneral === true;
     const enableOnLogin = general && userId === null && body.enableOnLogin === true;
     if (method === 'DELETE') {

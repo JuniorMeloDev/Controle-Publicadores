@@ -25,6 +25,13 @@ test('unified history reads all assignment sources with parameterized filters', 
     assert.deepEqual(params, [900001, '2029-01-01']);
 });
 
+test('publisher assignments count the president and omit comments and songs', async () => {
+    const titles = ['Presidente', 'Comentários iniciais (1 min)', ' COMENTARIOS  FINAIS ', 'Cântico 153', 'Cantemos com alegria', 'Oração final'];
+    const rows = titles.map(nome_parte => ({ nome_parte }));
+    const assignments = await getPublisherAssignments({ query: async () => ({ rows }) }, { publisherId: 900001 });
+    assert.deepEqual(assignments.map(item => item.nome_parte), ['Presidente', 'Oração final']);
+});
+
 test('future summary returns mechanical, speech and cleaning assignments', async () => {
     let options;
     const route = loadRoute('../../app/api/admin/get-designacoes-publicador/route.js', {

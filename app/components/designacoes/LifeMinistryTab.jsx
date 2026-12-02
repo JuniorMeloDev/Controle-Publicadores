@@ -1422,8 +1422,13 @@ export function LifeMinistryTab() {
                   const stats = schedule ? getWeekCompletionStats(schedule, assignments) : item.meeting.preenchimento;
                   const readingIndex = schedule?.treasures?.findIndex(part =>
                     part.title?.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().includes('leitura da biblia')) ?? -1;
-                  const bibleReader = schedule ? (readingIndex >= 0 ? assignments[`tesouro_${readingIndex}`] : '') : stats?.leitorBiblia;
-                  const president = schedule ? assignments.presidente : stats?.presidente;
+                  const displayName = slot => {
+                    const fullName = assignments[slot];
+                    if (!fullName || schedule.participantes_externos?.some(p => p.parte_id === slot && p.nome_completo === fullName)) return fullName;
+                    return publicadores.find(p => p.nome_completo === fullName)?.nome_chamado?.trim() || fullName;
+                  };
+                  const bibleReader = schedule ? (readingIndex >= 0 ? displayName(`tesouro_${readingIndex}`) : '') : stats?.leitorBiblia;
+                  const president = schedule ? displayName('presidente') : stats?.presidente;
                   return (
                   <div
                     key={item.id}

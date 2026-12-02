@@ -1,4 +1,4 @@
-import { getPartTitles, matchLifeMinistrySlots, normalizePartTitle } from './life-ministry-parts.js';
+import { getPartTitles, isChairmanshipPart, matchLifeMinistrySlots, normalizePartTitle } from './life-ministry-parts.js';
 
 const recurringParts = [
     ['Presidência', null, /^(?:presidente|presidencia)$/], ['Ajudante'], ['Oração inicial'], ['Oração final'],
@@ -61,7 +61,7 @@ export function buildLifeMinistryHistory(rows) {
             const title = cleanTitle(row.nome_parte) || row.nome_parte;
             const normalized = normalizePartTitle(title);
             const slot = slotByRow.get(row);
-            if (omittedSlots.has(slot) || /^(?:comentarios (?:iniciais|finais)|cantico|cantemos)\b/.test(normalized)) return [];
+            if (omittedSlots.has(slot) || isChairmanshipPart(title)) return [];
 
             const section = slot?.split('_')[0];
             const recurring = recurringParts.find(([name, expectedSection, pattern]) => {

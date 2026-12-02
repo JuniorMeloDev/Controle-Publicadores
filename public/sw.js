@@ -95,6 +95,13 @@ const alertTitles = { designacao: 'Designações', limpeza: 'Limpeza', relatorio
 self.addEventListener('push', event => {
   let payload;
   try { payload = event.data?.json(); } catch { return; }
+  if (payload?.deviceTest === true) {
+    event.waitUntil(self.registration.showNotification('Teste de notificações', {
+      body: 'As notificações deste aparelho estão funcionando.',
+      icon: '/icon-192.png', tag: 'teste-aparelho',
+    }));
+    return;
+  }
   if (isBoardId(payload?.boardId)) {
     event.waitUntil(self.registration.showNotification('Mural da congregação', {
       body: 'Um novo anúncio foi publicado.',

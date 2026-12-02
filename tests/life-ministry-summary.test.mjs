@@ -37,10 +37,15 @@ test('meeting directory returns completion for every saved week in its initial r
     const route = loadRoute('../../app/api/admin/get-reunioes/route.js', {
         ...summary,
         getCalendarContext: async () => ({}), withCalendarState: row => row,
-        Pool: class { connect() { return { query: async () => {
+        Pool: class { connect() { return { query: async sql => {
             calls++;
+            assert.match(sql, /'nome_chamado', p\.nome_chamado/);
+            const namedRows = rows.map(row => ({
+                ...row,
+                nome_chamado: row.nome_parte === titles.presidente ? '  Presidente chamado  ' : ' ',
+            }));
             return { rows: [
-                { data_reuniao: '2026-11-04', tem_programacao: true, programacao: schedule, designacoes: rows },
+                { data_reuniao: '2026-11-04', tem_programacao: true, programacao: schedule, designacoes: namedRows },
                 { data_reuniao: '2026-11-11', tem_programacao: true, programacao: schedule, designacoes: rows },
                 { data_reuniao: '2026-11-18', tem_programacao: true, programacao: schedule, designacoes: [] },
                 { data_reuniao: '2026-11-25', tem_programacao: false, programacao: null, designacoes: null },
@@ -50,6 +55,8 @@ test('meeting directory returns completion for every saved week in its initial r
     const response = await route.GET({});
     assert.equal(response.status, 200); assert.equal(calls, 1);
     assert.equal(response.body[0].preenchimento.percentage, 100);
+    assert.equal(response.body[0].preenchimento.presidente, 'Presidente chamado');
+    assert.equal(response.body[0].preenchimento.leitorBiblia, assignments.tesouro_0);
     assert.equal(response.body[1].preenchimento.percentage, 100);
     assert.equal(response.body[2].preenchimento.filled, 0);
     assert.equal(response.body[3].preenchimento, null);

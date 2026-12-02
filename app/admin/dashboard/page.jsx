@@ -408,7 +408,7 @@ function CongregationDashboard() {
           setSearchTerm('');
         }
       }}>
-        <SheetContent side="right" className="w-full sm:max-w-lg md:max-w-xl lg:max-w-2xl p-0 focus:outline-none flex flex-col bg-white">
+        <SheetContent side="right" showCloseButton={false} className="w-full sm:max-w-lg md:max-w-xl lg:max-w-2xl p-0 focus:outline-none flex flex-col bg-white">
           <SheetHeader className="p-6 border-b border-gray-200 bg-gray-50/50 flex flex-row items-center justify-between">
             <div className="flex flex-col text-left">
               <SheetTitle className="text-2xl font-bold text-gray-900 flex items-center gap-2">
@@ -433,7 +433,7 @@ function CongregationDashboard() {
               </Button>
             </div>
 
-            <SheetClose className="absolute right-4 top-6 p-2 rounded-full hover:bg-gray-100 text-gray-500 hover:text-gray-900">
+            <SheetClose aria-label="Fechar" className="absolute right-4 top-6 p-2 rounded-full hover:bg-gray-100 text-gray-500 hover:text-gray-900">
               <X className="h-5 w-5" />
             </SheetClose>
           </SheetHeader>
@@ -479,7 +479,7 @@ function CongregationDashboard() {
                   className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm text-gray-900 focus:border-purple-500 focus:ring-1 focus:ring-purple-500"
                 >
                   <option value="">Todos os Grupos</option>
-                  {gruposList.map(g => (
+                  {gruposList.filter(g => !['inativos', 'removidos'].includes(g.trim().toLowerCase())).map(g => (
                     <option key={g} value={g}>{g}</option>
                   ))}
                   {/* Adicionar a opção 'Sem Grupo' se houver publicadores sem grupo */}

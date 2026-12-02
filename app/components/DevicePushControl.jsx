@@ -16,6 +16,7 @@ export function DevicePushControl({ userId = null, general = false, combined = f
   const device = loadedDevice?.userId === sessionUserId ? loadedDevice : null;
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [testing, setTesting] = useState(false);
   const [revision, setRevision] = useState(0);
   const [inviteDismissed, setInviteDismissed] = useState(false);
   const settingsButton = useRef(null);
@@ -52,7 +53,7 @@ export function DevicePushControl({ userId = null, general = false, combined = f
   }, [combined, enableOnLogin, general, sessionUserId, revision]);
 
   async function toggle() {
-    if (busy || !device) return;
+    if (busy || testing || !device) return;
     setBusy(true);
     setMessage('');
     try {
@@ -96,16 +97,37 @@ export function DevicePushControl({ userId = null, general = false, combined = f
     }
   }
 
+  async function testDevice() {
+    setTesting(true);
+    setMessage('');
+    try {
+      const { message: result } = await requestDevicePush(false, 'POST', { userId: sessionUserId, endpoint: device.subscription.endpoint });
+      setMessage(result);
+    } catch (error) {
+      setMessage(error.message);
+      setRevision(current => current + 1);
+    } finally {
+      setTesting(false);
+    }
+  }
+
   if (supported === null) return null;
   const available = device?.registration?.active && device.publicKey && Notification.permission !== 'denied';
   const inactive = device?.enabled && (device.subscription?.endpoint !== device.endpoint
     || device.subscriptionKey !== device.publicKey || Notification.permission !== 'granted');
   const inviteOpen = inviteOnEntry && general && supported && available && !device.enabled && !inviteDismissed;
+  const canTest = supported && !general && available && Notification.permission === 'granted'
+    && device.personalizedEnabled && device.subscription?.endpoint === device.endpoint && device.subscriptionKey === device.publicKey;
   const label = combined || enableOnLogin ? 'notificações' : general ? 'avisos gerais' : 'notificações personalizadas';
   return <div className="space-y-1 text-sm">
-    {supported ? <Button ref={settingsButton} type="button" variant="outline" size="sm" disabled={busy || (!device?.enabled && !available)} onClick={toggle}>
-      {device?.enabled ? `Desativar ${label}` : `Ativar ${label}`}
-    </Button> : <p className="text-gray-600">Notificações no aparelho indisponíveis neste navegador. No iPhone ou iPad, abra o app pela Tela de Início.</p>}
+    {supported ? <div className="flex flex-wrap gap-2">
+      <Button ref={settingsButton} type="button" variant="outline" size="sm" disabled={busy || testing || (!device?.enabled && !available)} onClick={toggle}>
+        {device?.enabled ? `Desativar ${label}` : `Ativar ${label}`}
+      </Button>
+      {canTest && <Button type="button" variant="outline" size="sm" disabled={busy || testing} onClick={testDevice}>
+        {testing ? 'Enviando teste…' : 'Testar neste aparelho'}
+      </Button>}
+    </div> : <p className="text-gray-600">Notificações no aparelho indisponíveis neste aplicativo ou navegador. No iPhone ou iPad, abra o app pela Tela de Início.</p>}
     {message ? <p role="status" className="text-gray-600">{message}</p>
       : supported && Notification.permission === 'denied' ? <p className="text-gray-600">Permissão bloqueada nas configurações do navegador ou do aparelho.</p>
       : inactive ? <p className="text-gray-600">Para receber novamente, desative e reative as notificações neste aparelho.</p>

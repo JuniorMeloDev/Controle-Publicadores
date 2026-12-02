@@ -1,10 +1,11 @@
 import { Pool } from '@neondatabase/serverless';
-import { NextResponse } from 'next/server';
+import { after, NextResponse } from 'next/server';
 import { getUserIdFromRequest, getUserAccess } from '@/app/lib/server-access';
 import { getActiveAssignments } from '@/app/lib/alert-service';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { assignmentVersion, hashToken, ensureResponseTables, recordAssignmentResponse } from '@/app/lib/assignment-response';
 import { deliverRefusalEmails } from '@/app/lib/assignment-response-email';
+import { deliverBellPushes } from '@/app/lib/bell-push';
 
 const pool = new Pool({ connectionString: process.env.POSTGRES_URL });
 export const dynamic = 'force-dynamic';
@@ -39,11 +40,18 @@ async function handle(request, save) {
       const recorded = await recordAssignmentResponse(client, assignment, body.resposta, source);
       await client.query('COMMIT'); committed = true;
       if (!recorded) return reply({ message: 'Esta designação já recebeu uma resposta. Atualize a página para consultar.' }, 409);
+      if (body.resposta === 'nao') after(async () => {
+        const deliveries = await Promise.allSettled([
+          deliverRefusalEmails(pool),
+          deliverBellPushes(pool, { refusalVersion: version }),
+        ]);
+        for (const result of deliveries) if (result.status === 'rejected') {
+          console.error('Falha no envio do aviso de recusa:', result.reason.code || result.reason.name);
+        }
+      });
+      return reply({ assignment, resposta: body.resposta, message: 'Resposta registrada.' });
     }
     const result = await client.query('SELECT resposta FROM designacoes_respostas WHERE versao=$1', [version]);
-    if (save && body.resposta === 'nao') {
-      try { await deliverRefusalEmails(client); } catch { /* Cron retries; the response is already committed. */ }
-    }
     return reply({ assignment, resposta: result.rows[0]?.resposta || 'sem_resposta', message: 'Resposta registrada.' });
   } catch (error) {
     if (client && !committed) await client.query('ROLLBACK').catch(() => {});

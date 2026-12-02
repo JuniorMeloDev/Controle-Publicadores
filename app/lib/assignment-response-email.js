@@ -4,6 +4,7 @@ import { createResponseLink, ensureResponseTables, assignmentVersion } from './a
 import { escapeEmailHtml, emailSender } from './email-layout';
 import { getActiveAssignments } from './alert-service';
 import { todayInBrazil } from './alerts';
+import { refusalRecipientCondition } from './assignment-refusal-responsibles.js';
 
 export function applicationOrigin() {
   const value = process.env.APP_URL || (process.env.VERCEL_PROJECT_PRODUCTION_URL ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}` : process.env.NODE_ENV !== 'production' ? 'http://localhost:3000' : '');
@@ -32,11 +33,13 @@ export async function deliverRefusalEmails(client) {
   if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) return;
   const currentVersions = (await getActiveAssignments(client, { today: todayInBrazil() })).map(assignmentVersion);
   const transport = nodemailer.createTransport({ service: 'gmail', auth: { user: process.env.EMAIL_USER, pass: process.env.EMAIL_PASS }, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000 });
-  const { rows } = await client.query(`UPDATE designacoes_recusas_avisos n SET tentativa_em=NOW() FROM publicadores p, acessos_app a, designacoes_respostas r
-    WHERE n.destinatario_id=p.id AND a.publicador_id=p.id AND r.versao=n.versao AND n.enviado_em IS NULL
+  const { rows } = await client.query(`UPDATE designacoes_recusas_avisos n SET tentativa_em=NOW()
+    FROM publicadores p LEFT JOIN acessos_app a ON a.publicador_id=p.id
+    LEFT JOIN grupos g ON g.id=p.grupo_id, designacoes_respostas r
+    WHERE n.destinatario_id=p.id AND r.versao=n.versao AND n.enviado_em IS NULL
     AND (n.tentativa_em IS NULL OR n.tentativa_em < NOW()-INTERVAL '15 minutes')
     AND n.versao=ANY($1::text[])
-    AND (a.super_admin=TRUE OR a.permissoes->'actions'->'designacoes_confirmacoes'='true'::jsonb)
+    AND ${refusalRecipientCondition("r.dados->>'origem'")}
     AND NULLIF(trim(p.email),'') IS NOT NULL
     RETURNING n.id, p.email, r.dados`, [currentVersions]);
   for (const row of rows) {

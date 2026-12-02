@@ -3,6 +3,7 @@
 import { formatDateBR, formatDateForFile } from '@/app/lib/date-format';
 import { DashboardLayout } from '@/app/components/DashboardLayout';
 import { AlertSettingsCard } from '@/app/components/AlertSettingsCard';
+import { RefusalResponsiblesCard } from '@/app/components/RefusalResponsiblesCard';
 import { GeneralPushSettingsCard } from '@/app/components/GeneralPushSettingsCard';
 import { PersonalAlertSettingsCard, PersonalPushSettingsCard } from '@/app/components/PersonalAlertSettingsCard';
 import { SettingsTabs, SettingsPanel } from '@/app/components/SettingsTabs';
@@ -1008,6 +1009,7 @@ export default function ConfiguracoesPage() {
                         <SettingsPanel value="alertas">
                             <PersonalPushSettingsCard />
                             <PersonalAlertSettingsCard />
+                            <RefusalResponsiblesCard />
                             <AlertSettingsCard />
                             <GeneralPushSettingsCard />
                         </SettingsPanel>

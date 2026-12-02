@@ -5,6 +5,8 @@ import { useState, useEffect, useMemo } from 'react';
 import { jsPDF } from 'jspdf';
 import { DesignationRowActions } from './DesignationRowActions';
 import { publicSpeechMessage } from '@/app/lib/designation-share';
+import { daysBetween, todayInBrazil } from '@/app/lib/alerts';
+import { buildPublicSpeechHistory, publicSpeechThemeKey } from '@/app/lib/public-speech-history';
 import { Loader2, Calendar, User, BookOpen, Music, Users, Plus, Edit, Menu, AlertTriangle, Printer, FileText, ChevronRight } from 'lucide-react';
 import { Button } from '@/app/components/ui/button';
 import { ConfirmationDialog } from '@/app/components/ui/confirmation-dialog';
@@ -24,6 +26,7 @@ import {
 } from "@/app/components/ui/dialog";
 import { PublisherCombobox } from '@/app/components/reunioes/PublisherCombobox';
 import { ThemeCombobox } from '@/app/components/designacoes/ThemeCombobox';
+import { PublicSpeechHistory, PublicSpeechHistoryEntries } from './PublicSpeechHistory';
 import { HistorySidebar } from '@/app/components/designacoes/HistorySidebar';
 import { useDesignationPeriod } from './DesignationPeriodContext';
 import { DesignationPeriodFilters, designationToolbarClass, designationActionClass, designationListHeaderClass } from './DesignationLayout';
@@ -44,17 +47,6 @@ const formatFullDateBR = (dateStr) => {
 const speechStatus = talk => talk.cancelado
     ? `Cancelada: ${talk.motivo_cancelamento}`
     : !talk.orador || !talk.tema || !talk.presidente_id ? 'Designações pendentes' : 'Completa';
-
-const getThemeNumber = (themeStr) => {
-    if (!themeStr) return null;
-    const match = themeStr.match(/(?:n[ºo°.]?\s*|^#?)(\d+)/i);
-    return match ? parseInt(match[1], 10) : null;
-};
-
-const normalizeText = (text) => {
-    if (!text) return '';
-    return text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim();
-};
 
 export function PublicSpeechTab() {
     const { permissions } = usePermissions();
@@ -87,7 +79,7 @@ export function PublicSpeechTab() {
     useEffect(() => {
         fetchTalks();
         fetch('/api/admin/get-publicadores').then(res => res.json()).then(setPublishers).catch(console.error);
-        fetch('/api/admin/temas-discursos').then(res => res.json()).then(setThemes).catch(console.error);
+        fetch('/api/admin/temas-discursos').then(res => res.ok ? res.json() : []).then(setThemes).catch(console.error);
     }, []);
 
     async function fetchTalks() {
@@ -132,50 +124,18 @@ export function PublicSpeechTab() {
         }));
     }, [filteredTalks, talks]);
 
-    // Detecção de tema repetido nos últimos 12 meses
-    const repeatedSpeechAlert = useMemo(() => {
-        if (!formData.tema || formData.tema.trim().length < 3) return null;
-
-        const currentNum = getThemeNumber(formData.tema);
-        const currentNorm = normalizeText(formData.tema);
-        const targetDate = formData.data ? new Date(`${formData.data}T12:00:00`) : new Date();
-
-        const duplicates = talks.filter(t => {
-            if (formData.id && t.id === formData.id) return false;
-            if (!t.tema) return false;
-
-            const tNum = getThemeNumber(t.tema);
-            const tNorm = normalizeText(t.tema);
-
-            const isSameTheme = (currentNum && tNum && currentNum === tNum) ||
-                (currentNorm.length > 5 && (tNorm.includes(currentNorm) || currentNorm.includes(tNorm)));
-
-            if (!isSameTheme) return false;
-            if (!t.data) return false;
-
-            const talkDate = new Date(`${t.data}T12:00:00`);
-            const diffDays = Math.round((targetDate.getTime() - talkDate.getTime()) / (1000 * 60 * 60 * 24));
-
-            return diffDays >= -30 && diffDays <= 365;
-        });
-
-        if (duplicates.length === 0) return null;
-
-        duplicates.sort((a, b) => new Date(b.data) - new Date(a.data));
-        const lastOne = duplicates[0];
-        const talkDate = new Date(`${lastOne.data}T12:00:00`);
-        const diffDays = Math.max(0, Math.round((targetDate.getTime() - talkDate.getTime()) / (1000 * 60 * 60 * 24)));
-        const monthsAgo = Math.round(diffDays / 30);
-
-        return {
-            count: duplicates.length,
-            lastDate: formatDate(lastOne.data),
-            orador: lastOne.orador || 'Orador não informado',
-            congregacao: lastOne.congregacao || '',
-            monthsAgo,
-            isRecent: diffDays <= 180
-        };
-    }, [formData.tema, formData.data, formData.id, talks]);
+    const today = todayInBrazil();
+    const history = useMemo(() => buildPublicSpeechHistory(talks, themes, today), [talks, themes, today]);
+    const themeKey = publicSpeechThemeKey(formData.tema, themes);
+    const previousEntries = group => (group?.entries || [])
+        .filter(talk => String(talk.id) !== String(formData.id)).slice(0, 3);
+    const recentTheme = previousEntries(history.byTheme.get(themeKey));
+    const recentPresident = previousEntries(history.byPresident.get(String(formData.presidente_id)));
+    const targetDate = formData.data || today;
+    const daysSinceTheme = recentTheme.length ? daysBetween(recentTheme[0].data, targetDate) : Infinity;
+    const nextMatchingTalk = themeKey && talks.find(talk => talk.id && String(talk.id) !== String(formData.id)
+        && !talk.cancelado && talk.data >= today && publicSpeechThemeKey(talk.tema, themes) === themeKey
+        && daysBetween(targetDate, talk.data) >= -365 && daysBetween(targetDate, talk.data) <= 30);
 
     const handleExportSchedulePDF = () => {
         if (filteredTalks.length === 0) return;
@@ -394,7 +354,8 @@ export function PublicSpeechTab() {
                     </div>
                 )}
 
-                <div className="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">
+                <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:w-auto">
+                    <PublicSpeechHistory history={history} loading={loading} error={error} />
                     <Button
                         variant="outline"
                         onClick={handleExportSchedulePDF}
@@ -417,7 +378,7 @@ export function PublicSpeechTab() {
                                 Novo discurso
                             </button>
                         </DialogTrigger>
-                        <DialogContent className="bg-white sm:max-w-lg">
+                        <DialogContent className="max-h-[90dvh] overflow-y-auto bg-white sm:max-w-lg">
                             <DialogHeader>
                                 <DialogTitle className="text-gray-900">{formData.id ? 'Editar Discurso' : 'Novo Discurso'}</DialogTitle>
                             </DialogHeader>
@@ -448,25 +409,17 @@ export function PublicSpeechTab() {
                                         value={formData.tema}
                                         onChange={val => setFormData({ ...formData, tema: val })}
                                     />
-                                    {repeatedSpeechAlert && (
-                                        <div className={`p-3 rounded-lg border flex items-start gap-2.5 text-xs animate-in fade-in duration-200 mt-2 ${
-                                            repeatedSpeechAlert.isRecent
-                                                ? 'bg-red-50 border-red-200 text-red-800'
-                                                : 'bg-amber-50 border-amber-200 text-amber-800'
-                                        }`}>
-                                            <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${
-                                                repeatedSpeechAlert.isRecent ? 'text-red-600' : 'text-amber-600'
-                                            }`} />
-                                            <div className="flex-1">
-                                                <p className="font-bold">
-                                                    {repeatedSpeechAlert.isRecent ? 'Alerta Crítico: Tema Proferido Recentemente!' : 'Atenção: Tema Proferido nos Últimos 12 Meses'}
-                                                </p>
-                                                <p className="mt-0.5 leading-relaxed">
-                                                    Este tema foi feito em <strong>{repeatedSpeechAlert.lastDate}</strong> ({repeatedSpeechAlert.monthsAgo === 0 ? 'menos de 1 mês atrás' : `há cerca de ${repeatedSpeechAlert.monthsAgo} meses`}) por <strong>{repeatedSpeechAlert.orador}</strong>{repeatedSpeechAlert.congregacao ? ` (${repeatedSpeechAlert.congregacao})` : ''}.
-                                                </p>
-                                            </div>
-                                        </div>
-                                    )}
+                                    {themeKey && !loading && !error && <div className="space-y-2">
+                                        <p className="text-sm font-medium text-gray-900">Últimas vezes deste tema</p>
+                                        <PublicSpeechHistoryEntries entries={recentTheme} />
+                                        {daysSinceTheme >= 0 && daysSinceTheme <= 365 && (
+                                            <p className="flex items-center gap-2 text-xs text-amber-700">
+                                                <AlertTriangle size={14} className="shrink-0" aria-hidden="true" />
+                                                {daysSinceTheme <= 180 ? 'Tema registrado nos últimos 6 meses.' : 'Tema registrado nos últimos 12 meses.'}
+                                            </p>
+                                        )}
+                                        {nextMatchingTalk && <p className="text-xs text-amber-700">Tema também programado para {formatDate(nextMatchingTalk.data)}.</p>}
+                                    </div>}
                                 </div>
                                 <div className="space-y-2">
                                     <Label className="text-gray-700">Presidente</Label>
@@ -476,6 +429,10 @@ export function PublicSpeechTab() {
                                         value={formData.presidente_id}
                                         onChange={val => setFormData({ ...formData, presidente_id: val })}
                                     />
+                                    {formData.presidente_id && !loading && !error && <div className="space-y-2">
+                                        <p className="text-sm font-medium text-gray-900">Últimas presidências</p>
+                                        <PublicSpeechHistoryEntries entries={recentPresident} byPresident />
+                                    </div>}
                                 </div>
                             </div>
                             <DialogFooter>

@@ -100,6 +100,27 @@ test('the authenticated bell can enable and disable both notification types for 
   assert.equal(calls.length, 3);
 });
 
+test('a test push is sent only to the active subscription of the authenticated device', async () => {
+  const sent = [];
+  const options = {
+    userId: 101, vapid,
+    db: { async query(sql, params) {
+      assert.match(sql, /aparelho_id = \$1 AND publicador_id = \$2 AND endpoint = \$3 AND chave_vapid = \$4/);
+      assert.deepEqual(params, [deviceId, 101, params[2], vapid.publicKey]);
+      return { rows: params[2] === endpoint('a') ? [{ aparelho_id: deviceId, endpoint: params[2], chaves: keys }] : [] };
+    } },
+    send: async (subscription, data) => sent.push([subscription.endpoint, JSON.parse(data)]),
+  };
+  const request = (address, userId = 101) => ({
+    url: origin, headers, cookies: { get: () => ({ value: deviceId }) },
+    json: async () => ({ userId, endpoint: address }),
+  });
+  assert.equal((await handleDevicePush(request(endpoint('a'), 102), 'POST', options)).status, 409);
+  assert.equal((await handleDevicePush(request(endpoint('other')), 'POST', options)).status, 409);
+  assert.equal((await handleDevicePush(request(endpoint('a')), 'POST', options)).status, 200);
+  assert.deepEqual(sent, [[endpoint('a'), { deviceTest: true }]]);
+});
+
 test('the login opt-in cookie is scoped to its device and is cleared when notifications are disabled', async () => {
   const calls = [];
   const options = { db: { async query(sql, params) { calls.push({ sql, params }); return { rows: [] }; } }, userId: null, general: true, vapid };
@@ -193,7 +214,12 @@ test('scheduled push uses the unread bell notifications, sends once per device a
   ];
   const assignment = { id: 'vida-1', publicador_id: 101 };
   const sent = [], ledger = new Set(), requests = [];
+  let temporaryFailure = true;
   const client = { async query(sql, params) {
+    if (sql.startsWith('DELETE FROM web_push_alertas_envios')) {
+      ledger.delete(params[0] + ':' + params[2]);
+      return { rows: [] };
+    }
     if (sql.startsWith('DELETE')) return { rows: [] };
     if (sql.startsWith('SELECT')) {
       assert.match(sql, /WHERE publicador_id IS NOT NULL/);
@@ -218,12 +244,17 @@ test('scheduled push uses the unread bell notifications, sends once per device a
       return [{ id: 'designação:teste', category: 'designacao', detail: 'fixture private', read: false },
         { id: 'lida:1', category: 'limpeza', read: true }];
     },
-    deliverPushRows: (db, items, message, config, _send, claim) =>
-      deliverPushRows(db, items, message, config, async (sub, data) => sent.push([sub.endpoint, JSON.parse(data)]), claim),
+    deliverPushRows: (db, items, message, config, _send, reservation) =>
+      deliverPushRows(db, items, message, config, async (sub, data) => {
+        if (sub.endpoint === endpoint('b') && temporaryFailure) throw Object.assign(new Error('fixture'), { statusCode: 503 });
+        sent.push([sub.endpoint, JSON.parse(data)]);
+      }, reservation),
   });
-  assert.deepEqual(await worker(client, { today: '2030-01-07', settings: {}, vapid }), { sent: 2, failed: 0, skipped: 1 });
+  assert.deepEqual(await worker(client, { today: '2030-01-07', settings: {}, vapid }), { sent: 1, failed: 1, skipped: 1 });
+  temporaryFailure = false;
+  assert.deepEqual(await worker(client, { today: '2030-01-07', settings: {}, vapid }), { sent: 1, failed: 0, skipped: 2 });
   assert.deepEqual(await worker(client, { today: '2030-01-07', settings: {}, vapid }), { sent: 0, failed: 0, skipped: 3 });
-  assert.deepEqual(requests, [101, 102, 101, 102]);
+  assert.deepEqual(requests, [101, 102, 101, 102, 101, 102]);
   assert.deepEqual(sent, ['a', 'b'].map(name => [endpoint(name), { alertId: 'designação:teste', category: 'designacao' }]));
 });
 
@@ -300,4 +331,6 @@ test('service worker displays generic copy and opens the exact notice with or wi
   assert.equal(shown[3].body, 'Um novo anúncio foi publicado.');
   await dispatch('notificationclick', { notification: { ...shown[3], close() {} } });
   assert.equal(boardNoticeFromHash(new URL(opened[3]).hash), 42);
+  await dispatch('push', { data: { json: () => ({ deviceTest: true }) } });
+  assert.equal(shown[4].tag, 'teste-aparelho');
 });

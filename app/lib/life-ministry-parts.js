@@ -2,6 +2,10 @@ export function normalizePartTitle(value) {
     return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
 }
 
+export function isChairmanshipPart(title) {
+    return /^(comentarios (iniciais|finais)|cantico|cantemos)\b/.test(normalizePartTitle(title));
+}
+
 export function truncatePartTitle(title) {
     if (!title) return '';
     const normalized = normalizePartTitle(title);

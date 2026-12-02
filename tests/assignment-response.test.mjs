@@ -3,10 +3,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { loadModule, loadRoute } from './helpers/load-source.mjs';
+import { refusalRecipientCondition, validateRefusalResponsibles } from '../app/lib/assignment-refusal-responsibles.js';
 
 const responses = await loadModule('../../app/lib/assignment-response.js');
 const dateFormat = await loadModule('../../app/lib/date-format.js');
-const assignment = { id: 'vida-123', publicador_id: 7, data_reuniao: '2030-01-10', nome_parte: 'Leitura', nome_completo: 'Pessoa fictícia', descricao_semana: 'Semana', reuniao_id: 8 };
+const assignment = { id: 'vida-123', origem: 'vida_ministerio', publicador_id: 7, data_reuniao: '2030-01-10', nome_parte: 'Leitura', nome_completo: 'Pessoa fictícia', descricao_semana: 'Semana', reuniao_id: 8 };
 const version = responses.assignmentVersion(assignment);
 
 test('assignment versions invalidate old invitations after date, publisher or part changes', () => {
@@ -36,7 +37,7 @@ test('resends create hashed bearer links and preserve existing answers and invit
   assert.notEqual(link, await responses.createResponseLink(client, assignment, 'https://example.test'));
 });
 
-test('only a new refusal enqueues notices, requiring explicit permission or super admin', async () => {
+test('only a new refusal enqueues notices for existing recipients and its configured assignment type', async () => {
   let changed = true; const calls = [];
   const client = { query: async (sql, values) => { calls.push({ sql, values }); return { rows: sql.startsWith('UPDATE') && changed ? [{ versao: version }] : [] }; } };
   assert.equal(await responses.recordAssignmentResponse(client, assignment, 'sim', 'app'), true);
@@ -45,13 +46,15 @@ test('only a new refusal enqueues notices, requiring explicit permission or supe
   assert.equal(await responses.recordAssignmentResponse(client, assignment, 'nao', 'email'), true);
   const notice = calls.find(c => c.sql.includes('INSERT INTO designacoes_recusas_avisos'));
   assert.match(notice.sql, /super_admin=TRUE/); assert.match(notice.sql, /designacoes_confirmacoes/);
+  assert.match(notice.sql, /x.publicador_id=p.id AND x.origem=\$2/);
+  assert.deepEqual(notice.values, [version, 'vida_ministerio']);
   changed = false; calls.length = 0;
   assert.equal(await responses.recordAssignmentResponse(client, assignment, 'nao', 'email'), false);
   assert.ok(!calls.some(c => c.sql.includes('INSERT INTO designacoes_recusas_avisos')));
   await assert.rejects(responses.recordAssignmentResponse(client, assignment, 'maybe', 'app'));
 });
 
-function responseRoute({ tokenRows = [{ publicador_id: 7, versao: version }], active = [assignment], userId = 7, recorded = true } = {}) {
+function responseRoute({ tokenRows = [{ publicador_id: 7, versao: version }], active = [assignment], userId = 7, recorded = true, ...dependencies } = {}) {
   const writes = [];
   return { writes, ...loadRoute('../../app/api/designacoes/resposta/route.js', {
     Pool: class { connect() { return { release() {}, query: async (sql, values) => {
@@ -63,6 +66,7 @@ function responseRoute({ tokenRows = [{ publicador_id: 7, versao: version }], ac
     getActiveAssignments: async (_client, options) => { assert.equal(options.publisherId, 7); return active; },
     ensureResponseTables: async () => {}, assignmentVersion: responses.assignmentVersion, hashToken: responses.hashToken,
     recordAssignmentResponse: async () => recorded,
+    ...dependencies,
   }) };
 }
 const request = body => ({ url: 'https://example.test/api/designacoes/resposta', headers: new Headers({ origin: 'https://example.test' }), json: async () => body });
@@ -74,6 +78,22 @@ test('email replies do not require a session; expired, cancelled and altered inv
   assert.equal((await responseRoute({ active: [] }).POST(request(body))).status, 410);
   assert.equal((await responseRoute({ active: [{ ...assignment, publicador_id: 8 }] }).POST(request(body))).status, 410);
   assert.equal((await responseRoute({ recorded: false }).POST(request(body))).status, 409);
+});
+
+test('a committed refusal dispatches email and push for the recorded refusal', async () => {
+  const deferred = [], delivery = [];
+  const route = responseRoute({
+    after: callback => deferred.push(callback),
+    deliverRefusalEmails: async () => delivery.push('email'),
+    deliverBellPushes: async (_pool, options) => delivery.push(options.refusalVersion),
+  });
+  const result = await route.POST(request({ versao: version, resposta: 'nao' }));
+  assert.equal(result.body.resposta, 'nao');
+  assert.equal(route.writes.at(-1).sql, 'COMMIT');
+  assert.equal(deferred.length, 1);
+  assert.deepEqual(delivery, []);
+  await deferred[0]();
+  assert.deepEqual(delivery, ['email', version]);
 });
 
 test('app response uses authenticated ownership and rejects invalid answers and foreign origins', async () => {
@@ -104,7 +124,7 @@ function emailModule(dependencies) {
   const context = vm.createContext({ URL, process: { env: { APP_URL: 'https://example.test', EMAIL_USER: 'sender@example.test', EMAIL_PASS: 'fictional' } },
     ...responses, ...dateFormat, ensureResponseTables: async () => {}, todayInBrazil: () => '2030-01-07', getActiveAssignments: async () => [assignment],
     escapeEmailHtml: value => String(value).replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('&token', '&amp;token'),
-    emailSender: address => address, ...dependencies });
+    emailSender: address => address, refusalRecipientCondition, ...dependencies });
   vm.runInContext(source + '\nglobalThis.api = { confirmationEmailContent, deliverRefusalEmails };', context);
   return context.api;
 }
@@ -133,9 +153,32 @@ test('SMTP failure leaves refusal email pending for cron and retries recheck cur
   const claim = calls.find(c => c.sql.includes('RETURNING n.id'));
   assert.match(claim.sql, /n.enviado_em IS NULL/); assert.match(claim.sql, /15 minutes/);
   assert.match(claim.sql, /designacoes_confirmacoes.*'true'::jsonb/);
+  assert.match(claim.sql, /x.publicador_id=p.id AND x.origem=r.dados->>'origem'/);
   assert.deepEqual(Array.from(claim.values[0]), [version]);
   fail = false; await mailApi.deliverRefusalEmails(client);
   assert.equal(sends, 2); assert.ok(calls.some(c => c.sql.includes('SET enviado_em')));
+});
+
+test('responsible settings validate category and eligibility before saving an assignment-specific choice', async () => {
+  const calls = [];
+  const route = loadRoute('../../app/api/admin/alertas/configuracoes/responsaveis/route.js', {
+    Pool: class { async connect() { return { release() {}, query: async (sql, values) => {
+      calls.push({ sql, values });
+      return { rows: [] };
+    } }; } },
+    getUserIdFromRequest: () => 1, getUserPermissions: async () => ({}), isAllowed: () => true,
+    ensureResponseTables: async () => {}, getAbsenceRecipients: async () => [{ id: 7, nome_completo: 'Publicador', email: 'fixture@example.test' }],
+    validateRefusalResponsibles, registerAuditLog: async () => {},
+  });
+  assert.equal((await route.PUT(request({ unknown: 7 }))).status, 400);
+  assert.equal((await route.PUT(request({ vida_ministerio: 42 }))).status, 400);
+  assert.equal(calls.length, 0);
+  const saved = await route.PUT(request({ vida_ministerio: 7, limpeza_semanal: 7 }));
+  assert.equal(saved.status, 200);
+  assert.deepEqual(JSON.parse(JSON.stringify(saved.body)), {
+    responsaveis: { vida_ministerio: 7, limpeza_semanal: 7 }, publicadores: [{ id: 7, nome: 'Publicador' }],
+  });
+  assert.equal(calls.at(-1).sql, 'COMMIT');
 });
 
 test('confirmation list denies users without explicit access before querying assignments', async () => {

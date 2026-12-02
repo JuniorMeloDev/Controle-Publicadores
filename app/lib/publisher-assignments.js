@@ -1,4 +1,5 @@
 import { eligibleCleaningGroup } from './cleaning-groups.js';
+import { meaningfulAssignments } from './alerts.js';
 
 // Read each assignment from its owning table so edits and removals are reflected immediately.
 const normalizeName = expression => `lower(translate(regexp_replace(trim(${expression}), '\\s+', ' ', 'g'),
@@ -81,5 +82,5 @@ export async function getPublisherAssignments(client, { publisherId, futureOnly 
         ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''}
         ORDER BY a.data_reuniao ASC, a.categoria, a.nome_parte, a.id
     `, params);
-    return result.rows;
+    return meaningfulAssignments(result.rows);
 }

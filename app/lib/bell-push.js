@@ -2,17 +2,21 @@ import { createHash } from 'node:crypto';
 import { getActiveAssignments } from './alert-service';
 import { assignmentVersion } from './assignment-response';
 import { getBellNotifications } from './bell-notifications';
+import { getRefusalNotifications } from './assignment-refusals';
 import { deliverPushRows, fieldPushVapid } from './field-push';
 
-export async function deliverBellPushes(client, { today, settings, vapid = fieldPushVapid() }) {
+export async function deliverBellPushes(client, { today, settings, refusalVersion, vapid = fieldPushVapid() }) {
   if (!vapid) return null;
   await client.query('DELETE FROM web_push_inscricoes WHERE expira_em <= NOW()');
   const { rows: subscriptions } = await client.query(`SELECT aparelho_id, publicador_id, endpoint, chaves
-    FROM web_push_inscricoes WHERE publicador_id IS NOT NULL AND chave_vapid = $1
-    AND (expira_em IS NULL OR expira_em > NOW()) ORDER BY publicador_id`, [vapid.publicKey]);
+    FROM web_push_inscricoes s WHERE publicador_id IS NOT NULL AND chave_vapid = $1
+    AND (expira_em IS NULL OR expira_em > NOW())
+    ${refusalVersion ? `AND EXISTS (SELECT 1 FROM designacoes_recusas_avisos n
+      WHERE n.versao = $2 AND n.destinatario_id = s.publicador_id)` : ''}
+    ORDER BY publicador_id`, refusalVersion ? [vapid.publicKey, refusalVersion] : [vapid.publicKey]);
   if (!subscriptions.length) return { sent: 0, failed: 0, skipped: 0 };
-  const active = await getActiveAssignments(client, { today });
-  const versions = active.map(assignmentVersion);
+  const active = refusalVersion ? [] : await getActiveAssignments(client, { today });
+  const versions = refusalVersion ? [refusalVersion] : active.map(assignmentVersion);
   const assignments = new Map();
   for (const item of active) {
     const id = Number(item.publicador_id);
@@ -24,9 +28,10 @@ export async function deliverBellPushes(client, { today, settings, vapid = field
   for (const device of subscriptions) {
     const id = device.publicador_id;
     if (!notices.has(id)) {
-      const items = await getBellNotifications(client, id, today, {
-        settings, versions, assignments: assignments.get(id) || [], includeField: false,
-      });
+      const items = refusalVersion ? await getRefusalNotifications(client, id, { versions })
+        : await getBellNotifications(client, id, today, {
+          settings, versions, assignments: assignments.get(id) || [], includeField: false,
+        });
       notices.set(id, items.filter(item => !item.read));
     }
     for (const item of notices.get(id)) rows.push({ ...device, item });
@@ -34,7 +39,7 @@ export async function deliverBellPushes(client, { today, settings, vapid = field
   return deliverPushRows(client, rows, ({ item }) => ({
     payload: { alertId: item.id, category: item.category },
     topic: createHash('sha256').update(item.id).digest('base64url').slice(0, 32),
-  }), vapid, undefined, async row => {
+  }), vapid, undefined, { claim: async row => {
     const { rows: claimed } = await client.query(`INSERT INTO web_push_alertas_envios (aparelho_id, publicador_id, notificacao_id)
       SELECT s.aparelho_id, s.publicador_id, $4 FROM web_push_inscricoes s
       WHERE s.aparelho_id = $1 AND s.publicador_id = $2 AND s.endpoint = $3 AND s.chave_vapid = $5
@@ -42,5 +47,9 @@ export async function deliverBellPushes(client, { today, settings, vapid = field
         AND NOT EXISTS (SELECT 1 FROM alertas_lidos l WHERE l.publicador_id = s.publicador_id AND l.notificacao_id = $4)
       ON CONFLICT DO NOTHING RETURNING aparelho_id`, [row.aparelho_id, row.publicador_id, row.endpoint, row.item.id, vapid.publicKey]);
     return claimed.length > 0;
-  });
+  }, release: async row => {
+    await client.query(`DELETE FROM web_push_alertas_envios
+      WHERE aparelho_id = $1 AND publicador_id = $2 AND notificacao_id = $3`,
+    [row.aparelho_id, row.publicador_id, row.item.id]);
+  } });
 }
