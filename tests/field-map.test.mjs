@@ -12,6 +12,8 @@ test('PDF maps validate size, extension and actual content, sanitizing file name
   const prepared = await prepareFieldMap(file('../mapa\n.pdf'));
   assert.equal(prepared.name, 'mapa.pdf');
   assert.deepEqual(prepared.buffer, pdf);
+  const longName = await prepareFieldMap(file(`${'á'.repeat(220)}.PDF `));
+  assert.equal(longName.name, `${'á'.repeat(176)}.PDF`);
   const fullSize = Buffer.alloc(MAX_FIELD_MAP_BYTES, 32);
   fullSize.write('%PDF-1.4');
   fullSize.write('%%EOF', fullSize.length - 5);
@@ -27,6 +29,10 @@ function fixture({ allowed = true, auditFails = false, found = true } = {}) {
   const route = loadRoute('../../app/api/admin/servico-campo/mapas/route.js', {
     Pool: class { async connect() { return { release() {}, query: async (sql, params) => {
       calls.push({ sql, params });
+      if (sql.startsWith('INSERT INTO campo_mapas')) {
+        const [chave, territorio_id, nome, , tamanho] = params;
+        return { rows: [{ chave, territorio_id, nome, tamanho }] };
+      }
       return { rows: sql.startsWith('SELECT nome') ? found ? [{ nome: 'mapa.pdf', conteudo: pdf }] : [] : sql.startsWith('SELECT id') ? [{ id: 2 }] : [] };
     } }; } }, NextResponse: Response,
     authorizeRequest: async () => allowed ? null : { status: 403 },
@@ -63,4 +69,12 @@ test('map replacements are audited in the same transaction and failures roll bac
   const failed = fixture({ auditFails: true });
   assert.equal((await failed.route.POST(upload())).status, 500);
   assert.equal(failed.calls.at(-1).sql, 'ROLLBACK');
+});
+
+test('replacing the congregation PDF returns the saved metadata to update the page', async () => {
+  const { route, calls } = fixture();
+  const response = await route.POST({ formData: async () => new Map([['arquivo', file('mapa-novo.pdf')]]) });
+  assert.equal(response.status, 200);
+  assert.deepEqual(response.body.mapa, { chave: 'geral', territorio_id: null, nome: 'mapa-novo.pdf', tamanho: pdf.length });
+  assert.equal(calls.at(-1).sql, 'COMMIT');
 });

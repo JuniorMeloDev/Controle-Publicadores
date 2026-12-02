@@ -235,6 +235,10 @@ export function FieldServiceTab() {
   }
   const openShare = message => { setShareMessage(message); setShareFeedback(''); };
   const batchSaved = async message => { setFeedback(message); await refresh(undefined, true); };
+  const generalMapSaved = map => setData(current => ({
+    ...current,
+    mapas: [...current.mapas.filter(item => item.chave !== map.chave), map],
+  }));
   async function notifyOuting() {
     const result = await api({ action: 'notify', entity: 'saidas', id: pendingNotification.id });
     setFeedback(result.notificacoes
@@ -267,7 +271,7 @@ export function FieldServiceTab() {
     <StatusToast message={feedback} type="success" onClose={() => setFeedback('')} />
     {section === 'territorios' && !loading && !error && <>
       <CongregationSchematic territories={data.territorios} onSelect={setMapTerritoryId} />
-      <details className="rounded-xl border border-gray-200 bg-white p-4"><summary className="cursor-pointer text-sm font-medium text-gray-700">PDF geral original</summary><div className="mt-3"><FieldMapAttachment map={data.mapas.find(map => map.chave === 'geral')} canEdit={canEdit} onSaved={() => refresh()} /></div></details>
+      <details className="rounded-xl border border-gray-200 bg-white p-4"><summary className="cursor-pointer text-sm font-medium text-gray-700">PDF geral de referência</summary><div className="mt-3"><FieldMapAttachment map={data.mapas.find(map => map.chave === 'geral')} canEdit={canEdit} onSaved={generalMapSaved} /></div></details>
       <details className="rounded-xl border border-gray-200 bg-white p-4" onToggle={event => setShowGeographicMap(event.currentTarget.open)}><summary onClick={event => { if (mapEditing) event.preventDefault(); }} className="cursor-pointer text-sm font-medium text-gray-700">Editar limites geográficos no Google Maps (opcional)</summary>{showGeographicMap && <div className="mt-3"><TerritoryBoundaryEditor canEdit={canEdit} territories={data.territorios} onEditingChange={setMapEditing} onSaved={() => refresh(undefined, true)} /></div>}</details>
     </>}
     <section id={`campo-panel-${section}`} role="tabpanel" aria-labelledby={`campo-tab-${section}`} className="bg-white rounded-xl border border-gray-200 overflow-hidden">

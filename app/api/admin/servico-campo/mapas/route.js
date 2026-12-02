@@ -31,7 +31,8 @@ export async function POST(request) {
   let client;
   let transaction = false;
   try {
-    const form = await request.formData();
+    const form = await request.formData().catch(() => null);
+    if (!form) return NextResponse.json({ message: 'O servidor recebeu um envio incompleto. Selecione o PDF e tente novamente.' }, { status: 400 });
     let territoryId;
     try { territoryId = fieldId(form.get('territorio'), true); } catch { return NextResponse.json({ message: 'Território inválido.' }, { status: 400 }); }
     const map = await prepareFieldMap(form.get('arquivo'));
@@ -42,10 +43,10 @@ export async function POST(request) {
       await client.query('ROLLBACK'); transaction = false;
       return NextResponse.json({ message: 'Território não encontrado.' }, { status: 404 });
     }
-    const key = await saveFieldMap(client, territoryId, map);
-    await registerAuditLog(client, { userId: getUserIdFromRequest(request), action: 'campo_mapa_salvo', entity: 'campo_mapa', entityId: key, details: { nome: map.name, tamanho: map.buffer.length } });
+    const savedMap = await saveFieldMap(client, territoryId, map);
+    await registerAuditLog(client, { userId: getUserIdFromRequest(request), action: 'campo_mapa_salvo', entity: 'campo_mapa', entityId: savedMap.chave, details: { nome: savedMap.nome, tamanho: savedMap.tamanho } });
     await client.query('COMMIT'); transaction = false;
-    return NextResponse.json({ message: 'Mapa salvo.' });
+    return NextResponse.json({ message: 'Mapa salvo.', mapa: savedMap });
   } catch (error) {
     if (transaction) await client.query('ROLLBACK');
     return NextResponse.json({ message: error.status ? error.message : 'Não foi possível salvar o mapa.' }, { status: error.status || 500 });
