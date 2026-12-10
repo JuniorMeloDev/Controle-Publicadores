@@ -16,6 +16,14 @@ const personal = { isSuperAdmin: false, permissions: access.normalizePermissions
 const all = { isSuperAdmin: true, permissions: access.buildAllPermissions() };
 const editor = loadService('access-editor.js', ['createAccessDrafts', 'summarizeAccessDrafts', 'setDraftPermission']);
 
+test('Assistente requires its own grant for the page and all conversation methods', () => {
+  const paths = [['/admin/assistente', 'GET'], ...['GET', 'HEAD', 'POST', 'DELETE'].map(method => ['/api/admin/assistente', method])];
+  for (const value of [undefined, false, true]) {
+    const role = { ...personal, permissions: access.normalizePermissions({ pages: { dashboard: true, assistente: value } }) };
+    for (const [path, method] of paths) assert.equal(canAccessRoute(role, path, method), value === true);
+  }
+});
+
 test('access editor loads saved grants and saves checked and unchecked changes together', async () => {
   const original = { pages: { publicadores: true }, actions: { designacoes_salvar: true } };
   let drafts = editor.createAccessDrafts(['8'], { 8: original });

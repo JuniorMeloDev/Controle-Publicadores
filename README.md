@@ -42,6 +42,14 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
+## Assistente
+
+1. Execute `npm run migrate:assistente` com as variáveis do banco do ambiente onde o chat será usado.
+2. Configure no servidor ao menos uma chave de API. O Assistente tenta os provedores configurados na ordem Gemini, Groq, Mistral, OpenRouter, NVIDIA e Cerebras. Use `GEMINI_MODEL` para trocar o modelo Gemini e `GEMINI_TIMEOUT_MS` para definir o tempo de espera em milissegundos, dentro do limite total de 50 segundos da chamada de chat. A NVIDIA usa `NVIDIA_API_KEY` e o modelo `nvidia/nemotron-3.5-lightning-30b-a3b` por padrão. `NVIDIA_MODEL` é opcional.
+3. Em **Gestão de Acessos → Telas**, marque **Assistente** para os publicadores escolhidos. O link aparece na seção **Congregação**.
+
+Antes de exibir a resposta, o chat dá até 8 segundos para cada provedor começar a enviar texto. Se a tentativa falhar, o chat passa ao próximo provedor disponível. O contexto enviado vem das mensagens da própria conversa. O histórico pertence à conta do publicador e fica fora da exportação de backup pela interface.
+
 ## Privilégios mecânicos
 
 Em **Vida e Ministério**, o botão de **designações dos estudantes (S-89)** ao lado

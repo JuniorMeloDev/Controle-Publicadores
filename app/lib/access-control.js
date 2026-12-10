@@ -1,5 +1,6 @@
 export const PAGE_PERMISSIONS = [
   { key: 'dashboard', label: 'Visão Geral', path: '/admin/dashboard' },
+  { key: 'assistente', label: 'Assistente', path: '/admin/assistente' },
   { key: 'publicadores', label: 'Publicadores', path: '/admin/gerenciar' },
   { key: 'designacoes', label: 'Designações', path: '/admin/designacoes' },
   { key: 'reunioes', label: 'Reuniões', path: '/admin/reunioes' },

@@ -9,7 +9,7 @@ import {
   Search, Home, Users, Calendar,
   LogOut, Menu, ChevronRight,
   User, Key, ChevronDown, X, Loader2, Eye, EyeOff,
-  Clock, BarChart3, Settings
+  Clock, BarChart3, Settings, MessageSquare
 } from 'lucide-react';
 import { Button } from '@/app/components/ui/button';
 import { Input } from '@/app/components/ui/input';
@@ -32,11 +32,13 @@ const navigation = [
   { name: "Designações", href: "/admin/designacoes", icon: Calendar },
   { name: "Reuniões", href: "/admin/reunioes", icon: Clock },
   { name: "Relatórios", href: "/admin/relatorios", icon: BarChart3 },
+  { name: 'Assistente', href: '/admin/assistente', icon: MessageSquare },
   { name: "Configurações", href: "/admin/configuracoes", icon: Settings },
 ];
 
 const routeTitleMap = {
   "/admin/dashboard": "Visão Geral",
+  "/admin/assistente": "Assistente",
   "/admin/gerenciar": "Publicadores",
   "/admin/designacoes": "Designações",
   "/admin/reunioes": "Reuniões",
@@ -141,7 +143,7 @@ export function DashboardLayout({ children, contentClassName = '' }) {
     ? (permissions?.pages?.dashboard ? 'congregacao' : 'pessoal')
     : personalPaths.includes(href) ? 'pessoal' : 'congregacao';
   const congregationNavigation = filteredNavigation.filter(item => navigationSection(item.href) === 'congregacao');
-  const routeSection = personalPaths.includes(pathname) ? navigationSection(pathname) : 'congregacao';
+  const routeSection = navigationSection(pathname);
   const activeSection = congregationNavigation.length
     ? navigationChoice?.pathname === pathname ? navigationChoice.section : routeSection
     : 'pessoal';
