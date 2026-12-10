@@ -19,6 +19,7 @@ function DesignacoesContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const highlightId = searchParams.get('highlight');
+  const abaInicial = searchParams.get('aba') === 'privilegios-mecanicos' ? 'privilegios-mecanicos' : 'vida-ministerio';
   const isModalOpen = Boolean(highlightId);
 
   const handleCloseModal = () => {
@@ -46,7 +47,7 @@ function DesignacoesContent() {
             </div>
          </div>
 
-         <DesignationPeriodProvider><Tabs defaultValue="vida-ministerio" className="w-full">
+         <DesignationPeriodProvider><Tabs defaultValue={abaInicial} className="w-full">
             <TabsList className="grid w-full grid-cols-2 lg:grid-cols-5 h-auto gap-1 p-1 bg-gray-100/80 rounded-xl">
               <TabsTrigger value="vida-ministerio" className="h-10 min-w-0 px-2 text-xs sm:text-sm">Vida e Ministério</TabsTrigger>
               <TabsTrigger value="discursos-publicos" className="h-10 min-w-0 px-2 text-xs sm:text-sm">Discursos Públicos</TabsTrigger>

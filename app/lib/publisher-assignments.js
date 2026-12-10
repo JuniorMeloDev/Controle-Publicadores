@@ -5,7 +5,7 @@ import { meaningfulAssignments } from './alerts.js';
 const normalizeName = expression => `lower(translate(regexp_replace(trim(${expression}), '\\s+', ' ', 'g'),
     'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc'))`;
 
-export async function getPublisherAssignments(client, { publisherId, futureOnly = false, since } = {}) {
+export async function getPublisherAssignments(client, { publisherId, futureOnly = false, since, until } = {}) {
     const params = [];
     const filters = [];
     if (publisherId) {
@@ -19,6 +19,10 @@ export async function getPublisherAssignments(client, { publisherId, futureOnly 
     if (since) {
         params.push(since);
         filters.push(`a.data_reuniao >= $${params.length}::date`);
+    }
+    if (until) {
+        params.push(until);
+        filters.push(`a.data_reuniao <= $${params.length}::date`);
     }
 
     const result = await client.query(`

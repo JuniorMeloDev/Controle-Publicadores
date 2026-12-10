@@ -1,0 +1,64 @@
+import { Pool } from '@neondatabase/serverless';
+import { NextResponse } from 'next/server';
+import { authorizeRequest } from '@/app/lib/request-authorization';
+import { getUserAccess, getUserIdFromRequest } from '@/app/lib/server-access';
+import { registerAuditLog } from '@/app/lib/audit-log';
+import { todayInBrazil } from '@/app/lib/alerts';
+import { gravarAtribuicaoMecanica } from '@/app/lib/mechanical-assignment-save';
+import { executarConsultaAssistente } from '@/app/lib/assistente/consultas';
+import { correspondePrevia, verificarComprovantePrevia } from '@/app/lib/assistente/confirmacao-privilegios';
+import { podeConsultar } from '@/app/lib/assistente/politica';
+import { bloquearRegrasDoResponsavel } from '@/app/lib/assistente/regras';
+
+export const runtime = 'nodejs';
+const pool = new Pool({ connectionString: process.env.POSTGRES_URL });
+const conflito = 'A escala mudou desde a prévia. Peça uma nova sugestão no Assistente antes de confirmar.';
+
+function retornar(message, status, extras = {}) {
+  return NextResponse.json({ message, ...extras }, { status, headers: { 'Cache-Control': 'private, no-store' } });
+}
+
+export async function POST(request) {
+  const negado = await authorizeRequest(request, 'POST');
+  if (negado) return negado;
+  if (Number(request.headers.get('content-length')) > 4096) return retornar('Prévia inválida.', 400);
+
+  const corpo = await request.json().catch(() => null);
+  const userId = getUserIdFromRequest(request);
+  const comprovante = verificarComprovantePrevia(corpo?.comprovante, userId);
+  if (!comprovante) return retornar('Esta prévia é inválida ou expirou. Peça uma nova sugestão no Assistente.', 409);
+
+  let client;
+  let transacao = false;
+  try {
+    client = await pool.connect();
+    await client.query('BEGIN');
+    transacao = true;
+    const acesso = await getUserAccess(client, userId);
+    if (!podeConsultar(acesso?.permissions, 'privilegios')) return retornar('Acesso negado para confirmar a escala.', 403);
+    await bloquearRegrasDoResponsavel(client, userId);
+
+    const { previa } = await executarConsultaAssistente(client, acesso.permissions,
+      { acao: 'privilegios', inicio: comprovante.semana }, todayInBrazil(), { bloquearReunioes: true, responsavelId: userId });
+    if (!correspondePrevia(previa, comprovante)) return retornar(conflito, 409);
+
+    const vagas = previa.vagas.filter(vaga => vaga.situacao === 'Sugestão');
+    for (const vaga of vagas) {
+      if (!await gravarAtribuicaoMecanica(client, vaga, { somenteVaga: true })) return retornar(conflito, 409);
+    }
+    await registerAuditLog(client, {
+      userId, action: 'privilegios_atribuidos', entity: 'reuniao', entityId: previa.inicio,
+      details: { origem: 'assistente', reuniao_ids: [...new Set(vagas.map(vaga => vaga.reuniaoId))], total: vagas.length },
+    });
+    await client.query('COMMIT');
+    transacao = false;
+    return retornar(vagas.length === 1 ? 'Designação salva na escala.' : `${vagas.length} designações salvas na escala.`, 200, { total: vagas.length });
+  } catch (error) {
+    if (error.code === '40001' || error.code === '23505') return retornar(conflito, 409);
+    console.error('Falha ao confirmar privilégios pelo Assistente:', error.code || error.name);
+    return retornar('Não foi possível salvar a escala. Tente novamente.', 500);
+  } finally {
+    if (transacao) await client.query('ROLLBACK').catch(() => {});
+    client?.release();
+  }
+}

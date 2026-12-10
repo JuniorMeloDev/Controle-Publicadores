@@ -5,6 +5,7 @@ import { loadModule, loadRoute } from './helpers/load-source.mjs';
 
 const { publicSpeechMessage, cleaningMessage, mechanicalWeekMessage, writeDesignationPdf } = await loadModule('../../app/lib/designation-share.js');
 const { getWeekStart, isMechanicalTypeApplicable } = await loadModule('../../app/lib/mechanical-assignments.js');
+const { colunasLegadas } = await loadModule('../../app/lib/mechanical-assignment-save.js');
 
 test('speech and cleaning exports include saved participants, date and notes', () => {
   const speech = publicSpeechMessage({ data: '2030-01-13', tema: 'Tema fictício', orador: 'Orador', nome_chamado: 'Presidente', cantico: '42', congregacao: 'Congregação' });
@@ -47,7 +48,7 @@ function deletionRoute({ permitted = true, auditFails = false, rows = [{ id: 1, 
   const handlers = loadRoute('../../app/api/admin/privilegios/atribuicoes/route.js', {
     Pool: class { connect() { return { release() {}, query: async (sql, values) => { queries.push({ sql, values }); return { rows: sql.startsWith('SELECT') ? rows : [] }; } }; } },
     authorizeRequest: async () => guard || null, getUserIdFromRequest: () => 7,
-    getUserPermissions: async () => ({}), isAllowed: () => permitted, getWeekStart,
+    getUserPermissions: async () => ({}), isAllowed: () => permitted, getWeekStart, colunasLegadas,
     registerAuditLog: async () => { if (auditFails) throw new Error('Audit unavailable'); },
   });
   return { ...handlers, queries };

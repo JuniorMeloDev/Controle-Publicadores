@@ -6,9 +6,19 @@ import { DashboardLayout } from '@/app/components/DashboardLayout';
 import { useUserSession } from '@/app/components/UserSessionProvider';
 import { Button } from '@/app/components/ui/button';
 import { ConfirmationDialog } from '@/app/components/ui/confirmation-dialog';
+import { podeConsultar } from '@/app/lib/assistente/politica';
+import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import MensagemFormatada from './MensagemFormatada';
+import RevisarPrivilegios from './RevisarPrivilegios';
 
 const api = '/api/admin/assistente';
+const exemplos = [
+  { acao: 'designacoes', rotulo: 'Consultar designações', pergunta: 'Quais são as próximas designações de ' },
+  { acao: 'confirmacoes', rotulo: 'Ver confirmações pendentes', pergunta: 'Quem ainda não respondeu esta semana?' },
+  { acao: 'privilegios', rotulo: 'Preparar a escala', pergunta: 'Monte a prévia dos privilégios da próxima semana.' },
+  { acao: 'substitutos', rotulo: 'Encontrar substitutos', pergunta: 'Quem pode substituir no privilégio de ' },
+  { acao: 'regras', rotulo: 'Ver minhas regras', pergunta: 'Quais regras você aprendeu?' },
+];
 
 async function consultar(url, options) {
   const response = await fetch(url, { cache: 'no-store', ...options });
@@ -21,7 +31,7 @@ async function consultar(url, options) {
 
 async function lerResposta(response, mostrarTrecho) {
   let buffer = '';
-  let conversa;
+  let resultado;
   const fluxo = response.body.pipeThrough(new TextDecoderStream());
   for await (const trecho of fluxo) {
     buffer += trecho;
@@ -34,15 +44,15 @@ async function lerResposta(response, mostrarTrecho) {
         error.status = evento.status;
         throw error;
       }
-      if (evento.conversa) conversa = evento.conversa;
+      if (evento.conversa) resultado = evento;
       if (evento.trecho) mostrarTrecho(evento.trecho);
     }
   }
-  if (!conversa) throw new Error('A conexão foi interrompida. Confira o histórico antes de tentar novamente.');
-  return conversa;
+  if (!resultado) throw new Error('A conexão foi interrompida. Confira o histórico antes de tentar novamente.');
+  return resultado;
 }
 
-function Chat() {
+function Chat({ permissoes, nome }) {
   const [historico, setHistorico] = useState([]);
   const [ativa, setAtiva] = useState(null);
   const [mensagens, setMensagens] = useState([]);
@@ -51,10 +61,14 @@ function Chat() {
   const [ocupado, setOcupado] = useState(true);
   const [mostrandoHistorico, setMostrandoHistorico] = useState(false);
   const [paraExcluir, setParaExcluir] = useState(null);
+  const [previa, setPrevia] = useState(null);
+  const [confirmacao, setConfirmacao] = useState('');
   const [erro, setErro] = useState('');
   const [semAcesso, setSemAcesso] = useState(false);
   const operacao = useRef(null);
   const rolagem = useRef(null);
+  const campo = useRef(null);
+  const exemplosVisiveis = exemplos.filter(({ acao }) => podeConsultar(permissoes, acao));
 
   function mostrarErro(error) {
     setErro(error.message);
@@ -65,6 +79,8 @@ function Chat() {
       setAtiva(null);
       setRascunho('');
       setParaExcluir(null);
+      setPrevia(null);
+      setConfirmacao('');
       setMostrandoHistorico(false);
     }
   }
@@ -100,6 +116,7 @@ function Chat() {
     operacao.current = controller;
     setOcupado(true);
     setErro('');
+    setConfirmacao('');
     try {
       await acao(controller.signal);
     } catch (error) {
@@ -118,6 +135,7 @@ function Chat() {
     setMensagens([]);
     setRascunho('');
     setErro('');
+    setConfirmacao('');
     setMostrandoHistorico(false);
   }
 
@@ -161,7 +179,7 @@ function Chat() {
         signal,
       });
       let resposta = '';
-      const conversa = await lerResposta(response, trecho => {
+      const { conversa, previa: novaPrevia } = await lerResposta(response, trecho => {
         resposta += trecho;
         if (!signal.aborted) setPendente({ pergunta, resposta });
       });
@@ -169,10 +187,24 @@ function Chat() {
       setAtiva(conversa.id);
       setHistorico(lista => [conversa, ...lista.filter(item => item.id !== conversa.id)]);
       setMensagens(lista => [...lista, { role: 'user', content: pergunta }, { role: 'assistant', content: resposta }]);
+      if (novaPrevia) setPrevia(novaPrevia);
     }, error => {
       if (![401, 403].includes(error.status)) setRascunho(pergunta);
       mostrarErro(error);
     });
+  }
+
+  function confirmarPrivilegios() {
+    return executar(async signal => {
+      const response = await consultar(api + '/confirmar-privilegios', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ comprovante: previa.comprovante }), signal,
+      });
+      const data = await response.json();
+      if (signal.aborted) return;
+      setPrevia(null);
+      setConfirmacao(data.message);
+    }, error => { throw error; });
   }
 
   const conversaAtual = historico.find(conversa => conversa.id === ativa);
@@ -234,8 +266,18 @@ function Chat() {
                 <div className="mb-4 grid size-12 place-items-center rounded-2xl bg-purple-50 text-purple-700">
                   <Bot className="size-6" aria-hidden="true" />
                 </div>
-                <h2 className="text-xl font-semibold text-gray-900 sm:text-2xl">Como posso ajudar?</h2>
-                <p className="mt-2 text-sm text-gray-600">Faça uma pergunta ou peça ajuda para escrever, resumir ou organizar suas ideias.</p>
+                <h2 className="text-xl font-semibold text-gray-900 sm:text-2xl">
+                  {nome ? `Olá, ${nome}! Como posso ajudar?` : 'Olá! Como posso ajudar?'}
+                </h2>
+                <p className="mt-2 text-sm text-gray-600">
+                  {exemplosVisiveis.length ? 'Consulte a escala da congregação e prepare sugestões conforme o seu acesso.' : 'Faça uma pergunta ou peça ajuda para escrever, resumir ou organizar suas ideias.'}
+                </p>
+                {exemplosVisiveis.length > 0 && <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  {exemplosVisiveis.map(exemplo => <Button key={exemplo.acao} type="button" size="sm" variant="outline"
+                    disabled={ocupado} onClick={() => { setRascunho(exemplo.pergunta); campo.current?.focus(); }}>
+                    {exemplo.rotulo}
+                  </Button>)}
+                </div>}
               </div>
             )}
             {(mensagens.length > 0 || pendente) && <ol className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
@@ -249,8 +291,9 @@ function Chat() {
 
           <form onSubmit={enviar} className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 sm:px-6 sm:pb-5">
             {erro && <p role="alert" className="mb-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
+            {confirmacao && <p role="status" className="mb-2 rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{confirmacao}</p>}
             <div className="flex items-end gap-2 rounded-xl border border-gray-300 bg-white p-2 focus-within:ring-2 focus-within:ring-purple-600">
-              <textarea aria-label="Sua mensagem" placeholder="Escreva uma mensagem" rows={2} maxLength={4000}
+              <textarea ref={campo} aria-label="Sua mensagem" placeholder="Escreva uma mensagem" rows={2} maxLength={4000}
                 value={rascunho} onChange={event => setRascunho(event.target.value)} disabled={ocupado || semAcesso}
                 onKeyDown={event => {
                   if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
@@ -269,6 +312,7 @@ function Chat() {
       </div>
       {paraExcluir && <ConfirmationDialog destructive title="Excluir conversa?" description={paraExcluir.titulo}
         confirmLabel="Excluir" onConfirm={excluirConversa} onCancel={() => setParaExcluir(null)} />}
+      {previa && <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />}
     </section>
   );
 }
@@ -293,5 +337,7 @@ function Mensagem({ role, content }) {
 
 export default function AssistentePage() {
   const { user } = useUserSession();
-  return <DashboardLayout contentClassName="flex min-h-0 flex-col"><Chat key={user?.id} /></DashboardLayout>;
+  const permissoes = user?.permissions;
+  const chave = [user?.id, ...exemplos.map(({ acao }) => podeConsultar(permissoes, acao))].join(':');
+  return <DashboardLayout contentClassName="flex min-h-0 flex-col"><Chat key={chave} permissoes={permissoes} nome={nomeDeTratamento(user)} /></DashboardLayout>;
 }

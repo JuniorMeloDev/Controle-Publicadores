@@ -48,7 +48,13 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 2. Configure no servidor ao menos uma chave de API. O Assistente tenta os provedores configurados na ordem Gemini, Groq, Mistral, OpenRouter, NVIDIA e Cerebras. Use `GEMINI_MODEL` para trocar o modelo Gemini e `GEMINI_TIMEOUT_MS` para definir o tempo de espera em milissegundos, dentro do limite total de 50 segundos da chamada de chat. A NVIDIA usa `NVIDIA_API_KEY` e o modelo `nvidia/nemotron-3.5-lightning-30b-a3b` por padrão. `NVIDIA_MODEL` é opcional.
 3. Em **Gestão de Acessos → Telas**, marque **Assistente** para os publicadores escolhidos. O link aparece na seção **Congregação**.
 
-Antes de exibir a resposta, o chat dá até 8 segundos para cada provedor começar a enviar texto. Se a tentativa falhar, o chat passa ao próximo provedor disponível. O contexto enviado vem das mensagens da própria conversa. O histórico pertence à conta do publicador e fica fora da exportação de backup pela interface.
+Antes de exibir a resposta, o chat dá até 8 segundos para cada provedor começar a enviar texto. Se a tentativa falhar, o chat passa ao próximo provedor disponível. O histórico pertence à conta do publicador e fica fora da exportação de backup pela interface.
+
+Com acesso a **Designações**, o Assistente consulta a escala pelo **Nome chamado** do publicador. Se houver mais de uma pessoa com o mesmo apelido, acrescente o sobrenome. O nome completo também pode ser usado na busca. **Gerenciar confirmações e receber recusas** habilita consultas de confirmações. **Editar Privilégios Mecânicos** habilita prévias da semana e sugestões de substitutos com as regras da escala. O servidor apresenta os resultados da consulta diretamente no chat, e o histórico exige a mesma permissão para reabri-los. O provedor interpreta as perguntas a partir do texto da conversa e recebe um resumo neutro no lugar dos resultados de consultas anteriores.
+
+Ao pedir para montar os privilégios de uma semana, o Assistente abre **Revisar Privilégios Mecânicos** quando há novas sugestões. **Confirmar** preenche as vagas sugeridas e registra o responsável na auditoria. **Cancelar** descarta a confirmação. A prévia vale por 15 minutos e precisa ser refeita se a escala ou as sugestões mudarem.
+
+Quem pode editar Privilégios Mecânicos pode ensinar regras pessoais no chat. Diga **“Não considere [apelido] para nenhuma designação”** para excluir a pessoa das suas sugestões de privilégios e substitutos. Use **“Quais regras você aprendeu?”** para consultar a memória e **“Volte a considerar [apelido]”** para retirar uma exclusão. As regras são vinculadas à conta e valem também em novas conversas.
 
 ## Privilégios mecânicos
 

@@ -17,13 +17,14 @@ function renderizarTextoInline(texto) {
     if (matchLink) {
       const rotulo = matchLink[1];
       const href = matchLink[2];
-      if (!/^https?:\/\//i.test(href)) return <span key={`link-${sIdx}`}>{rotulo}</span>;
+      const interno = /^\/admin\/designacoes(?:\?(?:highlight=\d+|aba=privilegios-mecanicos))?$/.test(href);
+      if (!interno && !/^https?:\/\//i.test(href)) return <span key={`link-${sIdx}`}>{rotulo}</span>;
       return (
         <a
           key={`link-${sIdx}`}
           href={href}
-          target="_blank"
-          rel="noopener noreferrer"
+          target={interno ? undefined : '_blank'}
+          rel={interno ? undefined : 'noopener noreferrer'}
           className="inline-flex items-center gap-1 font-semibold text-sky-700 underline decoration-sky-300 underline-offset-2 hover:text-sky-900 hover:decoration-sky-600 transition"
         >
           {rotulo}

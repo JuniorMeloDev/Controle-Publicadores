@@ -37,8 +37,8 @@ export async function getAlertSettings(client) {
     return { ...DEFAULT_ALERT_SETTINGS, ...result.rows[0]?.dados };
 }
 
-export async function getActiveAssignments(client, { publisherId, today }) {
-    const assignments = await getPublisherAssignments(client, { publisherId, since: today });
+export async function getActiveAssignments(client, { publisherId, today, until }) {
+    const assignments = await getPublisherAssignments(client, { publisherId, since: today, until });
     // Keep cancellation and visit rules consistent with the meetings page.
     const { rows: events } = await client.query('SELECT data, tipo FROM eventos_especiais WHERE data >= $1::date - 7', [today]);
     const [calendarRes, configRes] = await Promise.all([

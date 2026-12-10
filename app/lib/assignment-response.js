@@ -26,9 +26,12 @@ export async function ensureResponseTables(client) {
   )`);
 }
 
-export async function withAssignmentResponses(client, assignments) {
-  await ensureResponseTables(client);
-  const { rows } = await client.query('SELECT versao, resposta FROM designacoes_respostas WHERE versao = ANY($1::text[])', [assignments.map(assignmentVersion)]);
+export async function withAssignmentResponses(client, assignments, { initialize = true } = {}) {
+  if (initialize) await ensureResponseTables(client);
+  const { rows } = await client.query('SELECT versao, resposta FROM designacoes_respostas WHERE versao = ANY($1::text[])', [assignments.map(assignmentVersion)]).catch(error => {
+    if (initialize || error.code !== '42P01') throw error;
+    return { rows: [] };
+  });
   const responses = new Map(rows.map(r => [r.versao, r.resposta]));
   return assignments.map(a => ({ ...a, versao: assignmentVersion(a), resposta: responses.get(assignmentVersion(a)) || 'sem_resposta' }));
 }

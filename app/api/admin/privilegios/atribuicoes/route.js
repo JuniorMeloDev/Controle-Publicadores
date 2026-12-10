@@ -7,6 +7,7 @@ import { registerAuditLog } from '@/app/lib/audit-log';
 import { getWeekStart } from '@/app/lib/mechanical-assignments';
 import { getCalendarContext } from '@/app/lib/meeting-calendar-service';
 import { dateOnly, meetingCancellation } from '@/app/lib/meeting-calendar';
+import { colunasLegadas, gravarAtribuicaoMecanica } from '@/app/lib/mechanical-assignment-save';
 
 export const dynamic = 'force-dynamic';
 const pool = new Pool({ connectionString: process.env.POSTGRES_URL });
@@ -31,7 +32,7 @@ export async function DELETE(request) {
             return NextResponse.json({ message: 'Selecione reuniões ativas de uma mesma semana.' }, { status: 400 });
         }
         await client.query('DELETE FROM reunioes_privilegios WHERE reuniao_id=ANY($1::int[])', [ids]);
-        const columns = [...new Set(Object.values(legacyColumns))];
+        const columns = [...new Set(Object.values(colunasLegadas))];
         await client.query(`UPDATE reunioes_registro SET ${columns.map(column => `${column}=NULL`).join(', ')} WHERE id=ANY($1::int[])`, [ids]);
         await registerAuditLog(client, { userId, action: 'privilegios_excluidos', entity: 'reuniao', entityId: ids.join(','), details: { reuniao_ids: ids } });
         await client.query('COMMIT'); transaction = false;
@@ -69,15 +70,6 @@ export async function GET(request) {
         client.release();
     }
 }
-
-const legacyColumns = {
-    'Leitor de A Sentinela': 'leitor_id',
-    'Indicador Interno': 'indicador_interno_id',
-    'Ind. Externo / Volante': 'indicador_externo_volante_id',
-    'Indicador Externo': 'indicador_externo_id',
-    'Volante': 'volante_id',
-    'Ancião de Apoio': 'anciao_apoio_id'
-};
 
 export async function POST(request) {
   const denied = await authorizeRequest(request, 'POST');
@@ -127,15 +119,10 @@ export async function POST(request) {
             await client.query('DELETE FROM reunioes_privilegios WHERE reuniao_id = $1 AND privilegio_tipo_id = ANY($2::int[])',
                 [meeting.reuniao_id, meeting.assignments.map(a => a.tipo_id)]);
             for (const assignment of meeting.assignments) {
-                if (assignment.publicador_id) {
-                    await client.query(`INSERT INTO reunioes_privilegios (reuniao_id, privilegio_tipo_id, publicador_id)
-                        VALUES ($1, $2, $3)`, [meeting.reuniao_id, assignment.tipo_id, assignment.publicador_id]);
-                }
-                const column = legacyColumns[types.get(assignment.tipo_id)];
-                if (column) {
-                    await client.query(`UPDATE reunioes_registro SET ${column} = $1 WHERE id = $2`,
-                        [assignment.publicador_id || null, meeting.reuniao_id]);
-                }
+                await gravarAtribuicaoMecanica(client, {
+                    reuniaoId: meeting.reuniao_id, tipoId: assignment.tipo_id,
+                    publicadorId: assignment.publicador_id, privilegio: types.get(assignment.tipo_id),
+                });
             }
         }
         await registerAuditLog(client, {

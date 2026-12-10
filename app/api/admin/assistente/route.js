@@ -1,10 +1,17 @@
 import { Pool } from '@neondatabase/serverless';
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/app/lib/request-authorization';
-import { getUserIdFromRequest } from '@/app/lib/server-access';
+import { getUserAccess, getUserIdFromRequest } from '@/app/lib/server-access';
 import { excluirConversa, lerContexto, lerConversa, listarConversas, salvarInteracao } from '@/app/lib/assistente/conversas';
 import { criarStreamTextoProvedor } from '@/app/lib/assistente/textoProvedor';
 import { provedoresConfigurados } from '@/app/lib/assistente/provedores';
+import { executarConsultaAssistente, executarRegraPessoal } from '@/app/lib/assistente/consultas';
+import { criarComprovantePrevia } from '@/app/lib/assistente/confirmacao-privilegios';
+import { instrucaoDoAssistente, interpretarResposta } from '@/app/lib/assistente/planejamento';
+import { codificarResposta, podeConsultar, textoDaResposta } from '@/app/lib/assistente/politica';
+import { todayInBrazil } from '@/app/lib/alerts';
+import { bloquearRegrasDoResponsavel, interpretarRegraPessoal } from '@/app/lib/assistente/regras';
+import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -13,7 +20,6 @@ export const maxDuration = 60;
 const pool = new Pool({ connectionString: process.env.POSTGRES_URL });
 const privateHeaders = { 'Cache-Control': 'private, no-store' };
 const uuid = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
-const instrucao = 'Você é o Assistente do Controle-Publicadores. Responda no idioma da pessoa, em português do Brasil por padrão. Você recebe apenas as mensagens desta conversa e não tem acesso aos cadastros ou relatórios do aplicativo.';
 
 function erro(message, status) {
   return NextResponse.json({ message }, { status, headers: privateHeaders });
@@ -28,6 +34,31 @@ function indisponivel(error) {
   return erro('O Assistente está indisponível no momento. Tente novamente mais tarde.', 503);
 }
 
+async function salvarRegraNaConversa({ publicadorId, id, versao, pergunta, comando, signal }) {
+  const client = await pool.connect();
+  let transacao = false;
+  try {
+    await client.query('BEGIN');
+    transacao = true;
+    const acesso = await getUserAccess(client, publicadorId);
+    if (!acesso?.permissions?.pages?.assistente) return { erro: 'Acesso negado.', status: 403 };
+    if (comando.operacao !== 'listar' && podeConsultar(acesso.permissions, 'regras')) {
+      await bloquearRegrasDoResponsavel(client, publicadorId);
+    }
+    signal.throwIfAborted();
+    const { acao, texto } = await executarRegraPessoal(client, acesso.permissions, publicadorId, comando);
+    const conversa = await salvarInteracao(client, publicadorId, id, versao, pergunta, codificarResposta(texto, acao));
+    if (!conversa) return { erro: 'A conversa mudou em outro dispositivo. Abra o histórico e tente novamente.' };
+    signal.throwIfAborted();
+    await client.query('COMMIT');
+    transacao = false;
+    return { conversa, texto };
+  } finally {
+    if (transacao) await client.query('ROLLBACK').catch(() => {});
+    client.release();
+  }
+}
+
 export async function GET(request) {
   const negado = await authorizeRequest(request, 'GET');
   if (negado) return negado;
@@ -38,8 +69,12 @@ export async function GET(request) {
 
   try {
     if (id) {
-      const conversa = await lerConversa(pool, publicadorId, id);
+      const [conversa, acesso] = await Promise.all([lerConversa(pool, publicadorId, id), getUserAccess(pool, publicadorId)]);
+      if (!acesso?.permissions?.pages?.assistente) return erro('Acesso negado.', 403);
       if (!conversa) return naoEncontrada();
+      conversa.mensagens = conversa.mensagens.map(msg => msg.role === 'assistant'
+        ? { ...msg, content: textoDaResposta(msg.content, acesso.permissions) }
+        : msg);
       return NextResponse.json({ conversa }, { headers: privateHeaders });
     }
     const { rows } = await listarConversas(pool, publicadorId);
@@ -87,7 +122,8 @@ export async function POST(request) {
     return indisponivel(error);
   }
 
-  if (!provedoresConfigurados().length) {
+  const comando = interpretarRegraPessoal(pergunta);
+  if (!comando && !provedoresConfigurados().length) {
     return erro('O Assistente ainda aguarda a configuração do provedor de IA.', 503);
   }
 
@@ -98,16 +134,42 @@ export async function POST(request) {
     async start(controller) {
       const enviar = evento => controller.enqueue(encoder.encode(JSON.stringify(evento) + '\n'));
       try {
+        if (comando) {
+          const registro = await salvarRegraNaConversa({ publicadorId, id, versao: contexto.versao, pergunta, comando, signal });
+          if (registro.erro) enviar(registro);
+          else {
+            enviar({ trecho: registro.texto });
+            enviar({ conversa: registro.conversa });
+          }
+          return;
+        }
         let resposta = '';
-        for await (const trecho of criarStreamTextoProvedor({
-          systemInstruction: instrucao,
-          messages: [...contexto.mensagens, { role: 'user', content: pergunta }],
-          temperature: 0.4,
+        let resultadoConsulta;
+        const hoje = todayInBrazil();
+        const perfil = await getUserAccess(pool, publicadorId);
+        if (!perfil?.permissions?.pages?.assistente) {
+          enviar({ erro: 'Acesso negado.', status: 403 });
+          return;
+        }
+        const nome = nomeDeTratamento(perfil.user);
+        const mensagens = contexto.mensagens.map(msg => msg.role === 'assistant'
+          ? { ...msg, content: textoDaResposta(msg.content, null, true) }
+          : msg);
+        const trechos = criarStreamTextoProvedor({
+          systemInstruction: instrucaoDoAssistente(hoje, nome),
+          messages: [...mensagens, { role: 'user', content: pergunta }],
+          temperature: 0.2,
           signal,
-        })) {
+        });
+        for await (const { plano, texto } of interpretarResposta(trechos)) {
           signal.throwIfAborted();
-          resposta += trecho;
-          enviar({ trecho });
+          if (plano) {
+            const acesso = await getUserAccess(pool, publicadorId);
+            resultadoConsulta = await executarConsultaAssistente(pool, acesso?.permissions, plano, hoje, { responsavelId: publicadorId });
+          } else {
+            resposta += texto;
+            enviar({ trecho: texto });
+          }
         }
         const negadoAoSalvar = await authorizeRequest(request, 'POST');
         if (negadoAoSalvar) {
@@ -115,12 +177,31 @@ export async function POST(request) {
           return;
         }
         signal.throwIfAborted();
-        const conversa = await salvarInteracao(pool, publicadorId, id, contexto.versao, pergunta, resposta);
+        if (resultadoConsulta) {
+          const acesso = await getUserAccess(pool, publicadorId);
+          if (resultadoConsulta.acao && !podeConsultar(acesso?.permissions, resultadoConsulta.acao)) {
+            enviar({ erro: 'Sua permissão para essa consulta mudou. A interação não foi salva.' });
+            return;
+          }
+          resposta = nome && !contexto.mensagens.length && resultadoConsulta.texto.startsWith('### ')
+            ? `Separei as informações para você, ${nome}.\n\n${resultadoConsulta.texto}`
+            : resultadoConsulta.texto;
+        }
+        if (!resposta.trim()) {
+          enviar({ erro: 'O Assistente não retornou uma resposta. Tente reformular a pergunta.' });
+          return;
+        }
+        signal.throwIfAborted();
+        const previa = resultadoConsulta?.previa;
+        const comprovante = previa ? criarComprovantePrevia(previa, publicadorId) : null;
+        const salva = codificarResposta(resposta, resultadoConsulta?.acao ?? null);
+        const conversa = await salvarInteracao(pool, publicadorId, id, contexto.versao, pergunta, salva);
         if (!conversa) {
           enviar({ erro: 'A conversa mudou em outro dispositivo. Abra o histórico e tente novamente.' });
           return;
         }
-        enviar({ conversa });
+        if (resultadoConsulta) enviar({ trecho: resposta });
+        enviar({ conversa, ...(previa && { previa: { inicio: previa.inicio, fim: previa.fim, vagas: previa.vagas, comprovante } }) });
       } catch (error) {
         if (!request.signal.aborted && !cancelamento.signal.aborted) {
           console.error('Falha ao responder no Assistente:', error.code || error.name, error.tentativas?.join(', ') || '');

@@ -4,6 +4,7 @@ import { loadModule, loadRoute } from './helpers/load-source.mjs';
 
 const { getWeekStart } = await loadModule('../../app/lib/mechanical-assignments.js');
 const calendar = await loadModule('../../app/lib/meeting-calendar.js');
+const { gravarAtribuicaoMecanica } = await loadModule('../../app/lib/mechanical-assignment-save.js');
 const fixtureMeetings = [{ id: 910001, data: '2030-01-09', tipo: 'Meio de Semana' }, { id: 910002, data: '2030-01-13', tipo: 'Fim de Semana' }];
 const body = { reunioes: fixtureMeetings.map(m => ({ reuniao_id: m.id, assignments: [{ tipo_id: 920001, publicador_id: 900001 }] })) };
 
@@ -22,7 +23,7 @@ function routeFixture({ failSecond = false, permitted = true, events = [] } = {}
     const handlers = loadRoute('../../app/api/admin/privilegios/atribuicoes/route.js', {
         Pool: class { connect() { return client; } },
         getUserIdFromRequest: () => 990001, getUserPermissions: async () => ({}),
-        isAllowed: () => permitted, registerAuditLog: async () => {}, getWeekStart, ...calendar,
+        isAllowed: () => permitted, registerAuditLog: async () => {}, gravarAtribuicaoMecanica, getWeekStart, ...calendar,
         getCalendarContext: async () => ({ configs: new Map(), events })
     });
     return { ...handlers, calls };

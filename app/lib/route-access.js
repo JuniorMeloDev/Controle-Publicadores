@@ -49,6 +49,9 @@ export function canAccessRoute(access, pathname, method = 'GET') {
   if (!pathname.startsWith('/api/admin/')) return false;
   const route = pathname.slice('/api/admin/'.length);
   if (route === 'assistente') return ['GET', 'HEAD', 'POST', 'DELETE'].includes(method) && isAllowed(permissions, 'assistente');
+  if (route === 'assistente/confirmar-privilegios') {
+    return method === 'POST' && isAllowed(permissions, 'assistente') && isAllowed(permissions, 'privilegios_mecanicos_editar', 'actions');
+  }
   if (matches(route, 'get-relatorios')) return ['GET', 'HEAD'].includes(method) && canViewS21;
   if (matches(route, 'relatorios-lote')) return method === 'POST' && canExportS21;
   if (matches(route, 'relatorios/analise')) return ['GET', 'HEAD'].includes(method) && canViewS21 && isAllowed(permissions, 'relatorios');
