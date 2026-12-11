@@ -27,7 +27,11 @@ function routeFixture(permitted = true, events = []) {
         }; } },
         getUserIdFromRequest: () => 990001,
         getUserPermissions: async () => ({}), isAllowed: () => permitted,
-        getPublisherAssignments: async () => [], ...helpers, ...calendar,
+        getPublisherAssignments: async (_client, { origem, until }) => {
+            assert.equal(origem, 'privilegios_mecanicos');
+            assert.equal(until, '2030-01-13');
+            return [{ publicador_id: 900001, data_reuniao: '2030-01-09', origem: 'limpeza_semanal' }];
+        }, ...helpers, ...calendar,
         getCalendarContext: async () => ({ configs: new Map(), events })
     });
     return { ...handlers, calls };

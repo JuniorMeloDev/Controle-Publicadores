@@ -2,17 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
-import { loadModule, loadRoute } from './helpers/load-source.mjs';
+import { loadModule, loadRoute as carregarRota } from './helpers/load-source.mjs';
 
 const politica = await loadModule('../../app/lib/assistente/politica.js');
 const planejamento = await loadModule('../../app/lib/assistente/planejamento.js');
+const partesVida = await loadModule('../../app/lib/life-ministry-parts.js');
+const sugestoesVida = await loadModule('../../app/lib/life-ministry-suggestions.js');
 const personalizacao = await loadModule('../../app/lib/assistente/personalizacao.js');
 const regras = await loadModule('../../app/lib/assistente/regras.js');
+const regrasMecanicas = await loadModule('../../app/lib/assistente/regras-mecanicas.js');
 const calendario = await loadModule('../../app/lib/meeting-calendar.js');
 const mecanica = await loadModule('../../app/lib/mechanical-assignments.js');
 const datas = await loadModule('../../app/lib/date-format.js');
 const controle = await loadModule('../../app/lib/access-control.js');
 const { dateKey, daysBetween } = await loadModule('../../app/lib/alerts.js');
+
+const loadRoute = (arquivo, dependencias) => carregarRota(arquivo, {
+  interpretarEdicaoRegraMecanica: regrasMecanicas.interpretarEdicaoRegraMecanica,
+  interpretarRegrasMecanicas: regrasMecanicas.interpretarRegrasMecanicas,
+  responderRegrasMecanicas: regrasMecanicas.responderRegrasMecanicas,
+  lerRegrasMecanicas: async () => null,
+  ...dependencias,
+});
 
 const hoje = '2030-01-07';
 const permissoes = controle.buildAllPermissions();
@@ -31,7 +42,7 @@ function consultas(dependencias = {}, funcao = 'consultar') {
   const source = readFileSync(new URL('../app/lib/assistente/consultas.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const context = vm.createContext({
-    ...regras,
+    ...regras, ...regrasMecanicas, ...partesVida, ...sugestoesVida,
     ...politica, ...calendario, ...mecanica, ...datas, ...controle, dateKey, daysBetween,
     withCalendarState: (meeting, calendario) => ({ ...meeting, ...calendario.cancelamentos?.[meeting.id] }),
     getCalendarContext: async () => ({}),
@@ -39,6 +50,7 @@ function consultas(dependencias = {}, funcao = 'consultar') {
     getPublisherAssignments: async () => [],
     responseLabels: { sim: 'Confirmada', nao: 'Recusada', sem_resposta: 'Sem resposta' },
     withAssignmentResponses: async (_client, assignments) => assignments,
+    lerRegrasMecanicas: async () => null,
     ...dependencias,
   });
   vm.runInContext(source + '\nglobalThis.consultar = executarConsultaAssistente; globalThis.regra = executarRegraPessoal;', context);
@@ -134,6 +146,153 @@ test('confirmações mostram o filtro solicitado sem criar registros', async () 
   assert.match(resultado.texto, /1 sem resposta/);
 });
 
+const pedidoDaImagem = 'Simule para mim as designações da próxima semana vida e ministério. Quem você colocaria para fazer as partes?';
+const pedidoMensalDaImagem = 'faça a lista dos meses de janeiro a fevereiro do privilegios mecanicos';
+
+test('o pedido mensal escolhe o próximo janeiro e inclui fevereiro inteiro', async () => {
+  assert.deepEqual(planejamento.pedidoMensalDePrivilegios(pedidoMensalDaImagem, '2026-12-10'),
+    { acao: 'privilegios', inicio: '2027-01-01', fim: '2027-02-28' });
+  assert.deepEqual(planejamento.pedidoMensalDePrivilegios('Monte os privilégios mecânicos de dezembro a fevereiro de 2027', '2026-12-10'),
+    { acao: 'privilegios', inicio: '2026-12-01', fim: '2027-02-28' });
+  assert.deepEqual(planejamento.pedidoMensalDePrivilegios('Monte os privilégios mecânicos de 2028', '2026-12-10'),
+    { acao: 'privilegios', inicio: '2028-01-01', fim: '2028-12-31' });
+  assert.deepEqual(planejamento.pedidoMensalDePrivilegios('Monte os privilégios mecânicos do próximo mês', '2026-12-10'),
+    { acao: 'privilegios', inicio: '2027-01-01', fim: '2027-01-31' });
+  assert.equal(planejamento.pedidoMensalDePrivilegios('Privilégios mecânicos para 19/02/2027', '2026-12-10'), null);
+
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, NextResponse: Response,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    todayInBrazil: () => '2026-12-10',
+    provedoresConfigurados: () => assert.fail('O intervalo mensal é resolvido pelo servidor.'),
+    executarConsultaAssistente: async (_db, _permissions, plano) => {
+      assert.equal(plano.acao, 'privilegios');
+      assert.equal(plano.fim, '2027-02-28');
+      return { acao: plano.acao, texto: '### Prévia de janeiro a fevereiro' };
+    },
+    salvarInteracao: async () => ({ id: 'conversa-ficticia' }),
+  });
+  const post = await route.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+    body: JSON.stringify({ mensagem: pedidoMensalDaImagem }) }));
+  assert.match(await post.text(), /janeiro a fevereiro/);
+});
+
+test('a prévia mensal percorre todas as semanas, respeita exclusões e usa as sugestões no rodízio', async () => {
+  const meetings = ['2027-01-03', '2027-01-10', '2027-02-14', '2027-02-21'].map((data, i) => ({ id: i + 1, data, tipo: 'Fim de Semana' }));
+  const pessoas = ['Abel', 'Beto', 'Caio'].map((nome_completo, i) => ({ id: i + 1, nome_completo, sexo: 'Masculino', data_batismo: '2000-01-01' }));
+  pessoas.push({ id: 4, nome_completo: 'Dora', sexo: 'Feminino', data_batismo: '2000-01-01' });
+  pessoas.push({ id: 5, nome_completo: 'Eli', sexo: 'Masculino' });
+  const consultar = consultas({ listarExclusoes: async () => [{ id: 1 }] });
+  const db = { query: async (sql, params) => {
+    if (sql.includes('FROM reunioes_registro')) {
+      assert.equal(params.join(','), '2027-01-01,2027-02-28');
+      return { rows: meetings };
+    }
+    if (sql.includes('FROM privilegios_tipos')) return { rows: [{ id: 1, nome: 'Volante', ativo: true, ordem: 1 }] };
+    if (sql.includes('FROM publicadores p')) return { rows: pessoas };
+    return { rows: [{ reuniao_id: 4, tipo_id: 1, publicador_id: 1, nome_completo: 'Abel' }] };
+  } };
+  const resultado = await consultar(db, permissoes, { acao: 'privilegios', inicio: '2027-01-01', fim: '2027-02-28' }, '2026-12-10', { responsavelId: 7 });
+  assert.match(resultado.texto, /janeiro de 2027/);
+  assert.match(resultado.texto, /fevereiro de 2027/);
+  assert.match(resultado.texto, /21\/02\/2027 \| Volante \| Abel \| Já na escala/);
+  assert.equal(resultado.previa.fim, '2027-02-28');
+  assert.deepEqual(Array.from(resultado.previa.vagas, vaga => vaga.publicadorId), [2, 3, 2, 1]);
+  assert.deepEqual(Array.from(resultado.edicao.publicadores, pessoa => pessoa.nome), ['Abel', 'Beto', 'Caio', 'Eli']);
+  assert.ok(resultado.edicao.publicadores.every(pessoa => pessoa.sexo === 'Masculino'));
+  assert.equal(resultado.edicao.publicadores[0].excluido, true);
+  assert.deepEqual(Array.from(resultado.edicao.elegiveis[1]), [2, 3]);
+});
+
+test('a prévia explica a falta de reunião no dia 10/01 por evento e mantém as outras semanas', async () => {
+  const consultar = consultas({
+    getCalendarContext: async () => ({
+      configs: new Map([['2027', { dia_meio_semana: 'Quinta-feira', dia_fim_semana: 'Domingo' }]]),
+      events: [{ data: '2027-01-09', tipo: 'Assembleia', nome: 'Assembleia de Circuito' }],
+    }),
+    withCalendarState: (reuniao, contexto) => ({ ...reuniao, ...calendario.meetingCancellation(reuniao, contexto.events) }),
+  });
+  const db = { query: async (sql, params) => {
+    if (sql.includes('FROM reunioes_registro')) return { rows: [
+      { id: 1, data: '2027-01-10', tipo: 'Fim de Semana' }, { id: 2, data: '2027-01-17', tipo: 'Fim de Semana' },
+    ] };
+    if (sql.includes('FROM privilegios_tipos')) return { rows: [{ id: 1, nome: 'Volante', ativo: true, ordem: 1 }] };
+    if (sql.includes('FROM publicadores p')) return { rows: [{ id: 3, nome_completo: 'Abel', sexo: 'Masculino', data_batismo: '2000-01-01' }] };
+    assert.deepEqual(Array.from(params[0]), [2]);
+    return { rows: [] };
+  } };
+  const resultado = await consultar(db, permissoes, { acao: 'privilegios', inicio: '2027-01-01', fim: '2027-01-31' }, '2026-12-10');
+  assert.match(resultado.texto, /10\/01\/2027 · Sem reunião.*Assembleia de Circuito/);
+  assert.doesNotMatch(resultado.texto, /^\| 10\/01\/2027/m);
+  assert.ok(resultado.previa.cancelamentos.some(item => item.data === '2027-01-07'));
+  assert.ok(resultado.previa.vagas.every(vaga => vaga.data === '2027-01-17'));
+});
+
+test('o pedido de Vida e Ministério da imagem resolve a próxima semana de segunda a domingo', async () => {
+  const pedido = planejamento.pedidoDeVidaMinisterio(pedidoDaImagem, '2026-12-10');
+  assert.equal(pedido.simulacao, true);
+  assert.equal(pedido.inicio, '2026-12-14');
+  assert.equal(pedido.fim, '2026-12-20');
+  const eventos = await coletar(planejamento.aplicarPedidoDeVidaMinisterio(texto({ plano: { acao: 'designacoes', inicio: '2026-12-12' } }), pedido));
+  assert.equal(eventos[0].plano.acao, 'vida_ministerio');
+  assert.equal(eventos[0].plano.inicio, '2026-12-14');
+});
+
+test('a API atende o pedido da imagem pela simulação específica sem chamar o provedor', async () => {
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, NextResponse: Response,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    todayInBrazil: () => '2026-12-10',
+    provedoresConfigurados: () => assert.fail('O pedido é resolvido pelo servidor.'),
+    executarConsultaAssistente: async (_db, _permissions, plano) => {
+      assert.equal(plano.acao, 'vida_ministerio');
+      assert.equal(plano.inicio, '2026-12-14');
+      return { acao: plano.acao, texto: '### Simulação de Vida e Ministério' };
+    },
+    salvarInteracao: async () => ({ id: 'conversa-ficticia' }),
+  });
+  const post = await route.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+    body: JSON.stringify({ mensagem: pedidoDaImagem }) }));
+  assert.equal(post.status, 200);
+  assert.match(await post.text(), /Simulação de Vida e Ministério/);
+});
+
+test('consulta de Vida e Ministério exclui limpeza e usa o intervalo pedido', async () => {
+  const consultar = consultas({ getActiveAssignments: async () => [
+    { origem: 'limpeza_semanal', nome_parte: 'Limpeza Geral', data_reuniao: hoje },
+    { origem: 'vida_ministerio', nome_parte: 'Leitura da Bíblia', data_reuniao: hoje },
+  ] });
+  const resultado = await consultar({}, permissoes, { acao: 'designacoes', categoria: 'vida_ministerio', inicio: hoje }, hoje);
+  assert.match(resultado.texto, /Leitura da Bíblia/);
+  assert.doesNotMatch(resultado.texto, /Limpeza/);
+});
+
+test('simulação usa o programa real, preserva atribuições e respeita exclusões', async () => {
+  const schedule = { treasures: [{ title: 'Leitura da Bíblia' }], ministry: [{ title: 'Iniciando conversas' }] };
+  const consultar = consultas({ listarExclusoes: async () => [{ id: 2 }] });
+  const db = { async query(sql, params) {
+    if (sql.includes('FROM reunioes_registro r')) {
+      assert.equal(params.join(','), '2026-12-14,2026-12-20');
+      return { rows: [{ id: 1, data: '2026-12-16', tipo: 'Meio de Semana', dados_json: schedule }] };
+    }
+    if (sql.includes('FROM designacoes_reuniao')) return { rows: [
+      { id: 13, data_reuniao: '2026-12-16', nome_parte: 'Presidente', nome_completo: 'João Lima', nome_chamado: 'João' },
+    ] };
+    if (sql.includes('FROM publicadores p')) return { rows: [
+      { id: 2, nome_completo: 'Ana Lima', nome_chamado: 'Ana', sexo: 'Feminino' },
+      { id: 3, nome_completo: 'Bia Lima', nome_chamado: 'Bia', sexo: 'Feminino' },
+    ] };
+    assert.fail('Consulta inesperada');
+  } };
+  const resultado = await consultar(db, permissoes, { acao: 'vida_ministerio', inicio: '2026-12-14' }, '2026-12-10', { responsavelId: 7 });
+  assert.match(resultado.texto, /Presidente \| João \| Já na escala/);
+  assert.match(resultado.texto, /Estudante \| Bia \| Sugestão/);
+  assert.match(resultado.texto, /Ajudante \| — \| Sem candidato/);
+  assert.doesNotMatch(resultado.texto, /Limpeza|Ana/);
+});
+
 test('prévia preserva a escala, ignora reunião cancelada e recomenda substituto elegível', async () => {
   const consultasSql = [];
   const publicadores = [
@@ -144,7 +303,14 @@ test('prévia preserva a escala, ignora reunião cancelada e recomenda substitut
   ];
   const consultar = consultas({
     getCalendarContext: async () => ({ cancelamentos: { 2: { cancelado: true } } }),
-    getPublisherAssignments: async () => [{ publicador_id: 8, data_reuniao: '2030-01-09', origem: 'vida_ministerio' }],
+    getPublisherAssignments: async (_client, { origem }) => {
+      assert.equal(origem, 'privilegios_mecanicos');
+      return [
+        { publicador_id: 8, data_reuniao: '2030-01-09', origem: 'privilegios_mecanicos' },
+        { publicador_id: 7, data_reuniao: '2030-01-09', origem: 'vida_ministerio' },
+        { publicador_id: 7, data_reuniao: '2030-01-09', origem: 'limpeza_semanal' },
+      ];
+    },
     listarExclusoes: async (_db, responsavelId) => responsavelId === 99 ? [{ id: 7 }, { id: 9 }] : [],
   });
   const db = { query: async (sql, params) => {
@@ -158,6 +324,7 @@ test('prévia preserva a escala, ignora reunião cancelada e recomenda substitut
   const previa = await consultar(db, permissoes, { acao: 'privilegios', inicio: hoje }, hoje);
   assert.match(previa.texto, /Microfone \| Paco \| Já na escala/);
   assert.match(previa.texto, /Volante \| Léo \| Sugestão/);
+  assert.deepEqual([...previa.edicao.ocupados[hoje]].sort(), ['8', '9']);
   assert.doesNotMatch(previa.texto, /^\| 13\/01\/2030/m);
   const troca = await consultar(db, permissoes, { acao: 'substitutos', privilegio: 'Microfone', pessoa: 'paco' }, hoje);
   assert.match(troca.texto, /Léo/);
@@ -215,6 +382,228 @@ test('a memória funciona sem provedor e reverte o armazenamento se o histórico
   conflitou = true;
   assert.match(await (await executar()).text(), /A conversa mudou/);
   assert.equal(chamadas.at(-1), 'ROLLBACK');
+});
+
+test('o pedido da imagem salva vários nomes e esclarece só os nomes ambíguos', async () => {
+  const comando = regras.interpretarRegraPessoal('Coloque Wilams domingos, Charles e Jorge para não ser designado em nenhuma parte ou privilegio');
+  assert.deepEqual(comando, { operacao: 'excluir', pessoa: 'Wilams domingos, Charles e Jorge' });
+  assert.deepEqual(regras.interpretarRegraPessoal('Coloque em minhas regras, publicadores que não serão designados: Ana e Beto'),
+    { operacao: 'excluir', pessoa: 'Ana e Beto' });
+  const registros = [
+    { id: 1, nome_completo: 'Wilams Domingos Abreu', nome_chamado: 'Wilams' },
+    { id: 2, nome_completo: 'Charles Silva', nome_chamado: 'Charles' },
+    { id: 3, nome_completo: 'Jorge Ferreira', nome_chamado: 'Jorge' },
+    { id: 4, nome_completo: 'Jorge Almeida', nome_chamado: 'Jorge' },
+    { id: 5, nome_completo: 'Maria Souza e Silva', nome_chamado: 'Mara' },
+  ];
+  const escritas = [];
+  const executar = consultas({ alterarExclusao: async (_db, ...args) => { escritas.push(args); return true; } }, 'regra');
+  const db = { query: async (_sql, [termos]) => ({ rows: registros.filter(item =>
+    termos.every(termo => (item.nome_completo + ' ' + item.nome_chamado).toLowerCase().includes(termo.slice(1, -1)))) }) };
+  const resultado = await executar(db, permissoes, 99, comando);
+  assert.deepEqual(escritas, [[99, 1, 'excluir'], [99, 2, 'excluir']]);
+  assert.match(resultado.texto, /Charles\*\* — regra salva/);
+  assert.match(resultado.texto, /mais de um publicador/);
+  const sobrenomeComE = regras.interpretarRegraPessoal('Não sugira Maria Souza e Silva');
+  await executar(db, permissoes, 99, sobrenomeComE);
+  assert.deepEqual(escritas.at(-1), [99, 5, 'excluir']);
+});
+
+test('o painel Minhas regras usa apenas o identificador da sessão e exige permissão', async () => {
+  let acesso = permissoes;
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, NextResponse: Response, ...politica,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: acesso }),
+    listarExclusoes: async (_db, responsavelId) => {
+      assert.equal(responsavelId, 13);
+      return [{ id: 3, nome_completo: 'Ana Lima', nome_chamado: 'Aninha' }];
+    },
+    lerRegrasMecanicas: async (_db, responsavelId) => {
+      assert.equal(responsavelId, 13);
+      return { textos: ['Leitor (apenas aos domingos): Beto'] };
+    },
+  });
+  const request = { nextUrl: new URL('https://teste.example/api/admin/assistente?regras=1&responsavelId=999') };
+  assert.deepEqual(await (await route.GET(request)).json(), {
+    regras: [{ id: 3, nome: 'Aninha' }], mecanicas: ['Leitor (apenas aos domingos): Beto'],
+  });
+  acesso = basico;
+  assert.equal((await route.GET(request)).status, 403);
+});
+
+test('o chat salva o bloco de regras mecânicas sem provedor e pede esclarecimento antes de gravar nomes ambíguos', async () => {
+  const pessoas = ['Alfredo Lima', 'Fábio Mendes', 'Fábio Moreira', 'Gil Mendes', 'Raul Silva', 'Téo Souza']
+    .map((nome_completo, indice) => ({ nome_completo, id: indice + 1, sexo: 'Masculino' }));
+  const escritas = [];
+  const mensagens = [];
+  const conversaId = '5488a0a2-cda1-4872-aebb-1096a20a2410';
+  const executar = consultas({ salvarRegrasMecanicas: async (_db, id, politicaSalva) => escritas.push({ id, politicaSalva }) }, 'regra');
+  const client = { query: async () => ({ rows: pessoas }), release() {} };
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class { connect() { return client; } }, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...regras, NextResponse: Response,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    executarRegraPessoal: executar, provedoresConfigurados: () => assert.fail('O bloco deve ser interpretado no servidor.'),
+    lerContexto: async () => ({ versao: mensagens.length, mensagens }),
+    salvarInteracao: async (_db, _id, _conversa, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id: conversaId };
+    },
+  });
+  const mensagem = `insira essa regras para privilegio mecanicos:
+
+- Não repita o nome de nenhum irmão na mesma semana nem em duas semanas seguidas, mesmo que em privilégios diferentes.
+- O irmão "Raul" e "Téo S." deve atuar EXCLUSIVAMENTE como "Ind. Interno" (não colocar em nenhum outro privilégio).
+- O irmão "Alfredo" NÃO pode ser escalado como "Volante" (apenas nos demais privilégios em que está listado).
+- Não incluir "Gil" na escala para nenhum privilégio.
+- Não incluir "Fábio M." na escala para nenhum privilégio, exceto Ancião de Apoio.
+- Leitor (apenas aos domingos): Alfredo
+- Ancião de Apoio (seguir rodízio sequencial) exclusivos apenas nesse privilégio: Fábio M., Fábio Moreira
+- Indicadores(EXT e INT): Raul, Alfredo, Téo S., Raul
+- Volantes: Alfredo, Raul, Téo S.`;
+  const enviar = async pergunta => (await route.POST(new Request('https://teste.example/api/admin/assistente', {
+    method: 'POST', body: JSON.stringify({ mensagem: pergunta, conversaId }),
+  }))).text();
+  assert.match(await enviar(mensagem), /Fábio Mendes, Fábio Moreira/);
+  assert.equal(escritas.length, 0);
+  assert.match(await enviar(mensagem.replaceAll('Fábio M.', 'Fábio Mendes') + '\n- Regra não reconhecida'), /Reformule estas linhas/);
+  assert.equal(escritas.length, 0);
+  assert.match(await enviar(mensagem.replaceAll('Fábio M.', 'Fábio Mendes')), /Salvei 9 regras/);
+  assert.equal(escritas[0].id, 13);
+  const guardada = escritas[0].politicaSalva;
+  assert.equal(guardada.intervalo, true);
+  assert.deepEqual(guardada.listas.interno.ids, ['5', '1', '6']);
+  assert.deepEqual(guardada.listas.apoio, { ids: ['2', '3'], domingo: false, sequencial: true });
+  assert.equal(guardada.listas.leitor.domingo, true);
+  assert.deepEqual(guardada.exclusivos, { 2: ['apoio'], 3: ['apoio'], 5: ['interno'], 6: ['interno'] });
+  assert.deepEqual(guardada.bloqueios, { 1: ['volante'], 4: ['*'] });
+
+  const blocoColado = mensagem.split(/\r?\n/u).slice(1).map(linha => linha.replace(/^- /u, '')).filter(Boolean)
+    .join(' ').replaceAll('Alfredo', 'Alfredoo');
+  assert.equal(regrasMecanicas.interpretarRegrasMecanicas(blocoColado).linhas.length, 9);
+  assert.match(await enviar('“Insira estas regras para Privilégios Mecânicos”\n\n' + blocoColado),
+    /Alfredoo[\s\S]+Alfredo Lima[\s\S]+Fábio Mendes, Fábio Moreira/);
+  assert.equal(escritas.length, 1);
+  assert.match(await enviar('sim. Fábio M. é Fábio Mendes'), /Salvei 9 regras/);
+  assert.deepEqual(escritas[1].politicaSalva.bloqueios, guardada.bloqueios);
+
+  mensagens.push({ role: 'user', content: blocoColado }, { role: 'assistant', content: 'Resposta antiga.' });
+  assert.match(await enviar('Retomar cadastro de regras mecânicas'), /O bloco está pendente/);
+  const outraResposta = await enviar('Sim');
+  assert.match(outraResposta, /Fábio Mendes, Fábio Moreira/);
+  assert.doesNotMatch(outraResposta, /Alfredoo/);
+  assert.equal(escritas.length, 2);
+  assert.match(await enviar('Fábio M. é Fábio Mendes'), /Salvei 9 regras/);
+  assert.equal(escritas.length, 3);
+});
+
+test('o pedido de correção do título atualiza apenas o texto da regra salva', async () => {
+  const atual = {
+    textos: ['Indicadores(EXT e INT): André Lima, José Silva', 'Volantes: André Lima'],
+    listas: { interno: { ids: ['1', '2'] }, externo: { ids: ['1', '2'] } },
+  };
+  let guardada = atual;
+  const operacoes = [];
+  const client = { query: async sql => { operacoes.push(sql); }, release() {} };
+  const executar = consultas({
+    lerRegrasMecanicas: async (_db, id) => {
+      assert.equal(id, 13);
+      return guardada;
+    },
+    salvarRegrasMecanicas: async (_db, id, alterada) => {
+      assert.equal(id, 13);
+      guardada = alterada;
+    },
+  }, 'regra');
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class { connect() { return client; } }, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...regras, NextResponse: Response,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    executarRegraPessoal: executar,
+    provedoresConfigurados: () => assert.fail('A edição não deve ser enviada ao provedor.'),
+    salvarInteracao: async () => ({ id: 'conversa-ficticia' }),
+  });
+  const enviar = async mensagem => (await route.POST(new Request('https://teste.example/api/admin/assistente', {
+    method: 'POST', body: JSON.stringify({ mensagem }),
+  }))).text();
+  assert.match(await enviar("Corrija na minhas regras o texto 'Indicadores(EXT e INT)' por Indicadores(Externos e Internos):"),
+    /Atualizei o título/);
+  assert.equal(operacoes.at(-1), 'COMMIT');
+  assert.ok(operacoes.some(sql => sql.includes('FOR NO KEY UPDATE')));
+  assert.deepEqual(guardada.textos, ['Indicadores(Externos e Internos): André Lima, José Silva', 'Volantes: André Lima']);
+  assert.deepEqual(guardada.listas, atual.listas);
+  assert.match(await enviar("Troque 'Indicadores(Externos e Internos)' por 'Indicador Externo' nas minhas regras"),
+    /mudaria a função/);
+  assert.deepEqual(guardada.listas, atual.listas);
+
+  const { linhas } = regrasMecanicas.interpretarRegrasMecanicas(
+    'Insira estas regras para Privilégios Mecânicos:\nIndicadores(Externos e Internos): André Lima',
+  );
+  assert.deepEqual(linhas[0].regra.grupos, ['externo', 'interno']);
+});
+
+test('a lista de uma prévia anterior é atualizada apenas para quem pode editar privilégios', async () => {
+  let acesso = permissoes;
+  let consultou = 0;
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, NextResponse: Response, ...politica,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: acesso }),
+    listarPublicadoresMecanicos: async () => {
+      consultou++;
+      return [{ id: 7, nome_completo: 'Nome de teste', sexo: 'Masculino' }];
+    },
+  });
+  const request = { nextUrl: new URL('https://teste.example/api/admin/assistente?publicadoresPrivilegios=1') };
+  assert.deepEqual(await (await route.GET(request)).json(), { ids: [7] });
+  acesso = basico;
+  assert.equal((await route.GET(request)).status, 403);
+  assert.equal(consultou, 1);
+});
+
+test('uma grafia parecida pede confirmação e só modifica a regra após um Sim na conversa', async () => {
+  const alvo = { id: 35, nome_completo: 'Williams Domingos', nome_chamado: 'Williams' };
+  const escritas = [];
+  const executar = consultas({ alterarExclusao: async (_db, ...args) => { escritas.push(args); return true; } }, 'regra');
+  const db = { query: async (sql, params) => {
+    if (sql.includes('WITH nomes')) return { rows: [] };
+    if (sql.includes('WHERE id = $1')) assert.equal(params[0], alvo.id);
+    return { rows: [alvo, { id: 36, nome_completo: 'João Ferreira' }] };
+  } };
+  const comando = regras.interpretarRegraPessoal('Não sugira Wilams Domingos para nenhuma designação.');
+  const resposta = await executar(db, permissoes, 13, comando);
+  assert.match(resposta.texto, /Você quis dizer \*\*Williams Domingos\*\*\?/);
+  assert.equal(escritas.length, 0);
+
+  const previa = politica.codificarResposta(resposta.texto, resposta.acao, resposta.confirmacao);
+  let conteudo = previa;
+  assert.equal(politica.textoDaResposta(conteudo, permissoes).includes('"opcoes"'), false);
+  let pergunta = 'Não';
+  const client = { ...db, query: async (sql, params) => ['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql) || sql.includes('FOR NO KEY UPDATE')
+    ? {} : db.query(sql, params), release() {} };
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class { connect() { return client; } }, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...regras, NextResponse: Response,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ versao: 1, mensagens: [{ role: 'assistant', content: conteudo }] }),
+    executarRegraPessoal: executar,
+    provedoresConfigurados: () => assert.fail('A confirmação deve ser resolvida sem provedor.'),
+    salvarInteracao: async (_db, _id, _conversa, _versao, _pergunta, salva) => {
+      conteudo = salva;
+      return { id: 'conversa-ficticia' };
+    },
+  });
+  const enviar = async () => (await route.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+    body: JSON.stringify({ conversaId: '5488a0a2-cda1-4872-aebb-1096a20a2410', mensagem: pergunta }) }))).text();
+  assert.match(await enviar(), /deixei essa sugestão de nome de lado/);
+  assert.equal(escritas.length, 0);
+  assert.equal(politica.confirmacaoRegraPendente({ role: 'assistant', content: conteudo }), null);
+  conteudo = previa;
+  pergunta = 'Sim';
+  assert.match(await enviar(), /Williams\*\* — regra salva/);
+  assert.deepEqual(escritas, [[13, alvo.id, 'excluir']]);
+  const multi = { ...resposta.confirmacao, opcoes: [...resposta.confirmacao.opcoes, { id: 77, nome: 'Wiliam Domingos' }] };
+  assert.equal(regras.interpretarConfirmacaoRegra('Sim', multi).operacao, 'especificar');
+  assert.deepEqual(regras.interpretarConfirmacaoRegra('Williams Domingos', multi), { operacao: 'excluir', pessoaId: 35 });
 });
 
 test('histórico oculta resultado após revogação e resultados antigos não vão para o provedor', async () => {

@@ -5,12 +5,13 @@ import { getUserAccess, getUserIdFromRequest } from '@/app/lib/server-access';
 import { excluirConversa, lerContexto, lerConversa, listarConversas, salvarInteracao } from '@/app/lib/assistente/conversas';
 import { criarStreamTextoProvedor } from '@/app/lib/assistente/textoProvedor';
 import { provedoresConfigurados } from '@/app/lib/assistente/provedores';
-import { executarConsultaAssistente, executarRegraPessoal } from '@/app/lib/assistente/consultas';
+import { executarConsultaAssistente, executarRegraPessoal, listarPublicadoresMecanicos } from '@/app/lib/assistente/consultas';
 import { criarComprovantePrevia } from '@/app/lib/assistente/confirmacao-privilegios';
-import { instrucaoDoAssistente, interpretarResposta } from '@/app/lib/assistente/planejamento';
-import { codificarResposta, podeConsultar, textoDaResposta } from '@/app/lib/assistente/politica';
+import { aplicarPedidoDeVidaMinisterio, instrucaoDoAssistente, interpretarResposta, pedidoDeVidaMinisterio, pedidoMensalDePrivilegios } from '@/app/lib/assistente/planejamento';
+import { codificarResposta, confirmacaoRegraPendente, podeConsultar, textoDaResposta } from '@/app/lib/assistente/politica';
 import { todayInBrazil } from '@/app/lib/alerts';
-import { bloquearRegrasDoResponsavel, interpretarRegraPessoal } from '@/app/lib/assistente/regras';
+import { bloquearRegrasDoResponsavel, interpretarConfirmacaoRegra, interpretarRegraPessoal, listarExclusoes } from '@/app/lib/assistente/regras';
+import { interpretarEdicaoRegraMecanica, interpretarRegrasMecanicas, lerRegrasMecanicas, responderRegrasMecanicas } from '@/app/lib/assistente/regras-mecanicas';
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 
 export const runtime = 'nodejs';
@@ -42,12 +43,13 @@ async function salvarRegraNaConversa({ publicadorId, id, versao, pergunta, coman
     transacao = true;
     const acesso = await getUserAccess(client, publicadorId);
     if (!acesso?.permissions?.pages?.assistente) return { erro: 'Acesso negado.', status: 403 };
-    if (comando.operacao !== 'listar' && podeConsultar(acesso.permissions, 'regras')) {
+    if (['excluir', 'liberar', 'regras-mecanicas', 'editar-titulo-regra-mecanica'].includes(comando.operacao) &&
+      podeConsultar(acesso.permissions, 'regras')) {
       await bloquearRegrasDoResponsavel(client, publicadorId);
     }
     signal.throwIfAborted();
-    const { acao, texto } = await executarRegraPessoal(client, acesso.permissions, publicadorId, comando);
-    const conversa = await salvarInteracao(client, publicadorId, id, versao, pergunta, codificarResposta(texto, acao));
+    const { acao, texto, confirmacao } = await executarRegraPessoal(client, acesso.permissions, publicadorId, comando);
+    const conversa = await salvarInteracao(client, publicadorId, id, versao, pergunta, codificarResposta(texto, acao, confirmacao));
     if (!conversa) return { erro: 'A conversa mudou em outro dispositivo. Abra o histórico e tente novamente.' };
     signal.throwIfAborted();
     await client.query('COMMIT');
@@ -68,6 +70,21 @@ export async function GET(request) {
   if (id !== null && !uuid.test(id)) return naoEncontrada();
 
   try {
+    if (request.nextUrl.searchParams.get('publicadoresPrivilegios') === '1') {
+      const acesso = await getUserAccess(pool, publicadorId);
+      if (!podeConsultar(acesso?.permissions, 'privilegios')) return erro('Acesso negado para consultar os publicadores.', 403);
+      const ids = (await listarPublicadoresMecanicos(pool)).map(pessoa => pessoa.id);
+      return NextResponse.json({ ids }, { headers: privateHeaders });
+    }
+    if (request.nextUrl.searchParams.get('regras') === '1') {
+      const acesso = await getUserAccess(pool, publicadorId);
+      if (!podeConsultar(acesso?.permissions, 'regras')) return erro('Acesso negado para consultar as regras.', 403);
+      const regras = (await listarExclusoes(pool, publicadorId)).map(pessoa => ({
+        id: pessoa.id, nome: pessoa.nome_chamado?.trim() || pessoa.nome_completo,
+      }));
+      const mecanicas = await lerRegrasMecanicas(pool, publicadorId);
+      return NextResponse.json({ regras, mecanicas: mecanicas?.textos || [] }, { headers: privateHeaders });
+    }
     if (id) {
       const [conversa, acesso] = await Promise.all([lerConversa(pool, publicadorId, id), getUserAccess(pool, publicadorId)]);
       if (!acesso?.permissions?.pages?.assistente) return erro('Acesso negado.', 403);
@@ -122,8 +139,21 @@ export async function POST(request) {
     return indisponivel(error);
   }
 
-  const comando = interpretarRegraPessoal(pergunta);
-  if (!comando && !provedoresConfigurados().length) {
+  const pendente = confirmacaoRegraPendente(contexto.mensagens.at(-1));
+  const retomar = /^retomar (?:(?:o )?cadastro (?:das|de) )?regras (?:de privil[eé]gios )?mec[aâ]nicas?[.!]?$/iu.test(pergunta);
+  const anterior = retomar && contexto.mensagens.findLast(msg => msg.role === 'user'
+    ? interpretarRegrasMecanicas(msg.content)?.linhas.length
+    : confirmacaoRegraPendente(msg)?.operacao === 'regras-mecanicas');
+  const comando = interpretarEdicaoRegraMecanica(pergunta) || interpretarRegrasMecanicas(pergunta) || interpretarRegraPessoal(pergunta) ||
+    (pendente?.operacao === 'regras-mecanicas' ? responderRegrasMecanicas(pergunta, pendente) : interpretarConfirmacaoRegra(pergunta, pendente)) ||
+    (retomar ? confirmacaoRegraPendente(anterior) || interpretarRegrasMecanicas(anterior?.content || '') ||
+      { operacao: 'regras-mecanicas', linhas: [] } : null);
+  const hoje = comando ? null : todayInBrazil();
+  const pedidoVidaMinisterio = comando ? null : pedidoDeVidaMinisterio(pergunta, hoje);
+  const planoDireto = pedidoVidaMinisterio?.simulacao && pedidoVidaMinisterio.inicio
+    ? { acao: 'vida_ministerio', inicio: pedidoVidaMinisterio.inicio }
+    : !comando && !pedidoVidaMinisterio ? pedidoMensalDePrivilegios(pergunta, hoje) : null;
+  if (!comando && !planoDireto && !provedoresConfigurados().length) {
     return erro('O Assistente ainda aguarda a configuração do provedor de IA.', 503);
   }
 
@@ -145,7 +175,6 @@ export async function POST(request) {
         }
         let resposta = '';
         let resultadoConsulta;
-        const hoje = todayInBrazil();
         const perfil = await getUserAccess(pool, publicadorId);
         if (!perfil?.permissions?.pages?.assistente) {
           enviar({ erro: 'Acesso negado.', status: 403 });
@@ -155,13 +184,13 @@ export async function POST(request) {
         const mensagens = contexto.mensagens.map(msg => msg.role === 'assistant'
           ? { ...msg, content: textoDaResposta(msg.content, null, true) }
           : msg);
-        const trechos = criarStreamTextoProvedor({
+        const eventos = planoDireto ? [{ plano: planoDireto }] : interpretarResposta(criarStreamTextoProvedor({
           systemInstruction: instrucaoDoAssistente(hoje, nome),
           messages: [...mensagens, { role: 'user', content: pergunta }],
           temperature: 0.2,
           signal,
-        });
-        for await (const { plano, texto } of interpretarResposta(trechos)) {
+        }));
+        for await (const { plano, texto } of aplicarPedidoDeVidaMinisterio(eventos, pedidoVidaMinisterio)) {
           signal.throwIfAborted();
           if (plano) {
             const acesso = await getUserAccess(pool, publicadorId);
@@ -201,7 +230,7 @@ export async function POST(request) {
           return;
         }
         if (resultadoConsulta) enviar({ trecho: resposta });
-        enviar({ conversa, ...(previa && { previa: { inicio: previa.inicio, fim: previa.fim, vagas: previa.vagas, comprovante } }) });
+        enviar({ conversa, ...(previa && { previa: { ...previa, edicao: resultadoConsulta.edicao, comprovante } }) });
       } catch (error) {
         if (!request.signal.aborted && !cancelamento.signal.aborted) {
           console.error('Falha ao responder no Assistente:', error.code || error.name, error.tentativas?.join(', ') || '');

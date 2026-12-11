@@ -4,7 +4,7 @@ import jwt from 'jsonwebtoken';
 import { loadModule, loadRoute } from './helpers/load-source.mjs';
 
 const { gravarAtribuicaoMecanica } = await loadModule('../../app/lib/mechanical-assignment-save.js');
-const { criarComprovantePrevia, verificarComprovantePrevia, correspondePrevia } = await import('../app/lib/assistente/confirmacao-privilegios.js');
+const { aplicarAlteracoesDaPrevia, criarComprovantePrevia, verificarComprovantePrevia, correspondePrevia } = await import('../app/lib/assistente/confirmacao-privilegios.js');
 const { podeConsultar } = await import('../app/lib/assistente/politica.js');
 const { bloquearRegrasDoResponsavel } = await import('../app/lib/assistente/regras.js');
 const { canAccessRoute } = await import('../app/lib/route-access.js');
@@ -14,7 +14,7 @@ const permissoes = { ...semAcesso, actions: { privilegios_mecanicos_editar: true
 const previa = {
   inicio: '2030-01-07', fim: '2030-01-13',
   vagas: [
-    { reuniaoId: 1, tipoId: 2, publicadorId: 11, privilegio: 'Volante', nome: 'Aninha', situacao: 'Sugestão' },
+    { reuniaoId: 1, tipoId: 2, publicadorId: 11, data: '2030-01-09', privilegio: 'Volante', nome: 'Aninha', situacao: 'Sugestão' },
     { reuniaoId: 1, tipoId: 3, publicadorId: 12, privilegio: 'Indicador Interno', nome: 'Beto', situacao: 'Já na escala' },
     { reuniaoId: 1, tipoId: 4, publicadorId: null, privilegio: 'Indicador Externo', nome: '—', situacao: 'Sem candidato' },
   ],
@@ -40,6 +40,21 @@ test('a prévia é assinada, ligada à conta e expira', () => {
   assert.equal(verificarComprovantePrevia(expirado, 7), null);
 });
 
+test('uma troca só é confirmada quando respeita o intervalo entre privilégios de semanas vizinhas', () => {
+  const [vaga] = previa.vagas;
+  const duasSemanas = { vagas: [vaga, { ...vaga, reuniaoId: 2, data: '2030-01-16', publicadorId: 18 }] };
+  const edicao = {
+    elegiveis: { 2: [11, 15, 16, 18] },
+    ocupados: { '2030-01-07': [], '2030-01-14': [] },
+    semanasMecanicas: { '2029-12-31': ['15'] },
+  };
+  const trocar = publicadorId => aplicarAlteracoesDaPrevia(duasSemanas, edicao,
+    [{ reuniaoId: 1, tipoId: 2, publicadorId }]);
+  assert.match(trocar(15).erro, /semanas consecutivas/);
+  assert.match(trocar(18).erro, /semanas consecutivas/);
+  assert.deepEqual(trocar(16).vagas.map(item => item.publicadorId), [16, 18]);
+});
+
 function handler({ atual = previa, acesso = permissoes, userId = 7, conflito = false, falhaAuditoria = false, negado } = {}) {
   const comandos = [];
   const auditoria = [];
@@ -57,13 +72,14 @@ function handler({ atual = previa, acesso = permissoes, userId = 7, conflito = f
     getUserIdFromRequest: () => userId,
     getUserAccess: async () => ({ permissions: acesso }),
     todayInBrazil: () => '2030-01-08',
-    podeConsultar, correspondePrevia, verificarComprovantePrevia, gravarAtribuicaoMecanica, bloquearRegrasDoResponsavel,
+    podeConsultar, aplicarAlteracoesDaPrevia, correspondePrevia, verificarComprovantePrevia, gravarAtribuicaoMecanica, bloquearRegrasDoResponsavel,
     executarConsultaAssistente: async (_client, _permissions, plano, hoje, options) => {
       assert.equal(plano.inicio, previa.inicio);
+      assert.equal(plano.fim, previa.fim);
       assert.equal(options.bloquearReunioes, true);
       assert.equal(options.responsavelId, userId);
       assert.equal(hoje, '2030-01-08');
-      return { previa: atual };
+      return { previa: atual, edicao: { elegiveis: { 2: [11, 12, 15] }, ocupados: { '2030-01-07': ['12'] } } };
     },
     registerAuditLog: async (_client, registro) => {
       if (falhaAuditoria) throw new Error('Falha simulada.');
@@ -92,6 +108,32 @@ test('confirma apenas as vagas sugeridas pelo servidor e audita o responsável n
   assert.ok(route.comandos.some(query => query.sql === 'COMMIT'));
   assert.equal(route.auditoria[0].userId, 7);
   assert.equal(route.auditoria[0].details.origem, 'assistente');
+});
+
+test('confirma uma troca válida e rejeita uma pessoa ocupada ou uma vaga já salva', async () => {
+  const route = handler();
+  const response = await route.confirmar({ comprovante, alteracoes: [{ reuniaoId: 1, tipoId: 2, publicadorId: 15 }] });
+  assert.equal(response.status, 200);
+  assert.deepEqual(route.comandos.filter(query => query.sql.startsWith('INSERT')).map(query => query.params), [[1, 2, 15]]);
+  for (const alteracao of [
+    { reuniaoId: 1, tipoId: 2, publicadorId: 12 },
+    { reuniaoId: 1, tipoId: 2, publicadorId: 999 },
+    { reuniaoId: 1, tipoId: 3, publicadorId: 15 },
+  ]) {
+    const tentativa = handler();
+    assert.equal((await tentativa.confirmar({ comprovante, alteracoes: [alteracao] })).status, 422);
+    assert.ok(!tentativa.comandos.some(query => query.sql.startsWith('INSERT')));
+  }
+});
+
+test('aceita a troca de duas sugestões quando a escolha final é elegível para as duas vagas', () => {
+  const duas = { ...previa, vagas: [...previa.vagas, {
+    reuniaoId: 1, tipoId: 5, publicadorId: 15, data: '2030-01-09', privilegio: 'Microfone', situacao: 'Sugestão',
+  }] };
+  const edicao = { elegiveis: { 2: [11, 15], 5: [11, 15] }, ocupados: { '2030-01-07': ['12'] } };
+  const alteracoes = [{ reuniaoId: 1, tipoId: 2, publicadorId: 15 }, { reuniaoId: 1, tipoId: 5, publicadorId: 11 }];
+  assert.deepEqual(aplicarAlteracoesDaPrevia(duas, edicao, alteracoes).vagas.map(vaga => vaga.publicadorId), [15, 11]);
+  assert.match(aplicarAlteracoesDaPrevia(duas, edicao, alteracoes.slice(0, 1)).erro, /mais de uma designação/);
 });
 
 test('expiração, outra conta, revogação e escala modificada impedem gravações', async () => {

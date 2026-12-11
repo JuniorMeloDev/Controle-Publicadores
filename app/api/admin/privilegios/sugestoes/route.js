@@ -35,7 +35,7 @@ export async function POST(request) {
             client.query(`SELECT p.id, p.nome_completo, p.sexo, p.data_batismo, p.privilegios
                 FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
                 WHERE g.id IS NULL OR g.ativo = TRUE`),
-            getPublisherAssignments(client)
+            getPublisherAssignments(client, { origem: 'privilegios_mecanicos', until: addDateDays(start, 6) })
         ]);
         if (meetingRes.rows.length !== new Set(reuniao_ids).size) {
             return NextResponse.json({ message: 'As reuniões devem pertencer à semana selecionada.' }, { status: 400 });

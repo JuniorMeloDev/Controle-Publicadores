@@ -1,11 +1,12 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Bot, History, LoaderCircle, MessageSquare, Plus, Send, Trash2 } from 'lucide-react';
+import { Bot, History, ListChecks, LoaderCircle, MessageSquare, Plus, Send, Trash2 } from 'lucide-react';
 import { DashboardLayout } from '@/app/components/DashboardLayout';
 import { useUserSession } from '@/app/components/UserSessionProvider';
 import { Button } from '@/app/components/ui/button';
 import { ConfirmationDialog } from '@/app/components/ui/confirmation-dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/app/components/ui/dialog';
 import { podeConsultar } from '@/app/lib/assistente/politica';
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import MensagemFormatada from './MensagemFormatada';
@@ -14,10 +15,10 @@ import RevisarPrivilegios from './RevisarPrivilegios';
 const api = '/api/admin/assistente';
 const exemplos = [
   { acao: 'designacoes', rotulo: 'Consultar designações', pergunta: 'Quais são as próximas designações de ' },
+  { acao: 'vida_ministerio', rotulo: 'Simular Vida e Ministério', pergunta: 'Simule as designações de Vida e Ministério da próxima semana.' },
   { acao: 'confirmacoes', rotulo: 'Ver confirmações pendentes', pergunta: 'Quem ainda não respondeu esta semana?' },
   { acao: 'privilegios', rotulo: 'Preparar a escala', pergunta: 'Monte a prévia dos privilégios da próxima semana.' },
   { acao: 'substitutos', rotulo: 'Encontrar substitutos', pergunta: 'Quem pode substituir no privilégio de ' },
-  { acao: 'regras', rotulo: 'Ver minhas regras', pergunta: 'Quais regras você aprendeu?' },
 ];
 
 async function consultar(url, options) {
@@ -62,6 +63,7 @@ function Chat({ permissoes, nome }) {
   const [mostrandoHistorico, setMostrandoHistorico] = useState(false);
   const [paraExcluir, setParaExcluir] = useState(null);
   const [previa, setPrevia] = useState(null);
+  const [regrasVisiveis, setRegrasVisiveis] = useState(null);
   const [confirmacao, setConfirmacao] = useState('');
   const [erro, setErro] = useState('');
   const [semAcesso, setSemAcesso] = useState(false);
@@ -80,6 +82,7 @@ function Chat({ permissoes, nome }) {
       setRascunho('');
       setParaExcluir(null);
       setPrevia(null);
+      setRegrasVisiveis(null);
       setConfirmacao('');
       setMostrandoHistorico(false);
     }
@@ -194,17 +197,25 @@ function Chat({ permissoes, nome }) {
     });
   }
 
-  function confirmarPrivilegios() {
+  function confirmarPrivilegios(alteracoes) {
     return executar(async signal => {
       const response = await consultar(api + '/confirmar-privilegios', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ comprovante: previa.comprovante }), signal,
+        body: JSON.stringify({ comprovante: previa.comprovante, alteracoes }), signal,
       });
       const data = await response.json();
       if (signal.aborted) return;
       setPrevia(null);
       setConfirmacao(data.message);
     }, error => { throw error; });
+  }
+
+  function abrirRegras() {
+    return executar(async signal => {
+      const response = await consultar(api + '?regras=1', { signal });
+      const { regras, mecanicas } = await response.json();
+      if (!signal.aborted) setRegrasVisiveis({ exclusoes: regras || [], mecanicas: mecanicas || [] });
+    }, error => setErro(error.message));
   }
 
   const conversaAtual = historico.find(conversa => conversa.id === ativa);
@@ -215,12 +226,16 @@ function Chat({ permissoes, nome }) {
         <h1 className="flex items-center gap-2 text-base font-semibold text-gray-900 sm:text-lg">
           <Bot className="size-5 text-purple-700" aria-hidden="true" /> Assistente
         </h1>
-        <div className="flex items-center gap-1 md:hidden">
-          <Button size="sm" variant="outline" aria-expanded={mostrandoHistorico} aria-controls="historico-assistente"
-            disabled={semAcesso} onClick={() => setMostrandoHistorico(valor => !valor)}>
-            <History /> Histórico
+        <div className="flex items-center gap-1">
+          {podeConsultar(permissoes, 'regras') && <Button type="button" size="sm" variant="outline"
+            disabled={ocupado || semAcesso} onClick={abrirRegras}>
+            <ListChecks aria-hidden="true" /> Minhas regras
+          </Button>}
+          <Button size="sm" variant="outline" aria-label="Histórico" aria-expanded={mostrandoHistorico} aria-controls="historico-assistente"
+            className="md:hidden" disabled={semAcesso} onClick={() => setMostrandoHistorico(valor => !valor)}>
+            <History /> <span className="hidden min-[400px]:inline">Histórico</span>
           </Button>
-          <Button size="icon" variant="outline" aria-label="Nova conversa" title="Nova conversa" onClick={novaConversa} disabled={ocupado || semAcesso}>
+          <Button size="icon" variant="outline" className="md:hidden" aria-label="Nova conversa" title="Nova conversa" onClick={novaConversa} disabled={ocupado || semAcesso}>
             <Plus />
           </Button>
         </div>
@@ -313,6 +328,27 @@ function Chat({ permissoes, nome }) {
       {paraExcluir && <ConfirmationDialog destructive title="Excluir conversa?" description={paraExcluir.titulo}
         confirmLabel="Excluir" onConfirm={excluirConversa} onCancel={() => setParaExcluir(null)} />}
       {previa && <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />}
+      {regrasVisiveis && <Dialog open onOpenChange={aberto => { if (!aberto) setRegrasVisiveis(null); }}>
+        <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl border-gray-200 bg-white text-gray-900">
+          <DialogHeader>
+            <DialogTitle>Minhas regras</DialogTitle>
+            <DialogDescription className="text-gray-600">Regras que o Assistente aplica às sugestões da sua conta.</DialogDescription>
+          </DialogHeader>
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">Exclusões de publicadores</h3>
+            {regrasVisiveis.exclusoes.length ? <ul className="divide-y divide-gray-200">
+              {regrasVisiveis.exclusoes.map(regra => <li key={regra.id} className="py-2 text-sm">{regra.nome}</li>)}
+            </ul> : <p className="text-sm text-gray-600">Nenhuma exclusão salva.</p>}
+          </div>
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">Privilégios Mecânicos</h3>
+            {regrasVisiveis.mecanicas.length ? <ul className="list-disc space-y-1 pl-5 text-sm">
+              {regrasVisiveis.mecanicas.map((regra, indice) => <li key={indice}>{regra}</li>)}
+            </ul> : <p className="text-sm text-gray-600">Nenhum bloco de regras salvo.</p>}
+            <p className="mt-2 text-sm text-gray-600">Para cadastrar ou atualizar, envie o bloco completo no chat com o título “Insira estas regras para Privilégios Mecânicos”.</p>
+          </div>
+        </DialogContent>
+      </Dialog>}
     </section>
   );
 }

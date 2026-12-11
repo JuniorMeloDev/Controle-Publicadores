@@ -6,6 +6,8 @@ import { User, BookOpen, Music, Mic, Users, Save, Loader2, Printer, Edit2, Check
 import { useState, useEffect, useRef } from 'react';
 import { usePermissions } from '@/app/components/PermissionsContext';
 import { isAllowed } from '@/app/lib/access-control';
+import { suggestLifeMinistryAssignments } from '@/app/lib/life-ministry-suggestions';
+import { isChairmanshipPart } from '@/app/lib/life-ministry-parts';
 import { updateDraftAssignments, updateDraftSchedule } from '@/app/lib/life-ministry-draft';
 
 const footerButtonClass = 'h-10 min-w-0 w-full px-3 rounded-md text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 disabled:opacity-50 disabled:cursor-not-allowed [&_svg]:shrink-0';
@@ -126,9 +128,10 @@ const SearchableSelect = ({ value, options, onChange, placeholder }) => {
                   {filteredOptions?.map((opt, index) => (
                      <div
                         key={opt.value}
-                        style={index === activeIndex ? { backgroundColor: '#f3e8ff' } : undefined}
                         onMouseDown={(event) => event.preventDefault()}
-                        className={`px-3 py-2 text-sm hover:bg-gray-100 cursor-pointer flex justify-between items-center ${value === opt.value ? 'bg-purple-50 text-purple-700 font-medium' : 'text-gray-900'}`}
+                        className={`px-3 py-2 text-sm cursor-pointer flex justify-between items-center ${index === activeIndex
+                           ? 'bg-purple-100 text-purple-900'
+                           : value === opt.value ? 'bg-purple-50 text-purple-700 font-medium' : 'text-gray-900 hover:bg-gray-100'}`}
                         onClick={() => handleSelect(opt.value)}
                      >
                         {opt.label}
@@ -199,116 +202,8 @@ export function MobileDesignationModal({ isOpen, onClose, schedule: savedSchedul
       label: `${p.nome_completo} (${p.papel === 'superintendente' ? 'Superintendente' : 'Esposa do superintendente'})`
    }))];
 
-   // -- SMART AUTO FILL LOGIC (RODÍZIO EQUILIBRADO + HISTÓRICO) --
    const handleAutoFill = () => {
-      const newAssigns = {};
-      const usedNames = new Set();
-
-      // Mapeamento de histórico recente para cada publicador
-      const lastAssignedMap = new Map();
-      if (Array.isArray(historyData)) {
-         historyData.forEach(h => {
-            if (h.nome_completo && h.data_reuniao) {
-               const time = new Date(h.data_reuniao).getTime();
-               if (!lastAssignedMap.has(h.nome_completo) || time > lastAssignedMap.get(h.nome_completo)) {
-                  lastAssignedMap.set(h.nome_completo, time);
-               }
-            }
-         });
-      }
-
-      const nowTime = new Date().getTime();
-      const FOURTEEN_DAYS_MS = 14 * 24 * 60 * 60 * 1000;
-
-      const pickUnique = (pool) => {
-         if (!pool || pool.length === 0) return '';
-         const available = pool.filter(p => !usedNames.has(p.nome_completo));
-         if (available.length === 0) return '';
-
-         // 1. Filtrar quem NÃO teve designação nos últimos 14 dias
-         const notRecentlyAssigned = available.filter(p => {
-            const lastTime = lastAssignedMap.get(p.nome_completo);
-            if (!lastTime) return true; // Nunca designado no histórico
-            return (nowTime - lastTime) > FOURTEEN_DAYS_MS;
-         });
-
-         // Se houver publicadores sem designação recente, usa essa lista; senão usa todos disponíveis
-         const candidatePool = notRecentlyAssigned.length > 0 ? notRecentlyAssigned : available;
-
-         // Ordena priorizando quem está há mais tempo sem designação
-         candidatePool.sort((a, b) => {
-            const timeA = lastAssignedMap.get(a.nome_completo) || 0;
-            const timeB = lastAssignedMap.get(b.nome_completo) || 0;
-            return timeA - timeB;
-         });
-
-         // Variedade saudável: sorteia entre os primeiros 3 com maior tempo de espera
-         const topCount = Math.min(3, candidatePool.length);
-         const randomIdx = Math.floor(Math.random() * topCount);
-         const chosen = candidatePool[randomIdx].nome_completo;
-         usedNames.add(chosen);
-         return chosen;
-      };
-
-      // 1. Define Pools
-      const eligiblePublishers = publicadores.filter(p =>
-         !['inativos', 'removidos'].includes(normalizeText(p.nome_grupo).trim())
-      );
-      const elders = eligiblePublishers.filter(p => p.privilegios?.includes('anciao'));
-      const eldersAndMSUnique = eligiblePublishers.filter(p => p.privilegios?.includes('anciao') || p.privilegios?.includes('servo_ministerial'));
-      const males = eligiblePublishers.filter(p => p.sexo === 'Masculino');
-      const females = eligiblePublishers.filter(p => p.sexo === 'Feminino');
-      const malesNotElder = males.filter(p => !p.privilegios?.includes('anciao'));
-      const malesForBibleReading = males.filter(p => !p.privilegios?.includes('anciao') && !p.privilegios?.includes('servo_ministerial'));
-
-      // 2. Assign Roles
-      const presName = pickUnique(elders);
-      if (presName) {
-         newAssigns['presidente'] = presName;
-         newAssigns['comentarios_iniciais'] = presName;
-         newAssigns['comentarios_finais'] = presName;
-         newAssigns['cantico_meio'] = presName;
-      }
-
-      // Orações
-      newAssigns['oracao_inicial'] = pickUnique(males);
-      newAssigns['oracao_final'] = pickUnique(males);
-
-      // Tesouros
-      schedule.treasures?.forEach((part, idx) => {
-         const isBibleReading = part.title.toLowerCase().includes('leitura');
-         if (isBibleReading) {
-            newAssigns[`tesouro_${idx}`] = pickUnique(malesForBibleReading);
-         } else {
-            newAssigns[`tesouro_${idx}`] = pickUnique(eldersAndMSUnique);
-         }
-      });
-
-      // Faça Seu Melhor
-      schedule.ministry?.forEach((part, idx) => {
-         const isDiscurso = part.title.toLowerCase().includes('discurso');
-         if (isDiscurso) {
-            newAssigns[`ministerio_${idx}`] = pickUnique(malesNotElder);
-         } else {
-            newAssigns[`ministerio_${idx}_1`] = pickUnique(females);
-            newAssigns[`ministerio_${idx}_2`] = pickUnique(females);
-         }
-      });
-
-      // Nossa Vida Cristã
-      schedule.living?.forEach((part, idx) => {
-         const isBibleStudy = normalizeText(part.title).includes('estudo biblico');
-         if (isBibleStudy) {
-            newAssigns[`vida_${idx}_1`] = pickUnique(elders);
-            newAssigns[`vida_${idx}_2`] = pickUnique(malesNotElder);
-         } else {
-            newAssigns[`vida_${idx}`] = pickUnique(elders);
-         }
-      });
-
-      if (onAssignmentChange) {
-         onAssignmentChange(newAssigns);
-      }
+      onAssignmentChange(suggestLifeMinistryAssignments({ schedule, publishers: publicadores, history: historyData }));
    };
 
    // -- MANUAL SELECTION INTERCEPT --
@@ -318,7 +213,7 @@ export function MobileDesignationModal({ isOpen, onClose, schedule: savedSchedul
       }
 
       if (val) {
-         const hist = historyData.filter(h => h.nome_completo === val);
+         const hist = historyData.filter(h => h.nome_completo === val && !isChairmanshipPart(h.nome_parte));
          setSelectedPubHistory({ name: val, history: hist });
          setHistoryModalOpen(true);
       }
@@ -426,12 +321,7 @@ export function MobileDesignationModal({ isOpen, onClose, schedule: savedSchedul
                      {selectedPubHistory.history.length === 0 ? (
                         <p className="text-xs text-gray-500 italic">Nenhuma designação recente.</p>
                      ) : (
-                        selectedPubHistory.history
-                           .filter(h => {
-                              const part = h.nome_parte.toLowerCase();
-                              return !part.includes('comentários') && !part.includes('cântico');
-                           })
-                           .map((h, i) => (
+                        selectedPubHistory.history.map((h, i) => (
                               <div key={i} className="text-xs flex justify-between items-center bg-gray-50 p-2 rounded border border-gray-100">
                                  <span className="font-medium text-gray-700">{h.nome_parte}</span>
                                  <span className="text-gray-500">{formatDateBR(h.data_reuniao)}</span>

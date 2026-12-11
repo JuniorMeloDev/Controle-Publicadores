@@ -49,11 +49,15 @@ export function meetingCancellation(meeting, events, config) {
     const date = dateOnly(meeting.data);
     const start = calendarWeekStart(date);
     const end = addCalendarDays(start, 6);
+    const weekEvents = events.filter(e => dateOnly(e.data) >= start && dateOnly(e.data) <= end);
     const onDay = events.find(e => dateOnly(e.data) === date && e.tipo !== 'Visita do Superintendente');
     let conflict = onDay;
     let reason = onDay ? `${onDay.tipo}: ${onDay.nome}` : '';
+    if (!conflict && meeting.tipo === 'Fim de Semana') {
+        conflict = weekEvents.find(e => ['Assembleia', 'Congresso'].includes(e.tipo));
+        if (conflict) reason = `${conflict.tipo} na semana: ${conflict.nome}`;
+    }
     if (!conflict && meeting.tipo === 'Meio de Semana') {
-        const weekEvents = events.filter(e => dateOnly(e.data) >= start && dateOnly(e.data) <= end);
         const visit = weekEvents.find(e => e.tipo === 'Visita do Superintendente');
         if (visit && date !== addCalendarDays(start, 1)) {
             conflict = visit;
@@ -74,7 +78,7 @@ export function meetingCancellation(meeting, events, config) {
             }
         }
     }
-    const visit = events.find(e => e.tipo === 'Visita do Superintendente' && dateOnly(e.data) >= start && dateOnly(e.data) <= end);
+    const visit = weekEvents.find(e => e.tipo === 'Visita do Superintendente');
     const visitMeeting = visit && meeting.tipo === 'Meio de Semana' && !conflict;
     return { cancelado: Boolean(conflict), motivo_cancelamento: reason, evento_nome: conflict?.nome || visit?.nome || '',
         ...(visitMeeting ? { observacao_evento: 'Semana da visita do superintendente. Reunião de meio de semana transferida para terça-feira.' } : {}) };

@@ -206,7 +206,7 @@ export function LifeMinistryTab() {
         const [pubRes, meetingsRes, historyRes, specialRes] = await Promise.all([
           fetch('/api/admin/get-publicadores'),
           fetch('/api/admin/get-reunioes'),
-          fetch('/api/admin/get-historico-designacoes'),
+          fetch('/api/admin/get-historico-designacoes?origem=vida_ministerio'),
           fetch('/api/admin/pessoas-especiais')
         ]);
 
@@ -257,7 +257,7 @@ export function LifeMinistryTab() {
     if (!response.ok) throw new Error(result.message || 'Não foi possível excluir as designações.');
     setAssignmentsList(prev => prev.map((item, idx) => meetingDates[idx] === meeting.dataSQL ? {} : item));
     setSchedules(prev => prev.map((item, idx) => meetingDates[idx] === meeting.dataSQL ? { ...item, participantes_externos: [] } : item));
-    const history = await fetch('/api/admin/get-historico-designacoes');
+    const history = await fetch('/api/admin/get-historico-designacoes?origem=vida_ministerio');
     if (history.ok) setHistoryData(await history.json());
     await refreshSavedMeetings();
     setToastData({ message: result.message, type: 'success' });

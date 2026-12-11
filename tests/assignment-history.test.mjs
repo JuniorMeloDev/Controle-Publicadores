@@ -4,6 +4,7 @@ import { loadModule, loadRoute } from './helpers/load-source.mjs';
 import { buildLifeMinistryHistory, getLifeMinistryHistory, lifeMinistryHistoryParts } from '../app/lib/life-ministry-history.js';
 
 const { getPublisherAssignments } = await loadModule('../../app/lib/publisher-assignments.js');
+const { addCalendarDays } = await loadModule('../../app/lib/meeting-calendar.js');
 const fixtureAssignments = [
     { id: 'vida-940001', publicador_id: 900001, data_reuniao: '2030-01-10', nome_parte: 'Parte fictícia', categoria: 'Vida e Ministério', origem: 'vida_ministerio' },
     { id: 'mecanico-950001', publicador_id: 900001, data_reuniao: '2030-01-09', nome_parte: 'Volante', categoria: 'Privilégios Mecânicos', origem: 'privilegios_mecanicos' },
@@ -30,6 +31,28 @@ test('publisher assignments count the president and omit comments and songs', as
     const rows = titles.map(nome_parte => ({ nome_parte }));
     const assignments = await getPublisherAssignments({ query: async () => ({ rows }) }, { publisherId: 900001 });
     assert.deepEqual(assignments.map(item => item.nome_parte), ['Presidente', 'Oração final']);
+});
+
+test('the Life and Ministry editor requests only its own parts in the past 90 days', async () => {
+    let calls = 0;
+    const { GET } = loadRoute('../../app/api/admin/get-historico-designacoes/route.js', {
+        Pool: class { connect() { return {
+            query: async (sql, params) => {
+                calls++;
+                assert.match(sql, /a\.origem = \$3/);
+                assert.match(sql, /a\.data_reuniao <= \$2::date/);
+                assert.deepEqual(params, ['2026-09-11', '2026-12-10', 'vida_ministerio']);
+                return { rows: [fixtureAssignments[0]] };
+            }, release() {}
+        }; } },
+        getPublisherAssignments, todayInBrazil: () => '2026-12-10', addCalendarDays,
+    });
+    const base = 'https://example.test/api/admin/get-historico-designacoes';
+    const result = await GET({ url: base + '?origem=vida_ministerio' });
+    assert.equal(result.status, 200);
+    assert.equal(result.body[0].origem, 'vida_ministerio');
+    assert.equal((await GET({ url: base + '?origem=limpeza_semanal' })).status, 400);
+    assert.equal(calls, 1);
 });
 
 test('future summary returns mechanical, speech and cleaning assignments', async () => {

@@ -6,7 +6,7 @@ import { registerAuditLog } from '@/app/lib/audit-log';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { gravarAtribuicaoMecanica } from '@/app/lib/mechanical-assignment-save';
 import { executarConsultaAssistente } from '@/app/lib/assistente/consultas';
-import { correspondePrevia, verificarComprovantePrevia } from '@/app/lib/assistente/confirmacao-privilegios';
+import { aplicarAlteracoesDaPrevia, correspondePrevia, verificarComprovantePrevia } from '@/app/lib/assistente/confirmacao-privilegios';
 import { podeConsultar } from '@/app/lib/assistente/politica';
 import { bloquearRegrasDoResponsavel } from '@/app/lib/assistente/regras';
 
@@ -21,9 +21,11 @@ function retornar(message, status, extras = {}) {
 export async function POST(request) {
   const negado = await authorizeRequest(request, 'POST');
   if (negado) return negado;
-  if (Number(request.headers.get('content-length')) > 4096) return retornar('Prévia inválida.', 400);
+  if (Number(request.headers.get('content-length')) > 65_536) return retornar('Prévia inválida.', 400);
 
   const corpo = await request.json().catch(() => null);
+  const alteracoes = corpo?.alteracoes ?? [];
+  if (!Array.isArray(alteracoes)) return retornar('Alterações inválidas.', 400);
   const userId = getUserIdFromRequest(request);
   const comprovante = verificarComprovantePrevia(corpo?.comprovante, userId);
   if (!comprovante) return retornar('Esta prévia é inválida ou expirou. Peça uma nova sugestão no Assistente.', 409);
@@ -38,17 +40,19 @@ export async function POST(request) {
     if (!podeConsultar(acesso?.permissions, 'privilegios')) return retornar('Acesso negado para confirmar a escala.', 403);
     await bloquearRegrasDoResponsavel(client, userId);
 
-    const { previa } = await executarConsultaAssistente(client, acesso.permissions,
-      { acao: 'privilegios', inicio: comprovante.semana }, todayInBrazil(), { bloquearReunioes: true, responsavelId: userId });
+    const { previa, edicao } = await executarConsultaAssistente(client, acesso.permissions,
+      { acao: 'privilegios', inicio: comprovante.semana, fim: comprovante.fim }, todayInBrazil(), { bloquearReunioes: true, responsavelId: userId });
     if (!correspondePrevia(previa, comprovante)) return retornar(conflito, 409);
 
-    const vagas = previa.vagas.filter(vaga => vaga.situacao === 'Sugestão');
+    const { vagas, erro } = aplicarAlteracoesDaPrevia(previa, edicao, alteracoes);
+    if (erro) return retornar(erro, 422);
     for (const vaga of vagas) {
       if (!await gravarAtribuicaoMecanica(client, vaga, { somenteVaga: true })) return retornar(conflito, 409);
     }
     await registerAuditLog(client, {
       userId, action: 'privilegios_atribuidos', entity: 'reuniao', entityId: previa.inicio,
-      details: { origem: 'assistente', reuniao_ids: [...new Set(vagas.map(vaga => vaga.reuniaoId))], total: vagas.length },
+      details: { origem: 'assistente', inicio: previa.inicio, fim: previa.fim,
+        reuniao_ids: [...new Set(vagas.map(vaga => vaga.reuniaoId))], total: vagas.length },
     });
     await client.query('COMMIT');
     transacao = false;
