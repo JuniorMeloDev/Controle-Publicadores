@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Bot, History, ListChecks, LoaderCircle, MessageSquare, Plus, Send, Trash2 } from 'lucide-react';
+import { Bot, History, ListChecks, LoaderCircle, MessageSquare, Paperclip, Plus, Send, Trash2, X } from 'lucide-react';
 import { DashboardLayout } from '@/app/components/DashboardLayout';
 import { useUserSession } from '@/app/components/UserSessionProvider';
 import { Button } from '@/app/components/ui/button';
@@ -9,10 +9,14 @@ import { ConfirmationDialog } from '@/app/components/ui/confirmation-dialog';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/app/components/ui/dialog';
 import { podeConsultar } from '@/app/lib/assistente/politica';
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
+import { ajudaAnexos, formatosAnexo, validarAnexos } from '@/app/lib/assistente/anexos';
 import MensagemFormatada from './MensagemFormatada';
 import RevisarPrivilegios from './RevisarPrivilegios';
+import RevisarImportacao from './RevisarImportacao';
+import EditarEscalaPrivilegios from './EditarEscalaPrivilegios';
 
 const api = '/api/admin/assistente';
+const aceitarAnexos = Object.keys(formatosAnexo).map(extensao => `.${extensao}`).join(',');
 const exemplos = [
   { acao: 'designacoes', rotulo: 'Consultar designações', pergunta: 'Quais são as próximas designações de ' },
   { acao: 'vida_ministerio', rotulo: 'Simular Vida e Ministério', pergunta: 'Simule as designações de Vida e Ministério da próxima semana.' },
@@ -58,11 +62,15 @@ function Chat({ permissoes, nome }) {
   const [ativa, setAtiva] = useState(null);
   const [mensagens, setMensagens] = useState([]);
   const [rascunho, setRascunho] = useState('');
+  const [arquivos, setArquivos] = useState([]);
+  const [usarAnexos, setUsarAnexos] = useState(true);
   const [pendente, setPendente] = useState(null);
   const [ocupado, setOcupado] = useState(true);
   const [mostrandoHistorico, setMostrandoHistorico] = useState(false);
   const [paraExcluir, setParaExcluir] = useState(null);
   const [previa, setPrevia] = useState(null);
+  const [importacao, setImportacao] = useState(null);
+  const [edicaoPrivilegios, setEdicaoPrivilegios] = useState(null);
   const [regrasVisiveis, setRegrasVisiveis] = useState(null);
   const [confirmacao, setConfirmacao] = useState('');
   const [erro, setErro] = useState('');
@@ -70,7 +78,9 @@ function Chat({ permissoes, nome }) {
   const operacao = useRef(null);
   const rolagem = useRef(null);
   const campo = useRef(null);
+  const seletorArquivos = useRef(null);
   const exemplosVisiveis = exemplos.filter(({ acao }) => podeConsultar(permissoes, acao));
+  const ultimaMensagemComAnexos = mensagens.findLast(msg => msg.anexos?.length);
 
   function mostrarErro(error) {
     setErro(error.message);
@@ -80,8 +90,11 @@ function Chat({ permissoes, nome }) {
       setMensagens([]);
       setAtiva(null);
       setRascunho('');
+      setArquivos([]);
       setParaExcluir(null);
       setPrevia(null);
+      setImportacao(null);
+      setEdicaoPrivilegios(null);
       setRegrasVisiveis(null);
       setConfirmacao('');
       setMostrandoHistorico(false);
@@ -137,6 +150,8 @@ function Chat({ permissoes, nome }) {
     setAtiva(null);
     setMensagens([]);
     setRascunho('');
+    setArquivos([]);
+    setUsarAnexos(true);
     setErro('');
     setConfirmacao('');
     setMostrandoHistorico(false);
@@ -150,6 +165,8 @@ function Chat({ permissoes, nome }) {
       setAtiva(conversa.id);
       setMensagens(conversa.mensagens);
       setRascunho('');
+      setArquivos([]);
+      setUsarAnexos(true);
       setMostrandoHistorico(false);
     });
   }
@@ -167,32 +184,62 @@ function Chat({ permissoes, nome }) {
     });
   }
 
+  function adicionarArquivos(event) {
+    const selecionados = Array.from(event.target.files);
+    event.target.value = '';
+    if (!selecionados.length) return;
+    const lista = [...arquivos];
+    for (const arquivo of selecionados) {
+      if (!lista.some(item => item.name === arquivo.name && item.size === arquivo.size && item.lastModified === arquivo.lastModified)) {
+        lista.push(arquivo);
+      }
+    }
+    const falha = validarAnexos(lista);
+    setErro(falha || '');
+    if (!falha) setArquivos(lista);
+  }
+
   function enviar(event) {
     event.preventDefault();
     const pergunta = rascunho.trim();
-    if (!pergunta) return;
+    if (!pergunta && !arquivos.length) return;
+
+    const anexos = arquivos.map(arquivo => arquivo.name);
+    let opcoes = {
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversaId: ativa, mensagem: pergunta, usarAnexos }),
+    };
+    if (arquivos.length) {
+      const body = new FormData();
+      if (ativa) body.set('conversaId', ativa);
+      body.set('mensagem', pergunta);
+      for (const arquivo of arquivos) body.append('anexos', arquivo);
+      opcoes = { body };
+    }
 
     return executar(async signal => {
-      setPendente({ pergunta, resposta: '' });
+      setPendente({ pergunta, resposta: '', anexos });
       setRascunho('');
-      const response = await consultar(api, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conversaId: ativa, mensagem: pergunta }),
-        signal,
-      });
+      setArquivos([]);
+      const response = await consultar(api, { ...opcoes, method: 'POST', signal });
       let resposta = '';
-      const { conversa, previa: novaPrevia } = await lerResposta(response, trecho => {
+      const { conversa, previa: novaPrevia, importacao: novaImportacao, edicaoPrivilegios: novaEdicao } = await lerResposta(response, trecho => {
         resposta += trecho;
-        if (!signal.aborted) setPendente({ pergunta, resposta });
+        if (!signal.aborted) setPendente({ pergunta, resposta, anexos });
       });
       if (signal.aborted) return;
       setAtiva(conversa.id);
       setHistorico(lista => [conversa, ...lista.filter(item => item.id !== conversa.id)]);
-      setMensagens(lista => [...lista, { role: 'user', content: pergunta }, { role: 'assistant', content: resposta }]);
+      setMensagens(lista => [...lista, { role: 'user', content: pergunta, anexos, anexosReutilizaveis: anexos.length > 0 }, { role: 'assistant', content: resposta }]);
+      if (anexos.length) setUsarAnexos(true);
       if (novaPrevia) setPrevia(novaPrevia);
+      if (novaImportacao) setImportacao(novaImportacao);
+      if (novaEdicao) setEdicaoPrivilegios(novaEdicao);
     }, error => {
-      if (![401, 403].includes(error.status)) setRascunho(pergunta);
+      if (![401, 403].includes(error.status)) {
+        setRascunho(pergunta);
+        setArquivos(arquivos);
+      }
       mostrarErro(error);
     });
   }
@@ -207,6 +254,29 @@ function Chat({ permissoes, nome }) {
       if (signal.aborted) return;
       setPrevia(null);
       setConfirmacao(data.message);
+    }, error => { throw error; });
+  }
+
+  function abrirImportacao() {
+    return executar(async signal => {
+      const response = await consultar(api + '/importar-privilegios', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ conversaId: ativa }), signal,
+      });
+      const { previa } = await response.json();
+      if (!signal.aborted) setImportacao(previa);
+    }, error => setErro(error.message));
+  }
+
+  function confirmarImportacao(selecao) {
+    return executar(async signal => {
+      const response = await consultar(api + '/importar-privilegios', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversaId: ativa, comprovante: importacao.comprovante, selecao }), signal,
+      });
+      const { message } = await response.json();
+      if (signal.aborted) return;
+      setImportacao(null);
+      setConfirmacao(message);
     }, error => { throw error; });
   }
 
@@ -298,8 +368,9 @@ function Chat({ permissoes, nome }) {
             {(mensagens.length > 0 || pendente) && <ol className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
               {mensagens.map((msg, index) => <Mensagem key={index} {...msg} />)}
               {pendente && <>
-                <Mensagem role="user" content={pendente.pergunta} />
-                <Mensagem role="assistant" content={pendente.resposta} />
+                <Mensagem role="user" content={pendente.pergunta} anexos={pendente.anexos} />
+                <Mensagem role="assistant" content={pendente.resposta}
+                  status={pendente.anexos.length || (usarAnexos && ultimaMensagemComAnexos?.anexosReutilizaveis) ? 'Lendo os anexos…' : undefined} />
               </>}
             </ol>}
           </div>
@@ -307,20 +378,60 @@ function Chat({ permissoes, nome }) {
           <form onSubmit={enviar} className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 sm:px-6 sm:pb-5">
             {erro && <p role="alert" className="mb-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
             {confirmacao && <p role="status" className="mb-2 rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{confirmacao}</p>}
-            <div className="flex items-end gap-2 rounded-xl border border-gray-300 bg-white p-2 focus-within:ring-2 focus-within:ring-purple-600">
-              <textarea ref={campo} aria-label="Sua mensagem" placeholder="Escreva uma mensagem" rows={2} maxLength={4000}
-                value={rascunho} onChange={event => setRascunho(event.target.value)} disabled={ocupado || semAcesso}
-                onKeyDown={event => {
-                  if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    event.currentTarget.form.requestSubmit();
-                  }
-                }}
-                className="min-w-0 flex-1 resize-none rounded-md bg-transparent px-2 py-1 text-base text-gray-900 outline-none placeholder:text-gray-500" />
-              <Button type="submit" size="icon" className="size-10 shrink-0 rounded-lg bg-purple-700 text-white hover:bg-purple-800"
-                aria-label="Enviar mensagem" title="Enviar mensagem" disabled={ocupado || semAcesso || !rascunho.trim()}>
-                {pendente ? <LoaderCircle className="animate-spin" /> : <Send />}
-              </Button>
+            <div className="rounded-xl border border-gray-300 bg-white p-2 focus-within:ring-2 focus-within:ring-purple-600">
+              {arquivos.length > 0 && <>
+                <ul aria-label="Arquivos selecionados" className="mb-2 flex max-h-28 flex-wrap gap-1.5 overflow-y-auto px-1">
+                  {arquivos.map((arquivo, index) => <li key={index} className="flex min-w-0 max-w-full items-center gap-1.5 rounded-md bg-purple-50 pl-2 text-xs text-purple-900">
+                    <Paperclip className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate" title={arquivo.name}>{arquivo.name}</span>
+                    <Button type="button" variant="ghost" size="icon" className="size-7 shrink-0" disabled={ocupado || semAcesso}
+                      aria-label={`Remover ${arquivo.name}`} onClick={() => setArquivos(lista => lista.filter((_, posicao) => posicao !== index))}>
+                      <X className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </li>)}
+                </ul>
+                <p className="mb-2 px-1 text-xs text-gray-600">Os arquivos serão analisados pela IA. O envio mais recente fica disponível nesta conversa.</p>
+              </>}
+              {!arquivos.length && !pendente && ultimaMensagemComAnexos && (
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-gray-600">
+                  {ultimaMensagemComAnexos.anexosReutilizaveis ? (
+                    <label className="inline-flex max-w-full items-center gap-2">
+                      <input type="checkbox" checked={usarAnexos} disabled={ocupado || semAcesso}
+                        onChange={event => setUsarAnexos(event.target.checked)} className="accent-purple-700" />
+                      <span className="truncate" title={ultimaMensagemComAnexos.anexos.join(', ')}>Usar anexos da conversa</span>
+                    </label>
+                  ) : <p>Para reler o anexo antigo, envie o arquivo novamente.</p>}
+                  {ultimaMensagemComAnexos.anexosReutilizaveis && podeConsultar(permissoes, 'privilegios') &&
+                    ultimaMensagemComAnexos.anexos.filter(nome => /\.pdf$/i.test(nome)).length === 1 && (
+                    <Button type="button" size="sm" variant="outline" disabled={ocupado || semAcesso} onClick={abrirImportacao}>
+                      Importar escala do PDF
+                    </Button>
+                  )}
+                </div>
+              )}
+              <div className="flex items-end gap-2">
+                <input ref={seletorArquivos} type="file" accept={aceitarAnexos} multiple hidden
+                  disabled={ocupado || semAcesso} onChange={adicionarArquivos} />
+                <span id="ajuda-anexos" className="sr-only">{ajudaAnexos}</span>
+                <Button type="button" size="icon" variant="ghost" className="size-10 shrink-0 text-gray-600 hover:text-purple-700"
+                  aria-label="Anexar arquivos" aria-describedby="ajuda-anexos" title={`Anexar arquivos. ${ajudaAnexos}`}
+                  disabled={ocupado || semAcesso} onClick={() => seletorArquivos.current?.click()}>
+                  <Paperclip aria-hidden="true" />
+                </Button>
+                <textarea ref={campo} aria-label="Sua mensagem" placeholder="Escreva uma mensagem" rows={2} maxLength={4000}
+                  value={rascunho} onChange={event => setRascunho(event.target.value)} disabled={ocupado || semAcesso}
+                  onKeyDown={event => {
+                    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+                      event.preventDefault();
+                      event.currentTarget.form.requestSubmit();
+                    }
+                  }}
+                  className="min-w-0 flex-1 resize-none rounded-md bg-transparent px-2 py-1 text-base text-gray-900 outline-none placeholder:text-gray-500" />
+                <Button type="submit" size="icon" className="size-10 shrink-0 rounded-lg bg-purple-700 text-white hover:bg-purple-800"
+                  aria-label="Enviar mensagem" title="Enviar mensagem" disabled={ocupado || semAcesso || (!rascunho.trim() && !arquivos.length)}>
+                  {pendente ? <LoaderCircle className="animate-spin" /> : <Send />}
+                </Button>
+              </div>
             </div>
           </form>
         </div>
@@ -328,6 +439,8 @@ function Chat({ permissoes, nome }) {
       {paraExcluir && <ConfirmationDialog destructive title="Excluir conversa?" description={paraExcluir.titulo}
         confirmLabel="Excluir" onConfirm={excluirConversa} onCancel={() => setParaExcluir(null)} />}
       {previa && <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />}
+      {importacao && <RevisarImportacao previa={importacao} onClose={() => setImportacao(null)} onConfirm={confirmarImportacao} />}
+      {edicaoPrivilegios && <EditarEscalaPrivilegios {...edicaoPrivilegios} onClose={() => setEdicaoPrivilegios(null)} />}
       {regrasVisiveis && <Dialog open onOpenChange={aberto => { if (!aberto) setRegrasVisiveis(null); }}>
         <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl border-gray-200 bg-white text-gray-900">
           <DialogHeader>
@@ -353,10 +466,16 @@ function Chat({ permissoes, nome }) {
   );
 }
 
-function Mensagem({ role, content }) {
+function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…' }) {
   if (role === 'user') {
     return <li className="ml-auto w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-md bg-purple-50 px-4 py-3 text-sm text-purple-900">
-      <span className="sr-only">Você: </span>{content}
+      <span className="sr-only">Você: </span>
+      {anexos.length > 0 && <ul aria-label="Anexos da mensagem" className="space-y-1">
+        {anexos.map((nome, index) => <li key={index} className="flex items-start gap-1.5">
+          <Paperclip className="mt-0.5 size-4 shrink-0" aria-hidden="true" /><span className="min-w-0 break-all">{nome}</span>
+        </li>)}
+      </ul>}
+      {content && <p className={anexos.length ? 'mt-2' : undefined}>{content}</p>}
     </li>;
   }
 
@@ -365,7 +484,7 @@ function Mensagem({ role, content }) {
       <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-purple-50 text-purple-700"><Bot className="size-4" aria-hidden="true" /></span>
       <div className="min-w-0 flex-1 break-words pt-1.5">
         <span className="sr-only">Assistente: </span>
-        {content ? <MensagemFormatada conteudo={content} /> : <p role="status" className="text-gray-600">Gerando resposta…</p>}
+        {content ? <MensagemFormatada conteudo={content} /> : <p role="status" className="text-gray-600">{status}</p>}
       </div>
     </li>
   );

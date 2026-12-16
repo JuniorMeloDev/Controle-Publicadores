@@ -25,3 +25,26 @@ export async function gravarAtribuicaoMecanica(client, { reuniaoId, tipoId, publ
   }
   return true;
 }
+
+// O chamador mantém a transação e reverte o lote inteiro se alguma vaga tiver sido preenchida.
+export async function preencherVagasMecanicas(client, vagas) {
+  const inseridas = await client.query(`INSERT INTO reunioes_privilegios (reuniao_id, privilegio_tipo_id, publicador_id)
+    SELECT * FROM unnest($1::int[], $2::int[], $3::int[])
+    ON CONFLICT (reuniao_id, privilegio_tipo_id) DO UPDATE SET publicador_id = EXCLUDED.publicador_id
+    WHERE reunioes_privilegios.publicador_id IS NULL`, [
+    vagas.map(vaga => vaga.reuniaoId), vagas.map(vaga => vaga.tipoId), vagas.map(vaga => vaga.publicadorId),
+  ]);
+  if (inseridas.rowCount !== vagas.length) return false;
+
+  for (const [privilegio, coluna] of Object.entries(colunasLegadas)) {
+    const itens = vagas.filter(vaga => vaga.privilegio === privilegio);
+    if (!itens.length) continue;
+    const atualizadas = await client.query(`UPDATE reunioes_registro r SET ${coluna} = nova.publicador_id
+      FROM unnest($1::int[], $2::int[]) AS nova(reuniao_id, publicador_id)
+      WHERE r.id = nova.reuniao_id AND (r.${coluna} IS NULL OR r.${coluna} = nova.publicador_id)`, [
+      itens.map(item => item.reuniaoId), itens.map(item => item.publicadorId),
+    ]);
+    if (atualizadas.rowCount !== itens.length) return false;
+  }
+  return true;
+}

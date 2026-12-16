@@ -81,13 +81,13 @@ export async function* criarRespostaComFallback(opcoes, lerTrechos) {
     if ((indisponivelAte.get(provedor.id) || 0) > Date.now()) continue;
 
     const esperaInicial = new AbortController();
-    const timer = setTimeout(() => esperaInicial.abort(), primeiroTrechoMs);
+    const timer = setTimeout(() => esperaInicial.abort(), opcoes.primeiroTrechoMs ?? primeiroTrechoMs);
     const signal = opcoes.signal ? AbortSignal.any([opcoes.signal, esperaInicial.signal]) : esperaInicial.signal;
     const parametros = { ...opcoes, signal };
     let iniciouResposta = false;
     try {
       const resposta = provedor.id === 'gemini'
-        ? { ...(await criarRespostaStreamGemini(parametros)), format: 'gemini' }
+        ? await criarRespostaStreamGemini(parametros)
         : await chamarApiCompativel(provedor, parametros);
       for await (const trecho of lerTrechos(resposta)) {
         signal.throwIfAborted();

@@ -5,7 +5,7 @@ import { formatDateBR } from '../date-format.js';
 import { isAllowed } from '../access-control.js';
 import { getCalendarContext, withCalendarState } from '../meeting-calendar-service.js';
 import { addCalendarDays, calendarWeekStart } from '../meeting-calendar.js';
-import { isEligibleForMechanicalType, isMechanicalTypeApplicable, mechanicalPublishersByWeek, rankMechanicalCandidates, suggestMechanicalAssignmentsByWeek, weeklyAssignmentState } from '../mechanical-assignments.js';
+import { isEligibleForMechanicalType, isMechanicalTypeApplicable, listarPublicadoresMecanicos, mechanicalPublishersByWeek, rankMechanicalCandidates, suggestMechanicalAssignmentsByWeek, weeklyAssignmentState } from '../mechanical-assignments.js';
 import { getPublisherAssignments } from '../publisher-assignments.js';
 import { podeConsultar } from './politica.js';
 import { alterarExclusao, listarExclusoes } from './regras.js';
@@ -227,20 +227,15 @@ function mostrarCancelamentos(cancelamentos) {
   return '\n\n' + cancelamentos.map(item => `- **${formatDateBR(item.data)} · Sem reunião** — ${textoSeguro(item.motivo)}`).join('\n');
 }
 
-export async function listarPublicadoresMecanicos(client) {
-  const { rows } = await client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.data_batismo, p.privilegios
-    FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
-    WHERE p.sexo = 'Masculino' AND (g.id IS NULL OR g.ativo = TRUE)`);
-  return rows.filter(pessoa => pessoa.sexo === 'Masculino');
-}
-
 async function consultarPrivilegios(client, plano, hoje, permissoes, { bloquearReunioes, responsavelId }) {
   const intervalo = plano.inicio && plano.fim && plano.inicio !== plano.fim;
-  const inicio = intervalo ? plano.inicio : calendarWeekStart(plano.inicio || plano.fim || hoje);
-  const fim = intervalo ? plano.fim : addCalendarDays(inicio, 6);
+  const individual = plano.acao === 'privilegios' && Boolean(plano.pessoa);
+  const inicio = individual ? plano.inicio || plano.fim || hoje : intervalo ? plano.inicio : calendarWeekStart(plano.inicio || plano.fim || hoje);
+  const fim = individual ? plano.fim || plano.inicio || addCalendarDays(inicio, 13) : intervalo ? plano.fim : addCalendarDays(inicio, 6);
   const link = isAllowed(permissoes, 'designacoes') ? linkPrivilegios : '';
   const duracao = daysBetween(inicio, fim);
   if (duracao < 0 || duracao > 365) return 'Informe um período de até 366 dias, com a data inicial antes da final.' + link;
+  if (individual) return consultarPrivilegiosDaPessoa(client, plano, inicio, fim, link);
   if (fim < hoje) return 'Escolha um período atual ou futuro para sugerir privilégios.' + link;
 
   const [reunioes, calendario, tipos, regras] = await Promise.all([
@@ -370,6 +365,29 @@ async function consultarPrivilegios(client, plano, hoje, permissoes, { bloquearR
     edicao: { ocupados, elegiveis, publicadores: publicadoresParaEdicao,
       ...(regras?.intervalo && { semanasMecanicas: mechanicalPublishersByWeek(history.filter(item =>
         dateKey(item.data_reuniao) >= addCalendarDays(calendarWeekStart(inicio), -7))) }) } };
+}
+
+async function consultarPrivilegiosDaPessoa(client, plano, inicio, fim, link) {
+  const { pessoa, mensagem } = await encontrarPessoa(client, plano.pessoa);
+  if (mensagem) return { texto: mensagem, periodoPrivilegios: { inicio, fim } };
+  const [{ rows }, calendario] = await Promise.all([
+    client.query(`SELECT r.id, r.data, r.tipo, r.cancelada, r.motivo_cancelamento, pt.nome AS privilegio
+      FROM reunioes_privilegios rp
+      JOIN reunioes_registro r ON r.id = rp.reuniao_id
+      JOIN privilegios_tipos pt ON pt.id = rp.privilegio_tipo_id
+      WHERE rp.publicador_id = $1 AND r.data BETWEEN $2::date AND $3::date
+      ORDER BY r.data, pt.nome, rp.id`, [pessoa.id, inicio, fim]),
+    getCalendarContext(client),
+  ]);
+  const termos = termosDoNome(plano.privilegio);
+  const designacoes = rows.map(reuniao => withCalendarState(reuniao, calendario))
+    .filter(reuniao => !reuniao.cancelado && incluiTermos(reuniao.privilegio, termos));
+  const nome = textoSeguro(nomeParaExibir(pessoa));
+  const cabecalho = `### Privilégios Mecânicos de ${nome}\n\n${periodo(inicio, fim)}\n\n`;
+  const resultado = designacoes.length
+    ? tabela(['Data', 'Privilégio'], designacoes.map(item => [formatDateBR(item.data), item.privilegio]))
+    : 'Nenhuma designação registrada nesse período para a consulta.';
+  return { texto: cabecalho + resultado + link, periodoPrivilegios: { inicio, fim } };
 }
 
 export async function executarConsultaAssistente(client, permissoes, plano, hoje, opcoes = {}) {

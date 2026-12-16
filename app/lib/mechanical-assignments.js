@@ -1,5 +1,12 @@
 import { grupoMecanico } from './assistente/regras-mecanicas.js';
 
+export async function listarPublicadoresMecanicos(client) {
+    const { rows } = await client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.data_batismo, p.privilegios
+      FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
+      WHERE p.sexo = 'Masculino' AND (g.id IS NULL OR g.ativo = TRUE)`);
+    return rows.filter(pessoa => pessoa.sexo === 'Masculino');
+}
+
 export function getWeekStart(value) {
     const date = new Date(`${new Date(value).toISOString().slice(0, 10)}T00:00:00Z`);
     date.setUTCDate(date.getUTCDate() - (date.getUTCDay() + 6) % 7);
@@ -21,7 +28,7 @@ export function isMechanicalTypeApplicable(type, meeting, regras) {
     return !regras?.listas[grupoMecanico(type.nome)]?.domingo || new Date(meeting.data).getUTCDay() === 0;
 }
 
-export function isEligibleForMechanicalType(publisher, type, regras) {
+export function isEligibleForMechanicalType(publisher, type, regras, { exigirDataBatismo = true } = {}) {
     if (publisher.sexo !== 'Masculino') return false;
     if (regras) {
         const id = String(publisher.id);
@@ -35,7 +42,7 @@ export function isEligibleForMechanicalType(publisher, type, regras) {
         if (lista && !lista.ids.includes(id)) return false;
     }
     if (normalize(type.nome).includes('anciao')) return publisher.privilegios?.includes('anciao') || false;
-    return Boolean(publisher.data_batismo);
+    return !exigirDataBatismo || Boolean(publisher.data_batismo);
 }
 
 export function weeklyAssignmentState(meetings, history, assignments) {

@@ -1,5 +1,5 @@
-import { verify } from 'jsonwebtoken';
-import { buildAllPermissions, normalizePermissions } from '@/app/lib/access-control';
+import jwt from 'jsonwebtoken';
+import { buildAllPermissions, normalizePermissions } from './access-control.js';
 
 const JWT_SECRET = process.env.JWT_SECRET;
 
@@ -18,7 +18,7 @@ export const getUserIdFromRequest = (req) => {
   const token = req.cookies.get('auth_token');
   if (!token) return null;
   try {
-    const decoded = verify(token.value, JWT_SECRET);
+    const decoded = jwt.verify(token.value, JWT_SECRET);
     return Number.isSafeInteger(decoded.userId) && decoded.userId > 0 ? decoded.userId : null;
   } catch {
     return null;

@@ -19,7 +19,8 @@ function criarSinalComTimeout(timeoutMs, signalExterno) {
     : GEMINI_TIMEOUT_MS_PADRAO;
   const timer = setTimeout(() => controller.abort(new Error('Tempo limite da chamada ao Gemini excedido.')), tempo);
   const cancelar = () => controller.abort(signalExterno?.reason);
-  signalExterno?.addEventListener('abort', cancelar, { once: true });
+  if (signalExterno?.aborted) cancelar();
+  else signalExterno?.addEventListener('abort', cancelar, { once: true });
 
   return {
     signal: controller.signal,
@@ -46,6 +47,7 @@ export function formatarMensagensParaGemini(messages = []) {
 export async function criarRespostaStreamGemini({
   systemInstruction,
   messages = [],
+  input,
   temperature = 0.2,
   signal,
 }) {
@@ -57,22 +59,22 @@ export async function criarRespostaStreamGemini({
   }
 
   const requisicao = criarSinalComTimeout(configuracao.timeoutMs, signal);
-  const contents = formatarMensagensParaGemini(messages);
-
-  const payload = {
-    contents,
-    generationConfig: {
-      temperature,
-    },
+  const instrucao = systemInstruction ? String(systemInstruction).trim() : undefined;
+  const base = 'https://generativelanguage.googleapis.com/v1beta';
+  const url = input ? `${base}/interactions`
+    : `${base}/models/${encodeURIComponent(modeloFinal)}:streamGenerateContent?alt=sse`;
+  const payload = input ? {
+    model: modeloFinal,
+    input,
+    stream: true,
+    store: false,
+    system_instruction: instrucao,
+    generation_config: { temperature },
+  } : {
+    contents: formatarMensagensParaGemini(messages),
+    generationConfig: { temperature },
+    ...(instrucao && { system_instruction: { parts: [{ text: instrucao }] } }),
   };
-
-  if (systemInstruction) {
-    payload.system_instruction = {
-      parts: [{ text: String(systemInstruction).trim() }],
-    };
-  }
-
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modeloFinal)}:streamGenerateContent?alt=sse`;
 
   let resposta;
   try {
@@ -107,6 +109,7 @@ export async function criarRespostaStreamGemini({
   return {
     response: resposta,
     model: modeloFinal,
+    format: input ? 'gemini-interactions' : 'gemini',
     cleanup: requisicao.limpar,
   };
 }

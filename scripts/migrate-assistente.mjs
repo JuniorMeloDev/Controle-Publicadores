@@ -2,6 +2,7 @@ import nextEnv from '@next/env';
 import pg from 'pg';
 import { readFile } from 'node:fs/promises';
 import { criarTabelaRegras } from '../app/lib/assistente/regras.js';
+import { criarTabelaAnexos } from '../app/lib/assistente/conversas.js';
 
 nextEnv.loadEnvConfig(process.cwd());
 const connectionString = process.env.POSTGRES_URL_NON_POOLING || process.env.POSTGRES_URL;
@@ -11,6 +12,7 @@ const pool = new pg.Pool({ connectionString });
 try {
   const sql = await readFile(new URL('./sql/adicionar-assistente.sql', import.meta.url), 'utf8');
   await pool.query(sql);
+  await criarTabelaAnexos(pool);
   await criarTabelaRegras(pool);
   console.log('Tabelas do Assistente prontas.');
 } catch (error) {

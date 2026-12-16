@@ -1,4 +1,5 @@
 import { isAllowed } from '../access-control.js';
+import { isCalendarDate } from '../meeting-calendar.js';
 
 const prefixoConsulta = 'assistente:mensagem:v1\n';
 
@@ -10,10 +11,25 @@ export function podeConsultar(permissoes, acao) {
   return false;
 }
 
-export function codificarResposta(texto, acao, confirmacao) {
+export function codificarResposta(texto, acao, confirmacao, periodoPrivilegios) {
   return acao || texto.startsWith(prefixoConsulta)
-    ? prefixoConsulta + JSON.stringify({ acao, texto, confirmacao })
+    ? prefixoConsulta + JSON.stringify({ acao, texto, confirmacao, periodoPrivilegios })
     : texto;
+}
+
+export function periodoDaConsultaDePrivilegios(mensagem) {
+  if (mensagem?.role !== 'assistant') return null;
+  const resposta = lerRespostaProtegida(mensagem.content);
+  if (resposta?.acao !== 'privilegios') return null;
+  const estruturado = resposta.periodoPrivilegios;
+  if (isCalendarDate(estruturado?.inicio) && isCalendarDate(estruturado?.fim)) return { ...estruturado, salvo: true };
+
+  const periodo = /^### Privilégios Mecânicos de [^\n]+\n\n(\d{2}\/\d{2}\/\d{4})(?: a (\d{2}\/\d{2}\/\d{4}))?\n/m.exec(resposta.texto);
+  if (!periodo) return null;
+  const iso = valor => valor.split('/').reverse().join('-');
+  const inicio = iso(periodo[1]);
+  const fim = iso(periodo[2] || periodo[1]);
+  return isCalendarDate(inicio) && isCalendarDate(fim) ? { inicio, fim } : null;
 }
 
 function lerRespostaProtegida(content) {

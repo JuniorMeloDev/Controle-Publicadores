@@ -149,6 +149,52 @@ test('confirmações mostram o filtro solicitado sem criar registros', async () 
 const pedidoDaImagem = 'Simule para mim as designações da próxima semana vida e ministério. Quem você colocaria para fazer as partes?';
 const pedidoMensalDaImagem = 'faça a lista dos meses de janeiro a fevereiro do privilegios mecanicos';
 
+test('o pedido para trocar publicadores abre o editor de março no chat', async () => {
+  const pergunta = 'abra a tabela de privilegios mecanicos de março de 2027. quero fazer umas trocas de publicadores';
+  assert.deepEqual(planejamento.pedidoParaEditarPrivilegios(pergunta, '2026-12-15'), { inicio: '2027-03-01', fim: '2027-03-31' });
+  assert.deepEqual(planejamento.pedidoParaEditarPrivilegios('Abra o modal de privilégios mecânicos de 04/03/2027', '2026-12-15'),
+    { inicio: '2027-03-04', fim: '2027-03-04' });
+  assert.equal(planejamento.pedidoParaEditarPrivilegios(pedidoMensalDaImagem, '2026-12-15'), null);
+
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, ...datas,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    todayInBrazil: () => '2026-12-15',
+    provedoresConfigurados: () => assert.fail('O pedido de edição é resolvido pelo servidor.'),
+    executarConsultaAssistente: () => assert.fail('Abrir o editor não gera uma prévia de sugestões.'),
+    salvarInteracao: async () => ({ id: 'conversa-ficticia' }),
+  });
+  const response = await route.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST', body: JSON.stringify({ mensagem: pergunta }) }));
+  const eventos = (await response.text()).trim().split('\n').map(linha => JSON.parse(linha));
+  assert.deepEqual(eventos.at(-1).edicaoPrivilegios, { inicio: '2027-03-01', fim: '2027-03-31' });
+});
+
+test('o editor carrega as designações salvas das reuniões ativas do período pedido', async () => {
+  class Pool {
+    async query(sql, params) {
+      if (sql.includes('FROM reunioes_registro')) {
+        assert.equal(params.join(','), '2027-03-01,2027-03-31');
+        return { rows: [{ id: 1, data: '2027-03-04' }, { id: 2, data: '2027-03-11', cancelada: true }] };
+      }
+      if (sql.includes('FROM privilegios_tipos')) return { rows: [{ id: 3, nome: 'Volante' }] };
+      assert.match(sql, /FROM reunioes_privilegios/);
+      assert.equal(params[0].join(','), '1');
+      return { rows: [{ reuniao_id: 1, privilegio_tipo_id: 3, publicador_id: 12 }] };
+    }
+  }
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool, ...politica, ...calendario,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    getCalendarContext: async () => ({}), withCalendarState: reuniao => ({ ...reuniao, cancelado: Boolean(reuniao.cancelada) }),
+    listarPublicadoresMecanicos: async () => [{ id: 12, nome_chamado: 'Tiago Medeiros' }],
+  });
+  const response = await route.GET({ nextUrl: new URL('https://teste.example/api/admin/assistente?editarPrivilegios=1&inicio=2027-03-01&fim=2027-03-31') });
+  assert.equal(response.status, 200);
+  assert.equal(response.body.reunioes.length, 1);
+  assert.deepEqual(response.body.atribuicoes[0], { reuniao_id: 1, privilegio_tipo_id: 3, publicador_id: 12 });
+});
+
 test('o pedido mensal escolhe o próximo janeiro e inclui fevereiro inteiro', async () => {
   assert.deepEqual(planejamento.pedidoMensalDePrivilegios(pedidoMensalDaImagem, '2026-12-10'),
     { acao: 'privilegios', inicio: '2027-01-01', fim: '2027-02-28' });
@@ -176,6 +222,94 @@ test('o pedido mensal escolhe o próximo janeiro e inclui fevereiro inteiro', as
   const post = await route.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
     body: JSON.stringify({ mensagem: pedidoMensalDaImagem }) }));
   assert.match(await post.text(), /janeiro a fevereiro/);
+});
+
+test('a consulta anual de privilégios por nome retorna só as designações registradas da pessoa', async () => {
+  const pergunta = 'me mostre todos os privilégios mecânicos de Paulo Quintas do ano de 2027';
+  const plano = { acao: 'privilegios', pessoa: 'Paulo Quintas', inicio: '2027-01-01', fim: '2027-12-31' };
+  assert.deepEqual(planejamento.pedidoMensalDePrivilegios(pergunta, '2028-01-01'), plano);
+  assert.deepEqual(planejamento.pedidoMensalDePrivilegios('Privilégios mecânicos em 2027 de Paulo Quintas', '2028-01-01'), plano);
+  const consultar = consultas({ withCalendarState: reuniao => ({ ...reuniao, cancelado: Boolean(reuniao.cancelada) }) });
+  class Pool {
+    async query(sql, params) {
+      if (sql.includes('WITH nomes')) {
+        assert.equal(params[1], 'paulo quintas');
+        return { rows: [{ id: 17, nome_chamado: 'Paulo Quintas', nome_completo: 'Paulo de Teste Quintas' }] };
+      }
+      assert.match(sql, /WHERE rp\.publicador_id = \$1 AND r\.data BETWEEN/);
+      assert.equal(params.join(','), '17,2027-01-01,2027-12-31');
+      return { rows: [
+        { data: '2027-01-03', privilegio: 'Volante' },
+        { data: '2027-01-10', privilegio: 'Indicador Interno', cancelada: true },
+      ] };
+    }
+  }
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    todayInBrazil: () => '2028-01-01',
+    provedoresConfigurados: () => assert.fail('A consulta por nome e ano é resolvida pelo servidor.'),
+    executarConsultaAssistente: consultar,
+    salvarInteracao: async () => ({ id: 'conversa-ficticia' }),
+  });
+  const post = await route.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+    body: JSON.stringify({ mensagem: pergunta }) }));
+  const eventos = (await post.text()).trim().split('\n').map(linha => JSON.parse(linha));
+  assert.match(eventos[0].trecho, /Privilégios Mecânicos de Paulo Quintas/);
+  assert.match(eventos[0].trecho, /03\/01\/2027 \| Volante/);
+  assert.doesNotMatch(eventos[0].trecho, /Indicador Interno|Prévia/);
+  assert.equal(eventos[1].previa, undefined);
+});
+
+test('trocar de publicador preserva o ano explícito da conversa, mesmo após uma resposta antiga no ano errado', async () => {
+  const hoje = '2026-12-15';
+  const id = '10000000-0000-0000-0000-000000000017';
+  const user = content => ({ role: 'user', content });
+  const assistant = (nome, ano) => ({ role: 'assistant', content: politica.codificarResposta(
+    `### Privilégios Mecânicos de ${nome}\n\n01/01/${ano} a 31/12/${ano}\n\n| Data | Privilégio |`, 'privilegios',
+  ) });
+  const mensagens = [
+    user('Mostre os privilégios mecânicos de Paulo Quintas do ano de 2027'), assistant('Paulo Quintas', 2027),
+    user('me mostre agora luiz filipe'), assistant('Luiz Filipe', 2027),
+    user('agora de tiago medeiros'), assistant('Tiago Medeiros', 2026),
+  ];
+  const esperado = { acao: 'privilegios', pessoa: 'Tiago Medeiros', inicio: '2027-01-01', fim: '2027-12-31' };
+  assert.deepEqual(planejamento.pedidoDePrivilegiosEmContexto('agora de Tiago Medeiros', hoje, mensagens), esperado);
+  assert.deepEqual(planejamento.pedidoDePrivilegiosEmContexto('agora de Tiago Medeiros em 2026', hoje, mensagens),
+    { ...esperado, inicio: '2026-01-01', fim: '2026-12-31' });
+  assert.equal(planejamento.pedidoDePrivilegiosEmContexto('agora de Tiago Medeiros', hoje, []), null);
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    todayInBrazil: () => hoje,
+    lerContexto: async () => ({ versao: 3, mensagens }),
+    provedoresConfigurados: () => assert.fail('O servidor precisa preservar o período da conversa.'),
+    executarConsultaAssistente: async (_db, _permissoes, plano) => {
+      assert.deepEqual(plano, esperado);
+      return { acao: 'privilegios', texto: 'Resultado para Tiago', periodoPrivilegios: { inicio: plano.inicio, fim: plano.fim } };
+    },
+    salvarInteracao: async (_db, _usuario, _id, _versao, _pergunta, resposta) => {
+      assert.deepEqual(politica.periodoDaConsultaDePrivilegios({ role: 'assistant', content: resposta }),
+        { inicio: '2027-01-01', fim: '2027-12-31', salvo: true });
+      return { id };
+    },
+  });
+  const resposta = await route.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+    body: JSON.stringify({ conversaId: id, mensagem: 'agora de Tiago Medeiros' }) }));
+  assert.match(await resposta.text(), /Resultado para Tiago/);
+});
+
+test('a consulta individual sem período começa no dia atual', async () => {
+  const consultar = consultas();
+  const db = { query: async (sql, params) => {
+    if (sql.includes('WITH nomes')) return { rows: [{ id: 17, nome_chamado: 'Tiago Medeiros' }] };
+    assert.equal(params.join(','), '17,2026-12-15,2026-12-28');
+    return { rows: [] };
+  } };
+  const resultado = await consultar(db, permissoes, { acao: 'privilegios', pessoa: 'Tiago Medeiros' }, '2026-12-15');
+  assert.equal(resultado.periodoPrivilegios.inicio, '2026-12-15');
 });
 
 test('a prévia mensal percorre todas as semanas, respeita exclusões e usa as sugestões no rodízio', async () => {

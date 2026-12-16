@@ -80,7 +80,8 @@ export async function POST(request) {
     if (!Array.isArray(meetings) || !meetings.length || meetings.some(m =>
         !Number.isInteger(m?.reuniao_id) || m.reuniao_id <= 0 || !Array.isArray(m.assignments) ||
         m.assignments.some(a => !Number.isInteger(a?.tipo_id) || a.tipo_id <= 0 ||
-            (a.publicador_id != null && (!Number.isInteger(a.publicador_id) || a.publicador_id <= 0))) ||
+            (a.publicador_id != null && (!Number.isInteger(a.publicador_id) || a.publicador_id <= 0)) ||
+            (Object.hasOwn(a, 'publicador_anterior') && a.publicador_anterior !== null && (!Number.isInteger(a.publicador_anterior) || a.publicador_anterior <= 0))) ||
         new Set(m.assignments.map(a => a.tipo_id)).size !== m.assignments.length) ||
         new Set(meetings.map(m => m.reuniao_id)).size !== meetings.length) {
         return NextResponse.json({ message: 'Reuniões ou designações inválidas.' }, { status: 400 });
@@ -113,6 +114,17 @@ export async function POST(request) {
             await client.query('ROLLBACK');
             transaction = false;
             return NextResponse.json({ message: 'Verifique os publicadores, privilégios e a semana selecionada.' }, { status: 400 });
+        }
+        if (meetings.some(meeting => meeting.assignments.some(a => Object.hasOwn(a, 'publicador_anterior')))) {
+            const atuais = await client.query(`SELECT reuniao_id, privilegio_tipo_id, publicador_id FROM reunioes_privilegios
+                WHERE reuniao_id = ANY($1::int[])`, [ids]);
+            const porVaga = new Map(atuais.rows.map(a => [`${a.reuniao_id}:${a.privilegio_tipo_id}`, a.publicador_id]));
+            if (meetings.some(meeting => meeting.assignments.some(a => Object.hasOwn(a, 'publicador_anterior') &&
+                (porVaga.get(`${meeting.reuniao_id}:${a.tipo_id}`) ?? null) !== a.publicador_anterior))) {
+                await client.query('ROLLBACK');
+                transaction = false;
+                return NextResponse.json({ message: 'A escala mudou desde que você abriu o modal. Reabra a edição para carregar as designações atuais.' }, { status: 409 });
+            }
         }
         for (const meeting of meetings) {
             // Preserve types that were not submitted, including inactive types.

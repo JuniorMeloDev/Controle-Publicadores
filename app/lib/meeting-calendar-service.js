@@ -1,4 +1,4 @@
-import { dateOnly, meetingCancellation } from '@/app/lib/meeting-calendar';
+import { dateOnly, meetingCancellation } from './meeting-calendar.js';
 
 export async function getCalendarContext(client) {
     const [configs, events] = await Promise.all([

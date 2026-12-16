@@ -1,7 +1,19 @@
 import { criarRespostaComFallback } from './provedores.js';
+import { criarRespostaStreamGemini } from './gemini.js';
 
 export function criarStreamTextoProvedor(opcoes) {
   return criarRespostaComFallback(opcoes, lerTrechos);
+}
+
+export async function* criarStreamAnexos({ input, signal, ...opcoes }) {
+  if (input.every(parte => parte.type === 'text')) {
+    const messages = [{ role: 'user', content: input.map(parte => parte.text).join('\n\n') }];
+    yield* criarStreamTextoProvedor({ ...opcoes, signal, messages, primeiroTrechoMs: 5_000 });
+    return;
+  }
+  const prazo = AbortSignal.timeout(25_000);
+  const cancelamento = signal ? AbortSignal.any([prazo, signal]) : prazo;
+  yield* lerTrechos(await criarRespostaStreamGemini({ ...opcoes, input, signal: cancelamento }));
 }
 
 async function* lerTrechos(resposta) {
@@ -10,6 +22,7 @@ async function* lerTrechos(resposta) {
   let buffer = '';
   let comprimento = 0;
   let terminou = false;
+  const interacao = resposta.format === 'gemini-interactions';
 
   try {
     while (true) {
@@ -21,15 +34,23 @@ async function* lerTrechos(resposta) {
       for (const linha of linhas) {
         if (!linha.startsWith('data:')) continue;
         const dado = linha.slice(5).trim();
-        if (dado === '[DONE]') return;
+        if (dado === '[DONE]') {
+          if (interacao && !terminou) throw new Error('Análise dos anexos interrompida.');
+          return;
+        }
         if (!dado) continue;
         const evento = JSON.parse(dado);
-        if (evento.error) throw new Error('Falha no fluxo do provedor.');
+        if (evento.error || evento.event_type === 'error') throw new Error('Falha no fluxo do provedor.');
 
         const gemini = resposta.format === 'gemini';
+        if (interacao && evento.event_type === 'interaction.completed') {
+          if (evento.interaction?.status !== 'completed') throw new Error('Análise dos anexos interrompida.');
+          terminou = true;
+        }
         const escolha = gemini ? evento.candidates?.[0] : evento.choices?.[0];
         if (escolha?.finishReason || escolha?.finish_reason) terminou = true;
-        const partes = gemini ? escolha?.content?.parts?.filter(parte => !parte.thought) : [{ text: escolha?.delta?.content }];
+        let partes = gemini ? escolha?.content?.parts?.filter(parte => !parte.thought) : [{ text: escolha?.delta?.content }];
+        if (interacao && evento.event_type === 'step.delta' && evento.delta?.type === 'text') partes = [evento.delta];
         for (const { text } of partes || []) {
           if (!text) continue;
           comprimento += text.length;

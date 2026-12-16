@@ -1,32 +1,54 @@
 import { addCalendarDays, calendarWeekStart, isCalendarDate } from '../meeting-calendar.js';
+import { periodoDaConsultaDePrivilegios } from './politica.js';
 
 const acoes = ['responder', 'designacoes', 'confirmacoes', 'privilegios', 'substitutos', 'vida_ministerio'];
 const estados = ['pendentes', 'recusadas', 'confirmadas', 'todas'];
 const falha = 'Não consegui interpretar o pedido com segurança. Informe o nome, o período ou o privilégio que deseja consultar.';
 const meses = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const mesesComAcento = meses.join('|').replace('marco', 'mar[cç]o');
+const inicioDoPeriodo = `(?:${mesesComAcento}|ano|m[eê]s|semana|pr[oó]xim[oa]|este|esta|todo|toda|congrega[çc][ãa]o|20\\d{2}|\\d{1,2}/\\d{1,2}/20\\d{2})\\b`;
 
-export function pedidoMensalDePrivilegios(pergunta, hoje) {
-  const texto = pergunta.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  if (!/\bprivilegios?\s+mecanicos?\b/.test(texto) || /\b(?:substitu\w*|quem (?:ja )?(?:esta|foi|vai|ficou))\b/.test(texto)) return null;
+function pessoaNosPrivilegios(pergunta) {
+  const sufixo = pergunta.split(/\bprivil[eé]gios?\s+mec[aâ]nicos?\b/iu)[1] || '';
+  const complemento = /^\s+(?:de|do|da|para(?: o| a)?)\s+(.+)/iu.exec(sufixo)?.[1];
+  const comecaPorPeriodo = new RegExp(`^${inicioDoPeriodo}`, 'iu');
+  const periodoDepoisDoNome = new RegExp(`\\s+(?:(?:em|de|do|da|no|na|para)\\s+)?${inicioDoPeriodo}`, 'iu');
+  const nome = complemento && !comecaPorPeriodo.test(complemento)
+    ? complemento.split(periodoDepoisDoNome)[0]
+    : new RegExp(`(?:\\b20\\d{2}|\\b(?:${mesesComAcento}))\\s+(?:de|do|da|para(?: o| a)?)\\s+(.+)$`, 'iu').exec(sufixo)?.[1];
+  const pessoa = nome?.trim().replace(/[.!?]+$/u, '').trim();
+  if (!pessoa || pessoa.length > 120 || comecaPorPeriodo.test(pessoa)) return undefined;
+  return pessoa;
+}
+
+export function pedidoMensalDePrivilegios(pergunta, hoje, { aceitarDataUnica = false } = {}) {
+  const normalizado = pergunta.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  if (!/\bprivilegios?\s+mecanicos?\b/.test(normalizado) || /\b(?:substitu\w*|quem (?:ja )?(?:esta|foi|vai|ficou))\b/.test(normalizado)) return null;
+  const pessoa = pessoaNosPrivilegios(pergunta);
+  const plano = { acao: 'privilegios', ...(pessoa && { pessoa }) };
+  const texto = pessoa ? normalizado.replace(pessoa.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase(), '') : normalizado;
   const anoAtual = Number(hoje.slice(0, 4));
   const mesAtual = Number(hoje.slice(5, 7));
   const encontrados = [...texto.matchAll(new RegExp(`\\b(${meses.join('|')})(?:\\s+(?:de\\s+)?(20\\d{2}))?\\b`, 'g'))];
   if (!encontrados.length) {
-    if (/\b(?:\d{1,2}\/\d{1,2}\/20\d{2}|20\d{2}-\d{2}-\d{2})\b/.test(texto)) return null;
+    const dataBr = /\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/.exec(texto);
+    const data = dataBr ? `${dataBr[3]}-${dataBr[2].padStart(2, '0')}-${dataBr[1].padStart(2, '0')}` : texto.match(/\b20\d{2}-\d{2}-\d{2}\b/)?.[0];
+    if (data) return (pessoa || aceitarDataUnica) && isCalendarDate(data) ? { ...plano, inicio: data, fim: data } : null;
+    if (pessoa && /\b(?:hoje|amanha|ontem|semana)\b/.test(texto)) return null;
     const proximoMes = /\b(?:proximo mes|mes que vem)\b/.test(texto);
     const esteMes = /\b(?:este mes|deste mes|mes atual)\b/.test(texto);
     if (proximoMes || esteMes) {
       const mes = mesAtual + (proximoMes ? 1 : 0);
-      return { acao: 'privilegios',
+      return { ...plano,
         inicio: new Date(Date.UTC(anoAtual, mes - 1, 1)).toISOString().slice(0, 10),
         fim: new Date(Date.UTC(anoAtual, mes, 0)).toISOString().slice(0, 10) };
     }
     const ano = /\b20\d{2}\b/.exec(texto)?.[0];
     const proximo = /\b(?:proximo ano|ano que vem)\b/.test(texto);
     const inteiro = /\b(?:ano inteiro|ano todo|todo o ano|todos os meses)\b/.test(texto);
-    if (!ano && !proximo && !inteiro) return null;
+    if (!ano && !proximo && !inteiro) return pessoa ? plano : null;
     const escolhido = ano ? Number(ano) : anoAtual + (proximo ? 1 : 0);
-    return { acao: 'privilegios', inicio: `${escolhido}-01-01`, fim: `${escolhido}-12-31` };
+    return { ...plano, inicio: `${escolhido}-01-01`, fim: `${escolhido}-12-31` };
   }
   const primeiro = encontrados[0];
   const ultimo = encontrados.at(-1);
@@ -38,7 +60,49 @@ export function pedidoMensalDePrivilegios(pergunta, hoje) {
   const anoFinal = ultimo[2] ? Number(ultimo[2]) : anoInicial + virada;
   const inicio = new Date(Date.UTC(anoInicial, mesInicial - 1, 1)).toISOString().slice(0, 10);
   const fim = new Date(Date.UTC(anoFinal, mesFinal, 0)).toISOString().slice(0, 10);
-  return { acao: 'privilegios', inicio, fim };
+  return { ...plano, inicio, fim };
+}
+
+export function pedidoParaEditarPrivilegios(pergunta, hoje) {
+  const texto = pergunta.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  if (!/\bprivilegios? mecanicos?\b/.test(texto)) return null;
+  if (/\b(?:nao|sem)\s+(?:quer\w*\s+)?(?:edit\w*|troc\w*|alter\w*|abr\w*)\b/.test(texto)) return null;
+  if (!/\b(?:edit\w*|troc\w*|alter\w*|(?:abra|abrir|abre)\s+(?:(?:a|o)\s+)?(?:tabela|escala|modal|privilegios))\b/.test(texto)) return null;
+  const periodo = pedidoMensalDePrivilegios(pergunta, hoje, { aceitarDataUnica: true });
+  const inicio = periodo?.inicio || calendarWeekStart(/\b(?:proxima semana|semana que vem)\b/.test(texto) ? addCalendarDays(hoje, 7) : hoje);
+  return { inicio, fim: periodo?.fim || addCalendarDays(inicio, 6) };
+}
+
+function pedidoDeOutroPublicador(pergunta, hoje) {
+  const nome = /^(?:(?:me\s+)?(?:mostre|liste|consulte)\s+agora|agora(?:\s+(?:me\s+)?(?:mostre|liste|consulte))?|e)\s+(?:(?:de|do|da|o|a)\s+)?(.+?)\s*[?!.]*$/iu.exec(pergunta)?.[1];
+  if (!nome || !/^\p{L}[\p{L}\p{M}\p{N} .'’/-]*$/u.test(nome) || /^(?:as|os|qual|quais|quantos|quem|quando|onde|como|isso|sim|n[aã]o)\b/iu.test(nome)) return null;
+  return pedidoMensalDePrivilegios(`Privilégios Mecânicos de ${nome}`, hoje);
+}
+
+export function pedidoDePrivilegiosEmContexto(pergunta, hoje, mensagens) {
+  const direto = pedidoMensalDePrivilegios(pergunta, hoje);
+  if (direto?.inicio || (direto && !direto.pessoa)) return direto;
+
+  const anterior = periodoDaConsultaDePrivilegios(mensagens.at(-1));
+  if (!anterior) return direto;
+  const pedido = direto || pedidoDeOutroPublicador(pergunta, hoje);
+  if (!pedido?.pessoa || pedido.inicio) return pedido;
+
+  let periodo = anterior;
+  if (!anterior.salvo) {
+    // Conversas anteriores à gravação do período podem conter datas inferidas pelo modelo.
+    for (let i = mensagens.length - 1; i > 0; i -= 2) {
+      const consulta = periodoDaConsultaDePrivilegios(mensagens[i]);
+      const perguntaAnterior = mensagens[i - 1];
+      if (!consulta || perguntaAnterior.role !== 'user') break;
+      const explicito = pedidoMensalDePrivilegios(perguntaAnterior.content, hoje) || pedidoDeOutroPublicador(perguntaAnterior.content, hoje);
+      if (consulta.salvo || (explicito?.pessoa && explicito.inicio)) {
+        periodo = consulta;
+        break;
+      }
+    }
+  }
+  return { ...pedido, inicio: periodo.inicio, fim: periodo.fim };
 }
 
 export function pedidoDeVidaMinisterio(pergunta, hoje) {
@@ -66,12 +130,13 @@ A primeira linha da sua saída deve ser apenas um objeto JSON compacto, sem Mark
 {"acao":"designacoes","pessoa":"nome ou apelido informado","parte":"nome opcional da parte","categoria":"vida_ministerio","inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD"}
 {"acao":"vida_ministerio","inicio":"AAAA-MM-DD"}
 {"acao":"confirmacoes","estado":"pendentes","pessoa":"nome opcional","inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD"}
-{"acao":"privilegios","inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD"}
+{"acao":"privilegios","pessoa":"nome ou apelido opcional","inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD"}
 {"acao":"substitutos","privilegio":"nome do privilégio","pessoa":"nome de quem será substituído, se informado","inicio":"AAAA-MM-DD","fim":"AAAA-MM-DD"}
 {"acao":"responder"}
 
 Use designacoes para buscar as partes de uma pessoa, quem está escalado para uma função ou a escala de uma data. Use confirmacoes para verificar respostas. Os estados aceitos são pendentes, recusadas, confirmadas e todas. Use privilegios para montar a prévia semanal dos Privilégios Mecânicos. Se a pessoa pedir para montar a escala ou montar designações sem indicar uma categoria diferente, use privilegios. Use substitutos para sugerir candidatos para um privilégio específico. Exemplos de privilégios são microfone, volante, indicador, leitor de A Sentinela e ancião de apoio. Preserve os termos da pergunta.
 Para montar Privilégios Mecânicos de um mês ou de um intervalo de meses, use privilegios com a data inicial e a data final do período completo. O calendário usa o próximo mês correspondente se o ano não for informado.
+Ao consultar os Privilégios Mecânicos já registrados para uma pessoa, use privilegios com o campo pessoa. Preserve o filtro de pessoa mesmo quando o pedido diz “todos” ou informa um período amplo. Use o mesmo filtro nas perguntas de acompanhamento sobre essa pessoa.
 Para simular, montar ou sugerir nomes para as partes de Vida e Ministério, use vida_ministerio. Para consultar partes de Vida e Ministério já salvas, use designacoes com categoria vida_ministerio. Omita categoria nas demais consultas. A prévia de Vida e Ministério é apenas para revisão no chat.
 Para uma data única, repita a mesma data em inicio e fim. Converta prazos relativos como "próxima quinta" usando a data atual. Omita pessoa, datas e filtros que não foram pedidos. Um nome chamado ou apelido é suficiente. Copie exatamente o nome ou apelido informado em pessoa, sem tentar expandi-lo. Aproveite o contexto recente quando a pessoa fizer perguntas como "e o Carlos?" ou "e as recusadas?".
 Vida e Ministério, discursos públicos, privilégios mecânicos e limpeza semanal são categorias da escala. Uma designação sem resposta continua válida. Uma recusa sinaliza uma substituição pendente. A prévia mecânica mantém os nomes já escalados e prioriza pessoas elegíveis há mais tempo sem designação. Disponibilidade pessoal deve ser confirmada pelo responsável.

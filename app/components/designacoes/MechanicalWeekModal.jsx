@@ -10,7 +10,7 @@ import { isMechanicalTypeApplicable, isEligibleForMechanicalType } from '@/app/l
 
 const formatDate = value => String(value).slice(0, 10).split('-').reverse().join('/');
 
-export function MechanicalWeekModal({ week, types, publishers, savedAssignments, canEdit, onClose, onSaved }) {
+export function MechanicalWeekModal({ week, types, publishers, savedAssignments, canEdit, onClose, onSaved, navegarReunioes }) {
     const meetings = week.meetings.filter(m => !m.cancelado);
     const [draft, setDraft] = useState(() => Object.fromEntries(meetings.map(m => [m.id, { ...savedAssignments[m.id] }])));
     const [saving, setSaving] = useState(false);
@@ -19,15 +19,19 @@ export function MechanicalWeekModal({ week, types, publishers, savedAssignments,
     const [notice, setNotice] = useState('');
     const [publisherId, setPublisherId] = useState(null);
     const busy = saving || automatic;
+    const alteradas = navegarReunioes ? payload(true) : [];
 
-    function payload() {
+    function payload(somenteAlteradas = false) {
         return meetings.map(meeting => ({
             reuniao_id: meeting.id,
-            assignments: types.map(type => ({
+            assignments: types.filter(type => !somenteAlteradas || isMechanicalTypeApplicable(type, meeting)).map(type => ({
                 tipo_id: type.id,
                 publicador_id: isMechanicalTypeApplicable(type, meeting) ? draft[meeting.id]?.[type.id] || null : null
-            }))
-        }));
+            })).filter(assignment => !somenteAlteradas || (savedAssignments[meeting.id]?.[assignment.tipo_id] || null) !== assignment.publicador_id)
+                .map(assignment => somenteAlteradas
+                    ? { ...assignment, publicador_anterior: savedAssignments[meeting.id]?.[assignment.tipo_id] || null }
+                    : assignment)
+        })).filter(meeting => !somenteAlteradas || meeting.assignments.length);
     }
 
     async function insertAutomatic() {
@@ -62,7 +66,7 @@ export function MechanicalWeekModal({ week, types, publishers, savedAssignments,
         if (!canEdit || busy) return;
         setSaving(true);
         setError('');
-        const rows = payload();
+        const rows = navegarReunioes ? alteradas : payload();
         try {
             const response = await fetch('/api/admin/privilegios/atribuicoes', {
                 method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -71,6 +75,7 @@ export function MechanicalWeekModal({ week, types, publishers, savedAssignments,
             const data = await response.json();
             if (!response.ok) throw new Error(data.message || 'Não foi possível salvar a reunião.');
             onSaved(rows);
+            if (navegarReunioes) setNotice('Alterações salvas. Você pode escolher outra reunião.');
         } catch (err) {
             setError(err.message);
         } finally {
@@ -85,6 +90,22 @@ export function MechanicalWeekModal({ week, types, publishers, savedAssignments,
                     <DialogHeader className="px-5 py-5 pr-12 border-b border-gray-200 text-left shrink-0">
                         <DialogTitle className="flex items-center gap-2"><Calendar className="text-purple-600 w-5 h-5 shrink-0" /> Privilégios Mecânicos</DialogTitle>
                         <DialogDescription className="text-gray-600">{meetings.length === 1 ? `${meetings[0].tipo} em ${formatDate(meetings[0].data)}` : `Semana de ${formatDate(week.start)} a ${formatDate(week.end)}`}</DialogDescription>
+                        {navegarReunioes && <div className="mt-2 text-sm text-gray-700">
+                            <label className="block">
+                                Reunião para editar
+                                <select value={meetings[0].id} disabled={busy || alteradas.length > 0} onChange={event => navegarReunioes.selecionar(Number(event.target.value))}
+                                    className="mt-1 block w-full rounded-md border border-gray-300 bg-white p-2 text-gray-900">
+                                    {navegarReunioes.reunioes.map(reuniao => <option key={reuniao.id} value={reuniao.id}>
+                                        {formatDate(reuniao.data)} · {reuniao.tipo}
+                                    </option>)}
+                                </select>
+                            </label>
+                            {alteradas.length > 0 && <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={() => {
+                                setDraft(Object.fromEntries(meetings.map(m => [m.id, { ...savedAssignments[m.id] }])));
+                                setError('');
+                                setNotice('');
+                            }}>Desfazer alterações</Button>}
+                        </div>}
                     </DialogHeader>
                     <div className="px-5 py-4 border-b border-gray-200 bg-purple-50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shrink-0">
                         <p className="text-xs text-gray-600 max-w-lg">O automático preenche os campos vazios, priorizando quem está há mais tempo sem designação. As escolhas já feitas são mantidas.</p>
@@ -127,7 +148,7 @@ export function MechanicalWeekModal({ week, types, publishers, savedAssignments,
                     </div>
                     <DialogFooter className="px-5 py-4 border-t border-gray-200 bg-gray-50 gap-2 shrink-0">
                         <Button variant="outline" className="border-gray-300 bg-white text-gray-700 hover:bg-gray-100" onClick={onClose} disabled={busy}>{canEdit ? 'Cancelar' : 'Fechar'}</Button>
-                        {canEdit && <Button onClick={save} disabled={busy || !types.length} className="bg-purple-600 hover:bg-purple-700 text-white gap-2">
+                        {canEdit && <Button onClick={save} disabled={busy || !types.length || (navegarReunioes && !alteradas.length)} className="bg-purple-600 hover:bg-purple-700 text-white gap-2">
                             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />} Salvar reunião
                         </Button>}
                     </DialogFooter>
