@@ -772,7 +772,7 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
     const setor = setoresPermitidosParaRegras(permissoes).find(item => item.id === comando.setor);
     if (!comando.textos.length) return { texto: `Escreva a regra de ${setor.nome} após os dois-pontos.`, acao };
     await guardarRegrasSetoriais(client, responsavelId, setor, comando.textos, comando.substituir);
-    return { texto: `Salvei as regras de **${setor.nome}**. Já estão ativas nas orientações e recomendações do Assistente para esse setor. Confira em **Minhas regras**.`, acao };
+    return { texto: `Salvei as regras de **${setor.nome}**. Já estão ativas nas orientações e recomendações do Assistente para esse setor.`, acao };
   }
   const podeGerenciar = podeConsultar(permissoes, 'regras');
   const somenteSetoriais = comando.operacao === 'listar' && podeConsultar(permissoes, 'regras-setoriais');
@@ -788,7 +788,7 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
     const alteracao = renomearTituloRegraMecanica(atual, comando.de, comando.para);
     if (alteracao.erro) return { acao: 'regras', texto: alteracao.erro };
     await salvarRegrasMecanicas(client, responsavelId, alteracao.politica);
-    return { acao: 'regras', texto: `Atualizei o título para **${textoSeguro(comando.para)}** em Minhas regras. A lista de publicadores foi preservada.` };
+    return { acao: 'regras', texto: `Atualizei o título para **${textoSeguro(comando.para)}**. A lista de publicadores foi preservada.` };
   }
 
   if (comando.operacao === 'editar-titulo-regra-vida-ministerio') {
@@ -799,7 +799,7 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
     const alteracao = renomearTituloRegraVidaMinisterio(atual, comando.de, comando.para);
     if (alteracao.erro) return { acao: 'regras', texto: alteracao.erro };
     await salvarRegrasVidaMinisterio(client, responsavelId, alteracao.politica);
-    return { acao: 'regras', texto: `Atualizei o título para **${textoSeguro(comando.para)}** em Minhas regras de Vida e Ministério. A lista de publicadores foi preservada.` };
+    return { acao: 'regras', texto: `Atualizei o título para **${textoSeguro(comando.para)}** nas regras de Vida e Ministério. A lista de publicadores foi preservada.` };
   }
 
   if (comando.operacao === 'regras-mecanicas') {
@@ -816,7 +816,7 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
     if (resolucao.resposta) return resolucao.resposta;
     const atual = comando.substituir ? null : await lerRegrasMecanicas(client, responsavelId);
     await salvarRegrasMecanicas(client, responsavelId, compilarRegrasMecanicas(comando.linhas, nome => resolucao.encontrados.get(nome), atual));
-    return { acao: 'regras', texto: `Salvei ${comando.linhas.length} regras de Privilégios Mecânicos na sua conta. Elas ficam ativas para as próximas sugestões e substituições. Confira em **Minhas regras**.` };
+    return { acao: 'regras', texto: `Salvei ${comando.linhas.length} regras de Privilégios Mecânicos na sua conta. Elas ficam ativas para as próximas sugestões e substituições.` };
   }
 
   if (comando.operacao === 'regras-vida-ministerio') {
@@ -839,7 +839,7 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
     const politica = compilarRegrasVidaMinisterio(comando.linhas, nome => resolucao.encontrados.get(nome), atual);
     if (politica.erro) return { acao: 'regras', texto: politica.erro };
     await salvarRegrasVidaMinisterio(client, responsavelId, politica);
-    return { acao: 'regras', texto: `Salvei ${comando.linhas.length} regras de Vida e Ministério na sua conta. Elas ficam ativas para as próximas sugestões e substituições. Confira em **Minhas regras**.` };
+    return { acao: 'regras', texto: `Salvei ${comando.linhas.length} regras de Vida e Ministério na sua conta. Elas ficam ativas para as próximas sugestões e substituições.` };
   }
 
   if (comando.operacao === 'listar') {
@@ -857,7 +857,7 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
       texto: texto +
         (mecanicas?.textos.length ? '\n\n### Privilégios Mecânicos\n\n' + mecanicas.textos.map(linha => '- ' + textoSeguro(linha)).join('\n') : '') +
         (vidaMinisterio?.textos.length ? '\n\n### Vida e Ministério\n\n' + vidaMinisterio.textos.map(linha => '- ' + textoSeguro(linha)).join('\n') : '') +
-        (somenteSetoriais ? '\n\nAbra **Minhas regras** para consultar as regras dos outros setores disponíveis na sua conta.' : ''),
+        (somenteSetoriais ? '\n\nO painel **Minhas regras** está disponível para o super admin.' : ''),
       acao: podeGerenciar ? 'regras' : 'regras-setoriais',
     };
   }

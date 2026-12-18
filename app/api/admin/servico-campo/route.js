@@ -56,10 +56,10 @@ export async function POST(request) {
     try { result = await mutateFieldService(client, body); }
     catch (error) { if (!error.code && !error.status) error.status = 400; throw error; }
     if (map) await saveFieldMap(client, result.id, map);
-    await registerAuditLog(client, { userId: getUserIdFromRequest(request), action: `campo_${body.entity}_${body.action}`, entity: `campo_${body.entity}`, entityId: result.id, details: { ...body, ids: result.ids, ...(result.transferencia ? { transferencia: result.transferencia } : {}), ...(result.transferencias?.length ? { transferencias_registradas: result.transferencias } : {}), ...(result.entregas_anteriores_removidas ? { entregas_anteriores_removidas: result.entregas_anteriores_removidas } : {}), ...(map ? { mapa: map.name } : {}) } });
+    const { pushIds, cancelamento, ...response } = result;
+    await registerAuditLog(client, { userId: getUserIdFromRequest(request), action: `campo_${body.entity}_${body.action}`, entity: `campo_${body.entity}`, entityId: result.id, details: { ...body, ids: result.ids, ...(result.transferencia ? { transferencia: result.transferencia } : {}), ...(result.transferencias?.length ? { transferencias_registradas: result.transferencias } : {}), ...(result.entregas_anteriores_removidas ? { entregas_anteriores_removidas: result.entregas_anteriores_removidas } : {}), ...(cancelamento ? { cancelamento } : {}), ...(map ? { mapa: map.name } : {}) } });
     await client.query('COMMIT');
     transaction = false;
-    const { pushIds, ...response } = result;
     if (pushIds?.length) after(async () => {
       try { await deliverFieldPushes(pool, pushIds); }
       catch (error) { console.error('Falha no envio de Web Push de campo:', error.code || error.name); }

@@ -63,7 +63,7 @@ export function renomearTituloRegraMecanica(politica, de, para) {
     const separador = texto.indexOf(':');
     return separador > 0 && tituloComparavel(texto.slice(0, separador)) === tituloComparavel(de) ? [indice] : [];
   });
-  if (!indices.length) return { erro: 'Não encontrei esse título no bloco salvo. Confira a grafia em **Minhas regras**.' };
+  if (!indices.length) return { erro: 'Não encontrei esse título no bloco salvo. Confira a grafia e tente novamente.' };
   if (indices.length > 1) return { erro: 'Encontrei mais de uma linha com esse título no bloco salvo.' };
   const [indice] = indices;
   const original = politica.textos[indice];

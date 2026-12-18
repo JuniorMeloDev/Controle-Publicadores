@@ -22,6 +22,7 @@ import { interpretarEdicaoRegraVidaMinisterio, interpretarRegrasVidaMinisterio, 
 import { interpretarRegrasSetoriais, instrucaoDasRegrasSetoriais, lerRegrasSetoriais, setoresPermitidosParaRegras } from '@/app/lib/assistente/regras-setoriais';
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { comprovanteImportacao, pedidoDeImportacao, prepararImportacao } from '@/app/lib/assistente/importacao-privilegios';
+import { comprovanteDeCampo, executarPedidoDeCampo, pedidoDeCampo } from '@/app/lib/assistente/campo';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -111,6 +112,7 @@ export async function GET(request) {
     }
     if (request.nextUrl.searchParams.get('regras') === '1') {
       const acesso = await getUserAccess(pool, publicadorId);
+      if (acesso?.isSuperAdmin !== true) return erro('Só o super admin pode abrir Minhas regras.', 403);
       const podeVerRegras = podeConsultar(acesso?.permissions, 'regras');
       const podeVerSetoriais = podeConsultar(acesso?.permissions, 'regras-setoriais');
       if (!podeVerRegras && !podeVerSetoriais) return erro('Acesso negado para consultar as regras.', 403);
@@ -201,17 +203,18 @@ export async function POST(request) {
         : interpretarConfirmacaoRegra(pergunta, pendente)) ||
     (retomar ? confirmacaoRegraPendente(anterior) || interpretarRegrasMecanicas(anterior?.content || '') ||
       { operacao: 'regras-mecanicas', linhas: [] } : null));
-  const reutilizarAnexos = corpo.usarAnexos !== false && !comando && contexto.mensagemComAnexos?.anexosReutilizaveis;
+  const hoje = comando ? null : todayInBrazil();
+  const campo = !comando && !temAnexos ? pedidoDeCampo(pergunta, hoje, contexto.mensagens) : null;
+  const reutilizarAnexos = corpo.usarAnexos !== false && !comando && !campo && contexto.mensagemComAnexos?.anexosReutilizaveis;
   const analisarAnexos = temAnexos || reutilizarAnexos;
   const importar = (arquivos.some(arquivo => /\.pdf$/i.test(arquivo.name)) || reutilizarAnexos && contexto.mensagemComAnexos.anexos.some(nome => /\.pdf$/i.test(nome))) && pedidoDeImportacao(pergunta);
-  const hoje = comando ? null : todayInBrazil();
-  const pedidoEdicao = !comando && !temAnexos && pedidoParaEditarPrivilegios(pergunta, hoje);
-  const pedidoVidaMinisterio = comando || analisarAnexos ? null : pedidoDeVidaMinisterio(pergunta, hoje);
+  const pedidoEdicao = !comando && !campo && !temAnexos && pedidoParaEditarPrivilegios(pergunta, hoje);
+  const pedidoVidaMinisterio = comando || campo || analisarAnexos ? null : pedidoDeVidaMinisterio(pergunta, hoje);
   const planoDireto = pedidoVidaMinisterio?.simulacao && pedidoVidaMinisterio.inicio
     ? { acao: 'vida_ministerio', inicio: pedidoVidaMinisterio.inicio, ...(pedidoVidaMinisterio.fim && { fim: pedidoVidaMinisterio.fim }) }
-    : !comando && !analisarAnexos && !pedidoVidaMinisterio ? pedidoDePrivilegiosEmContexto(pergunta, hoje, contexto.mensagens) : null;
-  const provedores = comando || planoDireto || importar || pedidoEdicao ? [] : provedoresConfigurados();
-  if (!comando && !planoDireto && !importar && !pedidoEdicao && !provedores.length) {
+    : !comando && !campo && !analisarAnexos && !pedidoVidaMinisterio ? pedidoDePrivilegiosEmContexto(pergunta, hoje, contexto.mensagens) : null;
+  const provedores = comando || campo || planoDireto || importar || pedidoEdicao ? [] : provedoresConfigurados();
+  if (!comando && !campo && !planoDireto && !importar && !pedidoEdicao && !provedores.length) {
     return erro('O Assistente ainda aguarda a configuração do provedor de IA.', 503);
   }
 
@@ -245,7 +248,9 @@ export async function POST(request) {
         const mensagens = contexto.mensagens.map(msg => msg.role === 'assistant'
           ? { ...msg, content: textoDaResposta(msg.content, null, true) }
           : msg.anexos?.length ? { role: msg.role, content: `${msg.content}\n[Anexos enviados nesta mensagem: ${JSON.stringify(msg.anexos)}]` } : msg);
-        if (pedidoEdicao) {
+        if (campo) {
+          resultadoConsulta = await executarPedidoDeCampo(pool, perfil.permissions, campo, publicadorId, hoje);
+        } else if (pedidoEdicao) {
           if (podeConsultar(perfil.permissions, 'privilegios')) {
             edicaoPrivilegios = pedidoEdicao;
             resposta = `Abri a edição dos Privilégios Mecânicos de ${formatDateBR(pedidoEdicao.inicio)} a ${formatDateBR(pedidoEdicao.fim)}. Escolha a reunião e salve suas trocas no modal.`;
@@ -340,9 +345,10 @@ export async function POST(request) {
         }
         signal.throwIfAborted();
         const previa = resultadoConsulta?.previa;
-        const comprovante = previa
-          ? (previa.tipo === 'vida_ministerio' ? criarComprovanteVidaMinisterio(previa, publicadorId) : criarComprovantePrevia(previa, publicadorId))
-          : null;
+        let comprovante;
+        if (previa?.tipo === 'campo') comprovante = comprovanteDeCampo(campo, previa, publicadorId);
+        else if (previa?.tipo === 'vida_ministerio') comprovante = criarComprovanteVidaMinisterio(previa, publicadorId);
+        else if (previa) comprovante = criarComprovantePrevia(previa, publicadorId);
         if (previaImportacao && !podeConsultar((await getUserAccess(pool, publicadorId))?.permissions, 'privilegios')) {
           enviar({ erro: 'Sua permissão para preparar a importação mudou.' });
           return;

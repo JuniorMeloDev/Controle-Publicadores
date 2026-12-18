@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { transferFieldAssignment } from '../app/lib/field-service-transfer.js';
+import { mutateFieldService } from '../app/lib/field-service-server.js';
 import { assignmentContinuationNotes, isFieldOutingCompleted } from '../app/lib/field-service.js';
 
 const previous = { id: 10, territorio_id: 12, publicador_id: 1, data_designacao: '2026-11-14', data_conclusao: null, data_transferencia: null };
@@ -61,4 +62,47 @@ test('transferred work leaves the old agenda without creating a completed assign
   assert.equal(isFieldOutingCompleted(outing, [transfer]), true);
   assert.equal(transfer.data_conclusao, null);
   assert.equal(isFieldOutingCompleted({ ...outing, id: 4 }, [transfer]), false);
+});
+
+const original = { ...previous, data_transferencia: '2026-11-21', observacoes: 'Entrega registrada pela saída 3.' };
+const current = { ...previous, id: 11, designacao_anterior_id: 10, observacoes: 'Entrega registrada pela saída 4.' };
+
+function cancellationFixture(chain, results = []) {
+  const calls = [];
+  return { calls, client: { query: async (sql, params) => {
+    calls.push({ sql, params });
+    if (sql.startsWith('WITH RECURSIVE')) return { rows: chain };
+    if (sql.includes('FROM campo_saida_resultados')) return { rows: results };
+    if (sql.includes('FROM campo_saidas')) return { rows: [
+      { id: 3, territorios: [12, 21], territorios_por_grupo: { 2: [12], 3: [21] } },
+      { id: 4, territorios: [12], territorios_por_grupo: {} },
+    ] };
+    return { rows: [] };
+  } } };
+}
+
+test('cancels the unused transfer chain, clears its reservations and leaves other territories in place', async () => {
+  const { client, calls } = cancellationFixture([current, original], [{ id: 19, saida_id: 4, resultado: 'nao_trabalhado' }]);
+  const result = await mutateFieldService(client, { entity: 'designacoes', action: 'cancel', id: 11 });
+  assert.deepEqual(result.ids, [11, 10]);
+  assert.deepEqual(result.cancelamento.entregas, [current, original]);
+  assert.deepEqual(calls.filter(row => row.sql.startsWith('UPDATE campo_saidas')).map(row => row.params),
+    [[3, [21], '{"3":[21]}'], [4, [], '{}']]);
+  const deletes = calls.filter(row => row.sql.startsWith('DELETE'));
+  assert.deepEqual(deletes.map(row => row.params), [[[19]], [11], [10]]);
+});
+
+test('blocks cancellation when any delivery has work or the selected delivery is no longer pending', async () => {
+  for (const [chain, results] of [
+    [[original], []],
+    [[current], []],
+    [[current, { ...original, quadras_concluidas: ['Q1'] }], []],
+    [[current, { ...original, data_conclusao: '2026-11-14' }], []],
+    [[current, original], [{ id: 21, resultado: 'parcial' }]],
+  ]) {
+    const { client, calls } = cancellationFixture(chain, results);
+    await assert.rejects(mutateFieldService(client, { entity: 'designacoes', action: 'cancel', id: chain[0].id }),
+      error => error.status === 409);
+    assert.ok(!calls.some(row => /^(UPDATE|DELETE)/.test(row.sql)));
+  }
 });

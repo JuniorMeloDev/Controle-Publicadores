@@ -56,6 +56,10 @@ export function canAccessRoute(access, pathname, method = 'GET') {
     return method === 'POST' && isAllowed(permissions, 'assistente') && isAllowed(permissions, 'designacoes') &&
       isAllowed(permissions, 'designacoes_salvar', 'actions');
   }
+  if (route === 'assistente/confirmar-campo') {
+    return method === 'POST' && isAllowed(permissions, 'assistente') && isAllowed(permissions, 'designacoes')
+      && isAllowed(permissions, 'servico_campo_editar', 'actions');
+  }
   if (matches(route, 'get-relatorios')) return ['GET', 'HEAD'].includes(method) && canViewS21;
   if (matches(route, 'relatorios-lote')) return method === 'POST' && canExportS21;
   if (matches(route, 'relatorios/analise')) return ['GET', 'HEAD'].includes(method) && canViewS21 && isAllowed(permissions, 'relatorios');

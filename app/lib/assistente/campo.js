@@ -1,0 +1,208 @@
+import { createHash } from 'node:crypto';
+import jwt from 'jsonwebtoken';
+import { addCalendarDays, isCalendarDate } from '../meeting-calendar.js';
+import { formatDateBR } from '../date-format.js';
+import { FIELD_MODES, fieldOutingTerritorySummary } from '../field-service.js';
+import { generateFieldSchedule } from '../field-planner.js';
+import { readFieldService } from '../field-service-server.js';
+import { extrairPeriodoMensal } from './planejamento.js';
+import { chaveDaRegraDeCampo, lerRegrasSetoriais, setoresComRegras } from './regras-setoriais.js';
+import { podeConsultar } from './politica.js';
+
+const setor = setoresComRegras.find(item => item.id === 'servico_campo');
+const audience = 'assistente:confirmar-campo';
+const dias = ['domingo', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado'];
+const padrao = { terca: 'Paulo César', quarta: 'Fabrício', quinta: 'Ives', sabado: '' };
+const quantidades = { um: 1, dois: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, sete: 7, oito: 8, nove: 9, dez: 10 };
+const horaValida = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
+const assuntoDeCampo = /\b(?:servico de campo|considerac(?:ao|oes) de campo|(?:programacao|agenda|escala|saida)s? de campo)\b/;
+const outroAssuntoDeEscala = /\b(?:privilegios?|vida e ministerio|discursos? publicos?|limpeza(?: semanal)?|reunioes?)\b/;
+const verbosDePrevia = 'monte|montar|gere|gerar|planeje|planejar|prepare|preparar|crie|criar|cadastre|cadastrar|agende|agendar|sugira|sugerir|sugestao|simule|simular|previa';
+const pedidoDePrevia = new RegExp(`\\b(?:${verbosDePrevia})\\b`);
+const previaNegada = new RegExp(`\\b(?:nao|sem)\\s+(?:(?:quero|preciso de)\\s+)?(?:${verbosDePrevia})\\b`);
+const normalizar = texto => texto.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
+const diaDaSemana = data => new Date(`${data}T12:00:00Z`).getUTCDay();
+const assinatura = previa => createHash('sha256').update(JSON.stringify(previa)).digest('hex');
+const aviso = texto => ({ texto });
+
+function periodoDoPedido(texto, hoje) {
+  const dataBr = /\b(\d{1,2})\/(\d{1,2})\/(20\d{2})\b/.exec(texto);
+  const dataIso = /\b20\d{2}-\d{2}-\d{2}\b/.exec(texto)?.[0];
+  const data = dataBr ? `${dataBr[3]}-${dataBr[2].padStart(2, '0')}-${dataBr[1].padStart(2, '0')}` : dataIso;
+  if (data) return isCalendarDate(data) ? { inicio: data, fim: data } : {};
+  const proximoDia = /\bproxim[oa]\s+(domingo|segunda|terca|quarta|quinta|sexta|sabado)\b/.exec(texto);
+  if (proximoDia) {
+    const distancia = (dias.indexOf(proximoDia[1]) - diaDaSemana(hoje) + 7) % 7 || 7;
+    const escolhido = addCalendarDays(hoje, distancia);
+    return { inicio: escolhido, fim: escolhido };
+  }
+  if (/\b(?:hoje|amanha)\b/.test(texto)) {
+    const escolhido = /\bamanha\b/.test(texto) ? addCalendarDays(hoje, 1) : hoje;
+    return { inicio: escolhido, fim: escolhido };
+  }
+  const mes = extrairPeriodoMensal(texto, hoje);
+  if (mes) return mes;
+  const proximo = /\b(?:proximo mes|mes que vem)\b/.test(texto);
+  if (!proximo && !/\b(?:(?:este|esse|deste|desse|neste|nesse) mes|mes atual)\b/.test(texto)) return {};
+  const ano = Number(hoje.slice(0, 4)), numero = Number(hoje.slice(5, 7)) + Number(proximo);
+  return { inicio: new Date(Date.UTC(ano, numero - 1, 1)).toISOString().slice(0, 10),
+    fim: new Date(Date.UTC(ano, numero, 0)).toISOString().slice(0, 10) };
+}
+
+export function pedidoDeCampo(pergunta, hoje, mensagens = []) {
+  const texto = normalizar(pergunta);
+  if (/\b(?:roteiro|esboco|tema|versiculo|texto biblico|transfer\w*|cancel\w*|histori\w*|alter\w*|troc\w*|edite|editar)\b/.test(texto)) return null;
+  if (!assuntoDeCampo.test(texto)) {
+    if (!/\b(?:programacao|agenda|escala|saidas)\b/.test(texto) || outroAssuntoDeEscala.test(texto)) return null;
+    const anterior = mensagens.findLast(msg => {
+      if (msg.role !== 'user') return false;
+      const conteudo = normalizar(msg.content);
+      return assuntoDeCampo.test(conteudo) || outroAssuntoDeEscala.test(conteudo);
+    });
+    if (!anterior) return null;
+    const assunto = normalizar(anterior.content);
+    if (!assuntoDeCampo.test(assunto) || outroAssuntoDeEscala.test(assunto)) return null;
+  }
+  const montar = pedidoDePrevia.test(texto);
+  if (montar && previaNegada.test(texto)) return null;
+  if (!montar && !/\b(?:consulte|consultar|mostre|listar|liste|ver|qual|quais|quem|agenda|programacao)\b/.test(texto)) return null;
+  const horario = /\bas\s+(\d{1,2}:\d{2})\b/.exec(texto)?.[1].padStart(5, '0');
+  const quantidade = /\b(\d{1,3}|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+territorios?\b/.exec(texto)?.[1];
+  const numero = /\bterritorio\s+(?:n[º°.]?\s*)?(\d{1,9})\b/.exec(texto)?.[1];
+  const periodo = periodoDoPedido(texto, hoje);
+  const dirigente = periodo.inicio && periodo.inicio === periodo.fim
+    ? /\b(?:dirigente\s+|com\s+)(?!\d|(?:um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|territorios?)\b)([\p{L}][\p{L} '-]{0,119}?)(?=\s+(?:as\s+\d|e\s+|no\s+|na\s+|em\s+|com\s+)|[,.!?]|$)/u.exec(texto)?.[1].trim()
+    : null;
+  return { acao: montar ? 'planejar-campo' : 'agenda-campo', ...periodo,
+    ...(horario && { horario }), ...(quantidade && { quantidade: quantidades[quantidade] ?? Number(quantidade) }),
+    ...(numero && { numero: Number(numero) }), ...(dirigente && { dirigente }) };
+}
+
+function lerConfiguracao(linhas) {
+  const valores = new Map();
+  for (const linha of linhas) {
+    const chave = chaveDaRegraDeCampo(linha);
+    if (chave) valores.set(chave, linha.slice(linha.indexOf(':') + 1).trim());
+  }
+  return valores;
+}
+
+function regrasDoPeriodo(pedido, config, dados, inicio) {
+  const grupos = dados.grupos.filter(grupo => grupo.ativo);
+  const gruposAtivos = grupos.map(grupo => grupo.id);
+  const superintendentes = new Set(grupos.map(grupo => grupo.superintendente_id).filter(Boolean));
+  const regras = [], avisos = [], faltamHorarios = [];
+  for (const dia of [2, 3, 4, 5, 6]) {
+    const primeiraData = addCalendarDays(inicio, (dia - diaDaSemana(inicio) + 7) % 7);
+    if (primeiraData > pedido.fim) continue;
+    const chave = dias[dia], valor = config.get(chave);
+    if ((!valor && dia === 5) || /^inativ[oa]$/iu.test(valor || '')) continue;
+    const [horarioSalvo, nomeSalvo, qtdSalva, ...extras] = (valor || '').split('|').map(parte => parte.trim());
+    const horario = pedido.horario || (/^pos reuniao$/.test(normalizar(horarioSalvo)) ? 'Pós reunião' : horarioSalvo);
+    const quantidade = pedido.quantidade ?? (qtdSalva ? Number(qtdSalva) : 1);
+    if (!horario) {
+      faltamHorarios.push(chave);
+      continue;
+    }
+    const sabado = dia === 6;
+    if ((!horaValida.test(horario) && horario !== 'Pós reunião') || !Number.isInteger(quantidade)
+      || quantidade < 1 || quantidade * (sabado ? Math.max(1, grupos.length) : 1) > 100 || extras.length) {
+      return { erro: `Confira a regra de ${chave}. Use “${chave}: 09:00 | nome do dirigente | 1”.` };
+    }
+    if (sabado && !grupos.length) {
+      avisos.push('Sábado ficou fora da prévia porque não há grupos ativos cadastrados.');
+      continue;
+    }
+    const porDia = dados.publicadores.filter(pessoa => !sabado || superintendentes.has(pessoa.id));
+    const nome = pedido.dirigente || nomeSalvo || padrao[chave];
+    const nomeNormalizado = nome ? normalizar(nome) : '';
+    const exatos = porDia.filter(pessoa => normalizar(pessoa.nome) === nomeNormalizado);
+    const encontrados = exatos.length || !nomeNormalizado ? exatos
+      : porDia.filter(pessoa => normalizar(pessoa.nome).startsWith(nomeNormalizado + ' '));
+    if (nome && encontrados.length !== 1) avisos.push(`Confira o dirigente de ${chave}. “${nome}” não foi identificado de forma única entre os nomes permitidos.`);
+    if (sabado && !porDia.length) avisos.push('Cadastre os superintendentes dos grupos ativos para escolher quem dirige no sábado.');
+    regras.push({ dia, horario, quantidade, dirigente_publicador_id: encontrados.length === 1 ? encontrados[0].id : null,
+      grupos: sabado ? gruposAtivos : [], reservarPorGrupo: sabado, modalidade: dia === 5 ? 'cartas' : 'territorio' });
+  }
+  if (faltamHorarios.length) return { erro: `Informe o horário de ${faltamHorarios.join(', ')} nas regras do chat ou indique um horário para esta prévia, como “Monte a programação de campo do próximo mês às 09:00”.` };
+  return { regras, avisos, superintendentes };
+}
+
+export async function executarPedidoDeCampo(db, permissoes, pedido, publicadorId, hoje) {
+  if (!podeConsultar(permissoes, pedido.acao)) return aviso('Sua conta precisa de acesso a Designações e, para preparar a agenda, da permissão de editar Serviço de Campo.');
+  const { inicio, fim, acao } = pedido;
+  if (!isCalendarDate(inicio) || !isCalendarDate(fim) || fim < inicio || (Date.parse(fim) - Date.parse(inicio)) / 86400000 > 92) {
+    return aviso('Informe uma data ou um mês para a agenda de campo. Por exemplo, “Consulte a agenda de campo do próximo mês”.');
+  }
+  const dados = await readFieldService(db, { planejamento: true });
+  if (acao === 'agenda-campo') {
+    const periodo = inicio === fim ? formatDateBR(inicio) : `${formatDateBR(inicio)} a ${formatDateBR(fim)}`;
+    const linhas = dados.saidas.filter(saida => saida.data >= inicio && saida.data <= fim).map(saida => {
+      const dirigente = dados.publicadores.find(pessoa => pessoa.id === saida.dirigente_publicador_id)?.nome || 'A definir';
+      const local = dados.locais.find(item => item.id === saida.local_id)?.nome;
+      const detalhe = saida.modalidade === 'territorio' ? fieldOutingTerritorySummary(saida, dados).replaceAll('\n', ' · ') : '';
+      return `- ${formatDateBR(saida.data)} · ${saida.horario} · ${FIELD_MODES[saida.modalidade]} · ${dirigente}${local ? ' · ' + local : ''}${detalhe ? ' · ' + detalhe : ''}`;
+    });
+    return { acao, texto: linhas.length ? `### Agenda de campo\n\n${periodo}\n\n${linhas.join('\n')}` : `Nenhuma saída cadastrada no período de ${periodo}.` };
+  }
+  if (fim < hoje) return aviso('Escolha uma data de hoje em diante para planejar novas saídas.');
+  if (pedido.numero && inicio !== fim) return aviso('Informe uma data específica para sugerir um território pelo número.');
+  const aPartir = inicio < hoje ? hoje : inicio;
+  const [salvas] = await lerRegrasSetoriais(db, publicadorId, [setor]);
+  const config = lerConfiguracao(salvas?.textos || []);
+  const intervalo = Number(config.get('intervalo minimo')?.replace(/\s+dias?$/iu, '') ?? 10);
+  if (!Number.isInteger(intervalo) || intervalo < 10 || intervalo > 365) return aviso('Cadastre um intervalo mínimo de 10 a 365 dias, por exemplo “Intervalo mínimo: 10”.');
+  const parametros = regrasDoPeriodo(pedido, config, dados, aPartir);
+  if (parametros.erro) return aviso(parametros.erro);
+  if (!parametros.regras.length) return aviso(parametros.avisos[0] || 'Nenhum dia está ativo no período escolhido.');
+  const configuracao = { inicio: aPartir, fim, intervalo,
+    regras: parametros.regras,
+    aceitarSemSugestoes: true, numeroSolicitado: pedido.numero };
+  const cronologica = generateFieldSchedule(dados, configuracao);
+  const distribuida = aPartir === fim ? cronologica : generateFieldSchedule(dados, { ...configuracao, distribuirNoMes: true });
+  const totalSugerido = previa => previa.rows.reduce((total, row) => total + row.territorios.length, 0);
+  const { rows, warnings } = totalSugerido(distribuida) >= totalSugerido(cronologica) ? distribuida : cronologica;
+  if (!rows.length) return { acao, texto: ['A agenda já tem saída nos horários solicitados.', ...warnings].join('\n\n') };
+  if (pedido.numero && !rows.some(row => row.territorios.length)) return aviso(`O território ${pedido.numero} está indisponível para essa data ou grupo.`);
+  return {
+    acao, texto: `Preparei ${rows.length} saída(s) de ${formatDateBR(aPartir)} a ${formatDateBR(fim)}. Confira as datas, os territórios e os dirigentes antes de salvar.`,
+    previa: { tipo: 'campo', intervalo, rows, avisos: [...parametros.avisos, ...warnings],
+      publicadores: dados.publicadores, superintendentes: [...parametros.superintendentes].sort((a, b) => a - b),
+      grupos: dados.grupos.filter(grupo => grupo.ativo).map(({ id, nome }) => ({ id, nome })),
+      territorios: dados.territorios.filter(t => rows.some(row => row.territorios.includes(t.id))).map(({ id, numero }) => ({ id, numero })) },
+  };
+}
+
+export function comprovanteDeCampo(pedido, previa, publicadorId) {
+  return jwt.sign({ pedido, assinatura: assinatura(previa) }, process.env.JWT_SECRET, {
+    algorithm: 'HS256', subject: String(publicadorId), audience, expiresIn: '15m',
+  });
+}
+
+export function verificarComprovanteDeCampo(token, publicadorId) {
+  if (typeof token !== 'string' || token.length > 2048) return null;
+  try {
+    const dados = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'], audience, subject: String(publicadorId) });
+    return dados.pedido?.acao === 'planejar-campo' && /^[a-f0-9]{64}$/.test(dados.assinatura) ? dados : null;
+  } catch {
+    return null;
+  }
+}
+
+export function prepararGravacaoDeCampo(previa, comprovante, selecao) {
+  if (!previa || assinatura(previa) !== comprovante.assinatura) return { erro: 'A agenda ou as regras mudaram. Peça uma nova prévia antes de salvar.', status: 409 };
+  if (selecao.length < 1 || selecao.length > previa.rows.length) return { erro: 'Selecione pelo menos uma saída válida.', status: 422 };
+  const escolhidas = new Set(), records = [];
+  for (const item of selecao) {
+    const { indice, dirigente } = item || {};
+    const row = previa.rows[indice];
+    if (!Number.isInteger(indice) || !row || escolhidas.has(indice)
+      || !previa.publicadores.some(pessoa => pessoa.id === dirigente)
+      || (diaDaSemana(row.data) === 6 && !previa.superintendentes.includes(dirigente))) {
+      return { erro: 'Confira as saídas e escolha um dirigente autorizado para cada data selecionada.', status: 422 };
+    }
+    escolhidas.add(indice);
+    records.push({ ...row, dirigente_publicador_id: dirigente });
+  }
+  return { records };
+}

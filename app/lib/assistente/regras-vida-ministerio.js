@@ -112,7 +112,7 @@ export function renomearTituloRegraVidaMinisterio(politica, de, para) {
     const separador = texto.indexOf(':');
     return separador > 0 && tituloComparavel(texto.slice(0, separador)) === tituloComparavel(de) ? [indice] : [];
   });
-  if (!indices.length) return { erro: 'Não encontrei esse título no bloco de Vida e Ministério salvo. Confira a grafia em **Minhas regras**.' };
+  if (!indices.length) return { erro: 'Não encontrei esse título no bloco de Vida e Ministério salvo. Confira a grafia e tente novamente.' };
   if (indices.length > 1) return { erro: 'Encontrei mais de uma linha com esse título no bloco salvo.' };
   const [indice] = indices;
   const original = politica.textos[indice];
@@ -166,7 +166,7 @@ export function compilarRegrasVidaMinisterio(linhas, resolverId, atual) {
         const anterior = politica.cargos[grupo];
         const permitidos = anterior ? anterior.permitidos.filter(cargo => regra.permitidos.includes(cargo)) : regra.permitidos;
         if (!permitidos.length || (regra.preferido && !permitidos.includes(regra.preferido))) {
-          return { erro: `A regra “${texto}” conflita com uma regra de cargos já cadastrada. Revise as regras em Minhas regras ou envie o conjunto revisado começando com “Substitua as regras de Vida e Ministério”.` };
+          return { erro: `A regra “${texto}” conflita com uma regra de cargos já cadastrada. Revise as regras salvas ou envie o conjunto revisado começando com “Substitua as regras de Vida e Ministério”.` };
         }
         const preferido = regra.preferido || anterior?.preferido;
         politica.cargos[grupo] = { permitidos, ...(permitidos.includes(preferido) && { preferido }) };

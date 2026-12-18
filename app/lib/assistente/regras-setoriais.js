@@ -3,8 +3,13 @@ import { isAllowed } from '../access-control.js';
 export const setoresComRegras = [
   { id: 'discursos_publicos', nome: 'Discursos Públicos', permissao: 'discursos_publicos_editar', termo: 'discursos? p[uú]blicos?', assunto: /\b(?:discursos?|orador(?:es)?)\b/iu },
   { id: 'limpeza_semanal', nome: 'Limpeza Semanal', permissao: 'limpeza_semanal_editar', termo: 'limpeza(?: semanal)?', assunto: /\blimpeza\b/iu },
-  { id: 'servico_campo', nome: 'Serviço de Campo', permissao: 'servico_campo_editar', termo: 'servi[cç]o de campo', assunto: /\b(?:servi[cç]o de campo|prega[cç][aã]o|territ[oó]rios?)\b/iu },
+  { id: 'servico_campo', nome: 'Serviço de Campo', permissao: 'servico_campo_editar', termo: 'servi[cç]o de campo', assunto: /\b(?:servi[cç]o de campo|prega[cç][aã]o|territ[oó]rios?|considera[cç](?:[aã]o|[oõ]es) de campo)\b/iu },
 ];
+
+export function chaveDaRegraDeCampo(linha) {
+  return /^(intervalo minimo|terca|quarta|quinta|sexta|sabado)(?:-feira)?\s*:/.exec(
+    linha.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase())?.[1];
+}
 
 export function setoresPermitidosParaRegras(permissoes) {
   return setoresComRegras.filter(setor => isAllowed(permissoes, setor.permissao, 'actions'));
@@ -53,6 +58,16 @@ export async function guardarRegrasSetoriais(db, publicadorId, setor, textos, su
   }
   const [anterior] = substituir ? [] : await lerRegrasSetoriais(db, publicadorId, [setor]);
   const combinadas = [...new Set([...(anterior?.textos || []), ...textos])];
+  if (setor.id === 'servico_campo') {
+    const novas = new Map(textos.flatMap(linha => {
+      const chave = chaveDaRegraDeCampo(linha);
+      return chave ? [[chave, linha]] : [];
+    }));
+    for (let i = combinadas.length - 1; i >= 0; i--) {
+      const chave = chaveDaRegraDeCampo(combinadas[i]);
+      if (novas.has(chave) && novas.get(chave) !== combinadas[i]) combinadas.splice(i, 1);
+    }
+  }
   await db.query(`INSERT INTO assistente_regras_setoriais (responsavel_id, setor, textos) VALUES ($1, $2, $3::jsonb)
     ON CONFLICT (responsavel_id, setor) DO UPDATE SET textos = EXCLUDED.textos`, [publicadorId, setor.id, JSON.stringify(combinadas)]);
 }

@@ -7,6 +7,9 @@ const prefixoConsulta = 'assistente:mensagem:v1\n';
 export function podeConsultar(permissoes, acao) {
   if (!isAllowed(permissoes, 'assistente')) return false;
   if (acao === 'designacoes' || acao === 'vida_ministerio') return isAllowed(permissoes, 'designacoes');
+  if (acao === 'agenda-campo' || acao === 'planejar-campo') {
+    return isAllowed(permissoes, 'designacoes') && (acao === 'agenda-campo' || isAllowed(permissoes, 'servico_campo_editar', 'actions'));
+  }
   if (acao === 'confirmacoes') return isAllowed(permissoes, 'designacoes_confirmacoes', 'actions');
   if (acao === 'privilegios' || acao === 'substitutos') return isAllowed(permissoes, 'privilegios_mecanicos_editar', 'actions');
   if (acao === 'regras') {

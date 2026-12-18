@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { loadModule, loadRoute as carregarRota } from './helpers/load-source.mjs';
+import { pedidoDeCampo, executarPedidoDeCampo, comprovanteDeCampo } from '../app/lib/assistente/campo.js';
 
 const politica = await loadModule('../../app/lib/assistente/politica.js');
 const planejamento = await loadModule('../../app/lib/assistente/planejamento.js');
@@ -33,6 +34,9 @@ const loadRoute = (arquivo, dependencias) => carregarRota(arquivo, {
   setoresPermitidosParaRegras: regrasSetoriais.setoresPermitidosParaRegras,
   lerRegrasSetoriais: async () => [],
   instrucaoDasRegrasSetoriais: async () => '',
+  pedidoDeCampo,
+  executarPedidoDeCampo,
+  comprovanteDeCampo,
   criarComprovanteVidaMinisterio,
   ...dependencias,
 });
@@ -556,12 +560,15 @@ test('o pedido da imagem salva vários nomes e esclarece só os nomes ambíguos'
   assert.deepEqual(escritas.at(-1), [99, 5, 'excluir']);
 });
 
-test('o painel Minhas regras usa apenas o identificador da sessão e exige permissão', async () => {
+test('o painel Minhas regras usa o identificador da sessão e só aceita super admin', async () => {
   let acesso = permissoes;
+  let isSuperAdmin = true;
+  let leituras = 0;
   const route = loadRoute('../../app/api/admin/assistente/route.js', {
     Pool: class {}, NextResponse: Response, ...politica,
-    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: acesso }),
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: acesso, isSuperAdmin }),
     listarExclusoes: async (_db, responsavelId) => {
+      leituras++;
       assert.equal(responsavelId, 13);
       return [{ id: 3, nome_completo: 'Ana Lima', nome_chamado: 'Aninha' }];
     },
@@ -577,6 +584,10 @@ test('o painel Minhas regras usa apenas o identificador da sessão e exige permi
     vidaMinisterio: [],
     setoriais: [],
   });
+  isSuperAdmin = false;
+  assert.equal((await route.GET(request)).status, 403);
+  assert.equal(leituras, 1);
+  isSuperAdmin = true;
   acesso = basico;
   assert.equal((await route.GET(request)).status, 403);
 });
@@ -880,4 +891,28 @@ test('o chat envia a prévia confirmável depois de salvar a conversa, sem guard
   assert.match(eventos[0].trecho, /para você, Zé/);
   assert.equal(eventos.at(-1).previa.comprovante, 'comprovante-ficticio');
   assert.equal(eventos.at(-1).conversa.id, 'conversa-ficticia');
+});
+
+test('o chat entrega a prévia de campo para um pedido contextual sem recorrer ao provedor', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, AbortSignal, AbortController, ReadableStream, TextEncoder, ...politica, ...planejamento, ...regras, ...personalizacao,
+    todayInBrazil: () => hoje,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ mensagens: [{ role: 'user', content: 'Adicione regras para Serviço de Campo:\nTerça: 08:30' }] }),
+    provedoresConfigurados: () => assert.fail('A prévia de campo foi enviada ao provedor.'),
+    executarPedidoDeCampo: async (_db, _acesso, pedido) => {
+      assert.equal(pedido.acao, 'planejar-campo');
+      assert.equal(pedido.inicio, '2030-02-01');
+      assert.equal(pedido.fim, '2030-02-28');
+      return { acao: pedido.acao, texto: 'Preparei a prévia de campo.', previa: { tipo: 'campo', rows: [] } };
+    },
+    comprovanteDeCampo: () => 'comprovante-campo',
+    salvarInteracao: async () => ({ id }),
+  });
+  const post = await route.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+    body: JSON.stringify({ conversaId: id, mensagem: 'sugira a programação para o proximo mes' }) }));
+  const eventos = (await post.text()).trim().split('\n').map(JSON.parse);
+  assert.equal(eventos.at(-1).previa?.tipo, 'campo');
+  assert.equal(eventos.at(-1).previa?.comprovante, 'comprovante-campo');
 });

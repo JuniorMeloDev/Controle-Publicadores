@@ -6,7 +6,6 @@ import { DashboardLayout } from '@/app/components/DashboardLayout';
 import { useUserSession } from '@/app/components/UserSessionProvider';
 import { Button } from '@/app/components/ui/button';
 import { ConfirmationDialog } from '@/app/components/ui/confirmation-dialog';
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/app/components/ui/dialog';
 import { podeConsultar } from '@/app/lib/assistente/politica';
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { ajudaAnexos, formatosAnexo, validarAnexos } from '@/app/lib/assistente/anexos';
@@ -14,6 +13,8 @@ import MensagemFormatada from './MensagemFormatada';
 import RevisarPrivilegios from './RevisarPrivilegios';
 import RevisarVidaMinisterio from './RevisarVidaMinisterio';
 import RevisarImportacao from './RevisarImportacao';
+import RevisarCampo from './RevisarCampo';
+import MinhasRegras from './MinhasRegras';
 import EditarEscalaPrivilegios from './EditarEscalaPrivilegios';
 
 const api = '/api/admin/assistente';
@@ -24,6 +25,8 @@ const exemplos = [
   { acao: 'confirmacoes', rotulo: 'Ver confirmações pendentes', pergunta: 'Quem ainda não respondeu esta semana?' },
   { acao: 'privilegios', rotulo: 'Preparar a escala', pergunta: 'Monte a prévia dos privilégios da próxima semana.' },
   { acao: 'substitutos', rotulo: 'Encontrar substitutos', pergunta: 'Quem pode substituir no privilégio de ' },
+  { acao: 'agenda-campo', rotulo: 'Consultar agenda de campo', pergunta: 'Consulte a agenda de campo deste mês.' },
+  { acao: 'planejar-campo', rotulo: 'Planejar serviço de campo', pergunta: 'Monte a programação de campo do próximo mês.' },
 ];
 
 async function consultar(url, options) {
@@ -58,7 +61,7 @@ async function lerResposta(response, mostrarTrecho) {
   return resultado;
 }
 
-function Chat({ permissoes, nome }) {
+function Chat({ permissoes, nome, isSuperAdmin }) {
   const [historico, setHistorico] = useState([]);
   const [ativa, setAtiva] = useState(null);
   const [mensagens, setMensagens] = useState([]);
@@ -309,7 +312,7 @@ function Chat({ permissoes, nome }) {
           <Bot className="size-5 text-purple-700" aria-hidden="true" /> Assistente
         </h1>
         <div className="flex items-center gap-1">
-          {(podeConsultar(permissoes, 'regras') || podeConsultar(permissoes, 'regras-setoriais')) && <Button type="button" size="sm" variant="outline"
+          {isSuperAdmin && <Button type="button" size="sm" variant="outline"
             disabled={ocupado || semAcesso} onClick={abrirRegras}>
             <ListChecks aria-hidden="true" /> Minhas regras
           </Button>}
@@ -450,48 +453,13 @@ function Chat({ permissoes, nome }) {
       </div>
       {paraExcluir && <ConfirmationDialog destructive title="Excluir conversa?" description={paraExcluir.titulo}
         confirmLabel="Excluir" onConfirm={excluirConversa} onCancel={() => setParaExcluir(null)} />}
-      {previa && (previa.tipo === 'vida_ministerio'
-        ? <RevisarVidaMinisterio previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarVidaMinisterio} />
-        : <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />)}
+      {previa?.tipo === 'campo' && <RevisarCampo previa={previa} onClose={() => setPrevia(null)}
+        onConfirm={selecao => confirmarPrevia('/confirmar-campo', selecao)} />}
+      {previa?.tipo === 'vida_ministerio' && <RevisarVidaMinisterio previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarVidaMinisterio} />}
+      {previa && !['campo', 'vida_ministerio'].includes(previa.tipo) && <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />}
       {importacao && <RevisarImportacao previa={importacao} onClose={() => setImportacao(null)} onConfirm={confirmarImportacao} />}
       {edicaoPrivilegios && <EditarEscalaPrivilegios {...edicaoPrivilegios} onClose={() => setEdicaoPrivilegios(null)} />}
-      {regrasVisiveis && <Dialog open onOpenChange={aberto => { if (!aberto) setRegrasVisiveis(null); }}>
-        <DialogContent className="max-h-[85dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl border-gray-200 bg-white text-gray-900">
-          <DialogHeader>
-            <DialogTitle>Minhas regras</DialogTitle>
-            <DialogDescription className="text-gray-600">Regras que o Assistente aplica às sugestões da sua conta.</DialogDescription>
-          </DialogHeader>
-          {podeConsultar(permissoes, 'regras') && <>
-          <div>
-            <h3 className="mb-2 text-sm font-semibold">Exclusões de publicadores</h3>
-            {regrasVisiveis.exclusoes.length ? <ul className="divide-y divide-gray-200">
-              {regrasVisiveis.exclusoes.map(regra => <li key={regra.id} className="py-2 text-sm">{regra.nome}</li>)}
-            </ul> : <p className="text-sm text-gray-600">Nenhuma exclusão salva.</p>}
-          </div>
-          <div>
-            <h3 className="mb-2 text-sm font-semibold">Privilégios Mecânicos</h3>
-            {regrasVisiveis.mecanicas.length ? <ul className="list-disc space-y-1 pl-5 text-sm">
-              {regrasVisiveis.mecanicas.map((regra, indice) => <li key={indice}>{regra}</li>)}
-            </ul> : <p className="text-sm text-gray-600">Nenhum bloco de regras salvo.</p>}
-            <p className="mt-2 text-sm text-gray-600">Para acrescentar regras, comece a mensagem com “Adicione uma regra para Privilégios Mecânicos”.</p>
-          </div>
-          <div>
-            <h3 className="mb-2 text-sm font-semibold">Vida e Ministério</h3>
-            {regrasVisiveis.vidaMinisterio?.length ? <ul className="list-disc space-y-1 pl-5 text-sm">
-              {regrasVisiveis.vidaMinisterio.map((regra, indice) => <li key={indice}>{regra}</li>)}
-            </ul> : <p className="text-sm text-gray-600">Nenhum bloco de regras salvo.</p>}
-            <p className="mt-2 text-sm text-gray-600">Para acrescentar regras, comece a mensagem com “Adicione uma regra para Vida e Ministério”.</p>
-          </div>
-          </>}
-          {regrasVisiveis.setoriais.map(setor => <div key={setor.id}>
-            <h3 className="mb-2 text-sm font-semibold">{setor.nome}</h3>
-            {setor.textos.length ? <ul className="list-disc space-y-1 pl-5 text-sm">
-              {setor.textos.map(regra => <li key={regra}>{regra}</li>)}
-            </ul> : <p className="text-sm text-gray-600">Nenhuma regra salva.</p>}
-            <p className="mt-2 text-sm text-gray-600">Para acrescentar regras, comece a mensagem com “Adicione uma regra para {setor.nome}”.</p>
-          </div>)}
-        </DialogContent>
-      </Dialog>}
+      {isSuperAdmin && regrasVisiveis && <MinhasRegras regras={regrasVisiveis} onClose={() => setRegrasVisiveis(null)} />}
     </section>
   );
 }
@@ -523,6 +491,7 @@ function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…' }
 export default function AssistentePage() {
   const { user } = useUserSession();
   const permissoes = user?.permissions;
-  const chave = [user?.id, ...exemplos.map(({ acao }) => podeConsultar(permissoes, acao))].join(':');
-  return <DashboardLayout contentClassName="flex min-h-0 flex-col"><Chat key={chave} permissoes={permissoes} nome={nomeDeTratamento(user)} /></DashboardLayout>;
+  const isSuperAdmin = user?.isSuperAdmin === true;
+  const chave = [user?.id, isSuperAdmin, ...exemplos.map(({ acao }) => podeConsultar(permissoes, acao))].join(':');
+  return <DashboardLayout contentClassName="flex min-h-0 flex-col"><Chat key={chave} permissoes={permissoes} nome={nomeDeTratamento(user)} isSuperAdmin={isSuperAdmin} /></DashboardLayout>;
 }

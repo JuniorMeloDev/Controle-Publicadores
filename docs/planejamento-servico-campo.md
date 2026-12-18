@@ -1,6 +1,28 @@
 # Programação e histórico de campo
 
+## Pelo Assistente
+
+Para consultar as saídas salvas, envie “Consulte a agenda de campo deste mês”. Para criar novas saídas, envie “Monte a programação de campo do próximo mês” ou “Cadastre uma consideração de campo na próxima terça com Paulo César às 09:00 e território 20”. Confira as saídas, selecione as que deseja criar e clique em **Salvar na agenda**.
+
+Os horários e dirigentes padrão da sua conta podem ser configurados em uma mensagem no Assistente. O último valor de cada dia ou do intervalo substitui o valor anterior dessa configuração.
+
+```text
+Adicione regras para Serviço de Campo:
+Terça: 09:00 | Paulo César | 1
+Quarta: 09:00 | Fabrício | 1
+Quinta: 09:00 | Ives | 1
+Sexta: inativa
+Sábado: 09:00
+Intervalo mínimo: 10
+```
+
+Os horários acima são exemplos. Cada linha de dia aceita horário, nome e quantidade de territórios, separados por barras verticais. Sem horários salvos, inclua na solicitação um horário para aquela prévia. A sexta fica inativa por padrão e pode ser ativada como saída de cartas com a regra “Sexta: 15:00 | nome do dirigente”. As demais orientações em texto livre continuam disponíveis ao Assistente para rascunhos e recomendações.
+
+A prévia de sábado reúne os grupos ativos, sugere territórios vinculados a cada grupo no mapa e só permite escolher superintendentes cadastrados nesses grupos. Durante a semana, o Assistente sugere territórios configurados para uso durante a semana ou em ambos os períodos, inclusive quando estão vinculados a um grupo. A prévia tenta distribuir as sugestões pelas semanas do mês, mantendo a opção cronológica quando ela consegue preencher mais vagas. Territórios podem ser usados mais de uma vez no mês, respeitando pelo menos 10 dias desde a última conclusão e entre datas já reservadas. Entregas pendentes ficam disponíveis para continuação pelo fluxo de transferências. A agenda existente e o histórico são preservados.
+
 Em **Designações → Serviço de Campo**:
+
+- **Cancelar designação sem trabalho:** no Histórico, encontre a entrega pendente e clique em “Cancelar designação”. A confirmação retira a entrega e as transferências vinculadas do Histórico, remove o território das saídas correspondentes e o libera para a programação. As outras designações dessas saídas são preservadas. Uma conclusão, um resultado parcial ou quadras trabalhadas impedem o cancelamento. A ação fica registrada na auditoria.
 
 - **Transferir território pendente:** no Histórico ou em Territórios, use “Transferir território/pendência”, escolha o novo responsável e a data. A entrega anterior fica marcada como transferida, sem conclusão, e uma nova entrega recebe as observações do que falta trabalhar. Na próxima saída também é possível selecionar o território e marcar “Registrar entrega”, confirmando a transferência de cada pendência. Ao registrar resultados sem uma entrega prévia, confirme a transferência para registrar a continuação. Planejar uma saída sem registrar a entrega não muda o responsável atual. Cada transferência preserva o vínculo com a entrega anterior e os resultados parciais; só uma conclusão real atualiza a última data concluída. Transferências também aparecem no PDF do histórico, e as orientações de continuação acompanham o compartilhamento da saída. A migração `adicionar-transferencias-campo.sql` é incluída em `npm run migrate:field-service`.
 

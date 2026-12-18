@@ -1,24 +1,29 @@
 import { fieldId, fieldDate, validateFieldRecord, weeklyDates, usesGroupTerritories, isTerritoryAllowedForOuting } from './field-service.js';
 import { mutateFieldBatch } from './field-service-batch.js';
 import { transferFieldAssignment } from './field-service-transfer.js';
+import { cancelFieldAssignment } from './field-service-cancel.js';
 import { fieldTerritoryGroup, fieldTerritoryResponsible } from './field-territory-responsibility.js';
 import { sendFieldNotifications } from './field-notifications.js';
 
 const tables = { locais: 'campo_locais', territorios: 'campo_territorios', saidas: 'campo_saidas', designacoes: 'campo_designacoes' };
 export function fieldError(message, status = 400) { return Object.assign(new Error(message), { status }); }
 
-export async function readFieldService(client) {
+export async function readFieldService(client, { planejamento = false } = {}) {
   const result = {};
   // Use one client sequentially; return only the names needed by the selectors.
   result.publicadores = (await client.query(`SELECT id, COALESCE(NULLIF(TRIM(nome_chamado), ''), nome_completo) AS nome
     FROM publicadores ORDER BY nome, id`)).rows;
-  result.grupos = (await client.query('SELECT id, nome_grupo AS nome, COALESCE(ativo, TRUE) AS ativo FROM grupos ORDER BY nome_grupo')).rows;
+  result.grupos = (await client.query(`SELECT id, nome_grupo AS nome, COALESCE(ativo, TRUE) AS ativo
+    ${planejamento ? ", (to_jsonb(grupos)->>'superintendente_id')::int AS superintendente_id" : ''}
+    FROM grupos ORDER BY nome_grupo, id`)).rows;
   result.locais = (await client.query('SELECT * FROM campo_locais ORDER BY nome, id')).rows;
-  result.territorios = (await client.query(`SELECT t.*, (SELECT MAX(d.data_conclusao)::text FROM campo_designacoes d WHERE d.territorio_id = t.id) AS ultima_conclusao
+  result.territorios = (await client.query(`SELECT ${planejamento ? 't.id, t.numero, t.periodo, t.ativo, t.mapa_grupo_id' : 't.*'},
+    (SELECT MAX(d.data_conclusao)::text FROM campo_designacoes d WHERE d.territorio_id = t.id) AS ultima_conclusao
     FROM campo_territorios t ORDER BY numero`)).rows;
   result.saidas = (await client.query('SELECT s.*, s.data::text AS data FROM campo_saidas s ORDER BY s.data, s.horario, s.id')).rows;
-  result.designacoes = (await client.query(`SELECT d.*, d.data_designacao::text AS data_designacao, d.data_conclusao::text AS data_conclusao, d.data_transferencia::text AS data_transferencia
+  result.designacoes = (await client.query(`SELECT ${planejamento ? 'd.territorio_id' : 'd.*'}, d.data_designacao::text AS data_designacao, d.data_conclusao::text AS data_conclusao, d.data_transferencia::text AS data_transferencia
     FROM campo_designacoes d ORDER BY d.data_designacao DESC, d.id DESC`)).rows;
+  if (planejamento) return result;
   result.mapas = (await client.query('SELECT chave, territorio_id, nome, tamanho, atualizado_em FROM campo_mapas ORDER BY chave')).rows;
   result.resultados = (await client.query('SELECT *, data::text AS data FROM campo_saida_resultados ORDER BY campo_saida_resultados.data DESC, id DESC')).rows;
   return result;
@@ -34,7 +39,7 @@ export async function mutateFieldService(client, body) {
   if (body && ['result', 'batch', 'import'].includes(body.action)) return mutateFieldBatch(client, body, mutateFieldService);
   if (!body || !Object.hasOwn(tables, body.entity)) throw fieldError('Cadastro inválido.');
   const table = tables[body.entity];
-  if (!['save', 'delete', 'complete', 'transfer', 'notify'].includes(body.action)) throw fieldError('Ação inválida.');
+  if (!['save', 'delete', 'complete', 'transfer', 'cancel', 'notify'].includes(body.action)) throw fieldError('Ação inválida.');
   // Serializes writes, including recurring batches and checks for concurrent assignments.
   await client.query('SELECT pg_advisory_xact_lock(73428191)');
   if (body.action === 'notify') {
@@ -44,6 +49,10 @@ export async function mutateFieldService(client, body) {
   if (body.action === 'transfer') {
     if (body.entity !== 'designacoes') throw fieldError('Registro inválido.');
     return transferFieldAssignment(client, body, mutateFieldService);
+  }
+  if (body.action === 'cancel') {
+    if (body.entity !== 'designacoes') throw fieldError('Registro inválido.');
+    return cancelFieldAssignment(client, body);
   }
   if (body.action === 'delete' || body.action === 'complete') {
     const id = fieldId(body.id);
@@ -97,7 +106,7 @@ export async function mutateFieldService(client, body) {
       if (linkedDeliveries.some(row => row.data_transferencia || row.designacao_anterior_id)
         && (record.data !== String(old.data).slice(0, 10) || record.dirigente_publicador_id !== old.dirigente_publicador_id
           || JSON.stringify([...record.territorios].sort((a, b) => a - b)) !== JSON.stringify([...old.territorios].sort((a, b) => a - b)))) {
-        throw fieldError('Esta saída tem transferências. Preserve a data, o dirigente e os territórios para manter o histórico.', 409);
+        throw fieldError('Esta saída tem transferências. Para retirar um território que não foi trabalhado, cancele a designação pendente no Histórico.', 409);
       }
     }
   }
