@@ -52,6 +52,10 @@ export function canAccessRoute(access, pathname, method = 'GET') {
   if (['assistente/confirmar-privilegios', 'assistente/importar-privilegios'].includes(route)) {
     return method === 'POST' && isAllowed(permissions, 'assistente') && isAllowed(permissions, 'privilegios_mecanicos_editar', 'actions');
   }
+  if (route === 'assistente/confirmar-vida-ministerio') {
+    return method === 'POST' && isAllowed(permissions, 'assistente') && isAllowed(permissions, 'designacoes') &&
+      isAllowed(permissions, 'designacoes_salvar', 'actions');
+  }
   if (matches(route, 'get-relatorios')) return ['GET', 'HEAD'].includes(method) && canViewS21;
   if (matches(route, 'relatorios-lote')) return method === 'POST' && canExportS21;
   if (matches(route, 'relatorios/analise')) return ['GET', 'HEAD'].includes(method) && canViewS21 && isAllowed(permissions, 'relatorios');

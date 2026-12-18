@@ -11,6 +11,9 @@ const sugestoesVida = await loadModule('../../app/lib/life-ministry-suggestions.
 const personalizacao = await loadModule('../../app/lib/assistente/personalizacao.js');
 const regras = await loadModule('../../app/lib/assistente/regras.js');
 const regrasMecanicas = await loadModule('../../app/lib/assistente/regras-mecanicas.js');
+const regrasVidaMinisterio = await loadModule('../../app/lib/assistente/regras-vida-ministerio.js');
+const regrasSetoriais = await loadModule('../../app/lib/assistente/regras-setoriais.js');
+const { criarComprovanteVidaMinisterio } = await import('../app/lib/assistente/confirmacao-vida-ministerio.js');
 const calendario = await loadModule('../../app/lib/meeting-calendar.js');
 const mecanica = await loadModule('../../app/lib/mechanical-assignments.js');
 const datas = await loadModule('../../app/lib/date-format.js');
@@ -22,6 +25,15 @@ const loadRoute = (arquivo, dependencias) => carregarRota(arquivo, {
   interpretarRegrasMecanicas: regrasMecanicas.interpretarRegrasMecanicas,
   responderRegrasMecanicas: regrasMecanicas.responderRegrasMecanicas,
   lerRegrasMecanicas: async () => null,
+  interpretarEdicaoRegraVidaMinisterio: regrasVidaMinisterio.interpretarEdicaoRegraVidaMinisterio,
+  interpretarRegrasVidaMinisterio: regrasVidaMinisterio.interpretarRegrasVidaMinisterio,
+  responderRegrasVidaMinisterio: regrasVidaMinisterio.responderRegrasVidaMinisterio,
+  lerRegrasVidaMinisterio: async () => null,
+  interpretarRegrasSetoriais: regrasSetoriais.interpretarRegrasSetoriais,
+  setoresPermitidosParaRegras: regrasSetoriais.setoresPermitidosParaRegras,
+  lerRegrasSetoriais: async () => [],
+  instrucaoDasRegrasSetoriais: async () => '',
+  criarComprovanteVidaMinisterio,
   ...dependencias,
 });
 
@@ -42,7 +54,7 @@ function consultas(dependencias = {}, funcao = 'consultar') {
   const source = readFileSync(new URL('../app/lib/assistente/consultas.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const context = vm.createContext({
-    ...regras, ...regrasMecanicas, ...partesVida, ...sugestoesVida,
+    ...regras, ...regrasMecanicas, ...regrasVidaMinisterio, ...regrasSetoriais, ...partesVida, ...sugestoesVida,
     ...politica, ...calendario, ...mecanica, ...datas, ...controle, dateKey, daysBetween,
     withCalendarState: (meeting, calendario) => ({ ...meeting, ...calendario.cancelamentos?.[meeting.id] }),
     getCalendarContext: async () => ({}),
@@ -51,6 +63,7 @@ function consultas(dependencias = {}, funcao = 'consultar') {
     responseLabels: { sim: 'Confirmada', nao: 'Recusada', sem_resposta: 'Sem resposta' },
     withAssignmentResponses: async (_client, assignments) => assignments,
     lerRegrasMecanicas: async () => null,
+    lerRegrasVidaMinisterio: async () => null,
     ...dependencias,
   });
   vm.runInContext(source + '\nglobalThis.consultar = executarConsultaAssistente; globalThis.regra = executarRegraPessoal;', context);
@@ -559,10 +572,83 @@ test('o painel Minhas regras usa apenas o identificador da sessão e exige permi
   });
   const request = { nextUrl: new URL('https://teste.example/api/admin/assistente?regras=1&responsavelId=999') };
   assert.deepEqual(await (await route.GET(request)).json(), {
-    regras: [{ id: 3, nome: 'Aninha' }], mecanicas: ['Leitor (apenas aos domingos): Beto'],
+    regras: [{ id: 3, nome: 'Aninha' }],
+    mecanicas: ['Leitor (apenas aos domingos): Beto'],
+    vidaMinisterio: [],
+    setoriais: [],
   });
   acesso = basico;
   assert.equal((await route.GET(request)).status, 403);
+});
+
+test('regras dos novos setores acumulam por conta e entram nas recomendações do setor em outra conversa', async () => {
+  const registros = new Map();
+  const executar = consultas({}, 'regra');
+  class Pool {
+    async connect() { return this; }
+    release() {}
+    async query(sql, params) {
+      if (['BEGIN', 'COMMIT', 'ROLLBACK'].includes(sql)) return { rows: [] };
+      if (sql.includes('to_regclass')) return { rows: [{ tabela: true }] };
+      if (sql.startsWith('SELECT setor')) {
+        const [conta, setores] = params;
+        return { rows: setores.filter(setor => registros.has(`${conta}:${setor}`))
+          .map(setor => ({ setor, textos: registros.get(`${conta}:${setor}`) })) };
+      }
+      if (sql.startsWith('INSERT INTO assistente_regras_setoriais')) {
+        const [conta, setor, textos] = params;
+        registros.set(`${conta}:${setor}`, JSON.parse(textos));
+        return { rows: [] };
+      }
+      assert.fail(`Consulta inesperada: ${sql}`);
+    }
+  }
+  let acesso = permissoes;
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: acesso }),
+    executarRegraPessoal: executar,
+    bloquearRegrasDoResponsavel: async (_db, id) => assert.equal(id, 13),
+    salvarInteracao: async () => ({ id: 'nova-conversa' }),
+    instrucaoDasRegrasSetoriais: regrasSetoriais.instrucaoDasRegrasSetoriais,
+    provedoresConfigurados: () => [{ id: 'teste' }],
+    criarStreamTextoProvedor: ({ systemInstruction }) => {
+      assert.match(systemInstruction, /Regras por setor:.*Materiais separados.*Confira o salão/su);
+      assert.doesNotMatch(systemInstruction, /Convide por telefone|Priorize duplas/);
+      return texto('{"acao":"responder"}\nSugestão de limpeza');
+    },
+  });
+  const enviar = async mensagem => (await route.POST(new Request('https://teste.example/api/admin/assistente', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mensagem }),
+  }))).text();
+  await enviar('Adicione uma regra para Discursos Públicos: Convide por telefone.');
+  await enviar('Adicione uma regra para Limpeza Semanal: Materiais separados por sala.');
+  await enviar('Adicione uma regra para Limpeza Semanal: Confira o salão.');
+  await enviar('Adicione uma regra para Serviço de Campo: Priorize duplas.');
+  assert.deepEqual(registros.get('13:limpeza_semanal'), ['Materiais separados por sala.', 'Confira o salão.']);
+  assert.equal(registros.size, 3);
+  assert.match(await enviar('Como você recomenda organizar a limpeza semanal?'), /Sugestão de limpeza/);
+
+  acesso = controle.normalizePermissions({ pages: { assistente: true }, actions: { limpeza_semanal_editar: true } });
+  assert.match(await enviar('Adicione uma regra para Discursos Públicos: Regra sem permissão.'), /não tem permissão/);
+  assert.deepEqual(registros.get('13:discursos_publicos'), ['Convide por telefone.']);
+  assert.equal(await regrasSetoriais.instrucaoDasRegrasSetoriais(new Pool(), 13, acesso, 'Como organizar discursos públicos?', []), '');
+});
+
+test('adicionar regras mecânicas preserva a lista anterior e suas condições', async () => {
+  const primeiro = regrasMecanicas.interpretarRegrasMecanicas('Insira as regras de Privilégios Mecânicos:\nNão repita publicadores em semanas seguidas\nVolantes: João');
+  const segundo = regrasMecanicas.interpretarRegrasMecanicas('Adicione uma regra para Privilégios Mecânicos: Volantes: Pedro');
+  assert.ok(primeiro.linhas.every(linha => linha.regra));
+  assert.ok(segundo.linhas.every(linha => linha.regra));
+  const resolverId = nome => ({ João: 1, Pedro: 2 })[nome];
+  const anterior = regrasMecanicas.compilarRegrasMecanicas(primeiro.linhas, resolverId);
+  const atual = regrasMecanicas.compilarRegrasMecanicas(segundo.linhas, resolverId, anterior);
+  assert.equal(atual.intervalo, true);
+  assert.deepEqual(atual.listas.volante.ids, ['1', '2']);
+  assert.deepEqual(anterior.listas.volante.ids, ['1']);
+  assert.equal(atual.textos.length, 3);
+  assert.equal(regrasMecanicas.interpretarRegrasMecanicas('Substitua as regras de Privilégios Mecânicos: Volantes: Pedro').substituir, true);
 });
 
 test('o chat salva o bloco de regras mecânicas sem provedor e pede esclarecimento antes de gravar nomes ambíguos', async () => {

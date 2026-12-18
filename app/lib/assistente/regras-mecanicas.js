@@ -85,7 +85,8 @@ export function interpretarRegrasMecanicas(pergunta) {
     /\s+(?:[-*•]\s+)?(?=(?:N[aã]o (?:repit[ae]|inclu(?:a|ir))\b|O irm[aã]o\s+["“]|(?:Leitor|Anci[aã]o de Apoio|Indicadores?|Volantes?)\s*(?:\([^):\r\n]+\)\s*)?(?:exclusivos? apenas nesse privil[eé]gio\s*)?:))/iu,
   )).map(limpar).filter(Boolean).map(texto => ({ texto, regra: interpretarLinha(texto) }));
   if (!temTitulo && (linhas.length < 2 || !linhas[0].regra || !linhas.some(linha => linha.regra?.tipo === 'lista'))) return null;
-  return { operacao: 'regras-mecanicas', linhas };
+  const substituir = temTitulo && /\bsubstitua\b/iu.test(limpo.match(titulo)?.[0] || '');
+  return { operacao: 'regras-mecanicas', linhas, ...(substituir && { substituir: true }) };
 }
 
 export function responderRegrasMecanicas(pergunta, pendente) {
@@ -104,18 +105,25 @@ export function responderRegrasMecanicas(pergunta, pendente) {
   return { ...pendente, resposta, aceitarUnicos: Boolean(afirmacao && (!texto || resposta)) };
 }
 
-export function compilarRegrasMecanicas(linhas, resolverId) {
-  const politica = { textos: [], intervalo: false, listas: {}, exclusivos: {}, bloqueios: {} };
+export function compilarRegrasMecanicas(linhas, resolverId, atual) {
+  const politica = atual ? structuredClone(atual) : { textos: [], intervalo: false, listas: {}, exclusivos: {}, bloqueios: {} };
   const adicionar = (mapa, id, grupos) => { mapa[id] = [...new Set([...(mapa[id] || []), ...grupos])]; };
   for (const { texto, regra } of linhas) {
-    politica.textos.push(texto);
+    if (!politica.textos.some(anterior => normalizar(anterior) === normalizar(texto))) politica.textos.push(texto);
     if (regra.tipo === 'intervalo') {
       politica.intervalo = true;
       continue;
     }
     const ids = [...new Set(regra.nomes.map(nome => String(resolverId(nome))))];
     for (const grupo of regra.grupos) {
-      if (regra.tipo === 'lista') politica.listas[grupo] = { ids, domingo: regra.domingo, sequencial: regra.sequencial };
+      if (regra.tipo === 'lista') {
+        const anterior = politica.listas[grupo];
+        politica.listas[grupo] = {
+          ids: [...new Set([...(anterior?.ids || []), ...ids])],
+          domingo: Boolean(anterior?.domingo || regra.domingo),
+          sequencial: Boolean(anterior?.sequencial || regra.sequencial),
+        };
+      }
       for (const id of ids) {
         if (regra.tipo === 'bloqueio') adicionar(politica.bloqueios, id, [grupo]);
         if (regra.tipo === 'exclusivo' || regra.exclusivos) adicionar(politica.exclusivos, id, [grupo]);

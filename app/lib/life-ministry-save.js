@@ -1,0 +1,55 @@
+import { getPartTitles, matchLifeMinistrySlots } from './life-ministry-parts.js';
+import { lockAssignmentMeeting } from './meeting-calendar-service.js';
+
+export async function gravarAtribuicoesVidaMinisterio(client, vagas) {
+  const porReuniao = new Map();
+  for (const vaga of vagas) {
+    if (!porReuniao.has(vaga.reuniaoId)) porReuniao.set(vaga.reuniaoId, []);
+    porReuniao.get(vaga.reuniaoId).push(vaga);
+  }
+
+  for (const [reuniaoId, itens] of porReuniao) {
+    const meeting = await lockAssignmentMeeting(client, reuniaoId, 'Meio de Semana');
+    const { rows: dadosRows } = await client.query(
+      `SELECT id, dados_json FROM reunioes_dados
+       WHERE data_reuniao = $1 AND (reuniao_id IS NULL OR reuniao_id = $2)
+       ORDER BY (reuniao_id = $2) DESC, id LIMIT 1 FOR UPDATE`,
+      [meeting.data, reuniaoId],
+    );
+    const registro = dadosRows[0];
+    const schedule = registro?.dados_json;
+    if (!schedule) return false;
+
+    const { rows: gravadas } = await client.query(
+      `SELECT d.id, d.data_reuniao, d.nome_parte, p.nome_completo, p.nome_chamado
+       FROM designacoes_reuniao d JOIN publicadores p ON p.id = d.publicador_id
+       WHERE d.data_reuniao = $1 ORDER BY d.id`,
+      [meeting.data],
+    );
+    const externas = new Set((schedule.participantes_externos || []).map(item => item.parte_id));
+    const salvas = matchLifeMinistrySlots(schedule, gravadas);
+    const titulos = getPartTitles(schedule);
+    const slots = { ...(schedule.designacoes_slots || {}) };
+    const semana = schedule.weekDate || 'Semana';
+
+    for (const vaga of itens) {
+      if (externas.has(vaga.slot) || salvas.has(vaga.slot)) return false;
+      const nomeParte = titulos[vaga.slot];
+      if (!nomeParte) return false;
+      const { rows: [saved] } = await client.query(
+        `INSERT INTO designacoes_reuniao (publicador_id, data_reuniao, descricao_semana, nome_parte, reuniao_id)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id`,
+        [vaga.publicadorId, meeting.data, semana, nomeParte, reuniaoId],
+      );
+      slots[saved.id] = vaga.slot;
+    }
+
+    await client.query(
+      `UPDATE reunioes_dados
+       SET dados_json = $1::jsonb, reuniao_id = COALESCE(reuniao_id, $2)
+       WHERE id = $3`,
+      [JSON.stringify({ ...schedule, designacoes_slots: slots }), reuniaoId, registro.id],
+    );
+  }
+  return true;
+}

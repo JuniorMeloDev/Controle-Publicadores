@@ -48,7 +48,7 @@ test('long custom roles and names wrap and paginate within margins', () => {
 
 test('single-meeting editor submits only the selected day and leaves the other day untouched', () => {
   const source = readFileSync(new URL('../app/components/designacoes/MechanicalWeekModal.jsx', import.meta.url), 'utf8');
-  const payload = source.slice(source.indexOf('    function payload()'), source.indexOf('    async function insertAutomatic()'));
+  const payload = source.slice(source.indexOf('    function payload('), source.indexOf('    async function insertAutomatic()'));
   const context = vm.createContext({ meetings: [input.week.meetings[1]], types: input.types, draft: input.assignments, isMechanicalTypeApplicable });
   vm.runInContext(payload + '\nglobalThis.result = payload();', context);
   assert.equal(context.result.length, 1); assert.equal(context.result[0].reuniao_id, 2);

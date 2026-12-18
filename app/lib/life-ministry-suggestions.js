@@ -1,64 +1,217 @@
-import { normalizePartTitle } from './life-ministry-parts.js';
+import { getPartTitles, normalizePartTitle } from './life-ministry-parts.js';
+import { ehJoiasEspirituais, grupoDoSlotVidaMinisterio } from './assistente/regras-vida-ministerio.js';
 
-export function suggestLifeMinistryAssignments({ schedule, publishers, history = [], existing = {}, random = Math.random }) {
-  const assignments = { ...existing };
-  const used = new Set(Object.values(existing).filter(Boolean));
+const anciao = pessoa => pessoa.privilegios?.includes('anciao') === true;
+const servo = pessoa => pessoa.privilegios?.includes('servo_ministerial') === true;
+const irmao = pessoa => pessoa.sexo === 'Masculino';
+const nomeDosCargos = { anciao: 'anciãos', servo_ministerial: 'servos ministeriais' };
+const regrasPorFuncao = {
+  anciaos: { descricao: 'Somente anciãos', aceita: anciao },
+  tesouros: { descricao: 'Anciãos ou servos ministeriais', aceita: pessoa => anciao(pessoa) || servo(pessoa) },
+  oracao: { descricao: 'Irmãos', aceita: irmao },
+  leitura: { descricao: 'Irmãos que não são anciãos nem servos ministeriais', aceita: pessoa => irmao(pessoa) && !anciao(pessoa) && !servo(pessoa) },
+  irmaosSemAnciaos: { descricao: 'Irmãos que não são anciãos', aceita: pessoa => irmao(pessoa) && !anciao(pessoa) },
+  irmas: { descricao: 'Irmãs', aceita: pessoa => pessoa.sexo === 'Feminino' },
+};
+
+function regraDaParte(grupo, slot) {
+  if (['presidente', 'vida', 'estudo_dirigente'].includes(grupo)) return regrasPorFuncao.anciaos;
+  if (grupo === 'estudo_leitor') return regrasPorFuncao.irmaosSemAnciaos;
+  if (grupo === 'ministerio') {
+    if (/^ministerio_\d+_[12]$/.test(slot)) return regrasPorFuncao.irmas;
+    if (/^ministerio_\d+$/.test(slot)) return regrasPorFuncao.irmaosSemAnciaos;
+    return null;
+  }
+  return grupo ? regrasPorFuncao[grupo] : null;
+}
+
+function cargosDaParte(regras, grupo, partTitle) {
+  const cargos = regras?.cargos;
+  if (grupo === 'tesouros' && ehJoiasEspirituais(partTitle)) {
+    return cargos?.joias || cargos?.tesouros;
+  }
+  return cargos?.[grupo];
+}
+
+export function requisitoParaParteVidaMinisterio(slot, partTitle, regras) {
+  const grupo = grupoDoSlotVidaMinisterio(slot, partTitle);
+  const cargos = cargosDaParte(regras, grupo, partTitle);
+  if (!cargos) return regraDaParte(grupo, slot)?.descricao;
+  const requisito = `Somente ${cargos.permitidos.map(cargo => nomeDosCargos[cargo]).join(' ou ')}`;
+  return cargos.preferido ? `${requisito} · preferência por ${nomeDosCargos[cargos.preferido]}` : requisito;
+}
+
+export function isEligibleForLifeMinistrySlot(publisher, slot, partTitle, regras) {
+  const grupo = grupoDoSlotVidaMinisterio(slot, partTitle);
+  const cargos = cargosDaParte(regras, grupo, partTitle);
+  const aceita = cargos && grupo === 'estudo_leitor' ? irmao(publisher) : regraDaParte(grupo, slot)?.aceita(publisher);
+  if (['inativos', 'removidos'].includes(normalizePartTitle(publisher.nome_grupo)) || !aceita) return false;
+  if (cargos && !cargos.permitidos.some(cargo => publisher.privilegios?.includes(cargo))) return false;
+  if (!regras) return true;
+  const id = String(publisher.id);
+  const bloqueios = regras.bloqueios?.[id];
+  const exclusivos = regras.exclusivos?.[id];
+  const lista = grupo && regras.listas?.[grupo];
+  if (bloqueios?.includes('*') || (grupo && bloqueios?.includes(grupo))) return false;
+  if (exclusivos && (!grupo || !exclusivos.includes(grupo))) return false;
+  if (lista && !lista.ids.includes(id)) return false;
+  return true;
+}
+
+function buildLastAssignedMap(history) {
   const lastAssigned = new Map();
   for (const { nome_completo: nome, data_reuniao: data } of history) {
     const time = new Date(data).getTime();
     if (nome && Number.isFinite(time) && time > (lastAssigned.get(nome) || 0)) lastAssigned.set(nome, time);
   }
+  return lastAssigned;
+}
 
+function sequentialOrder(regras, slot, partTitle, history) {
+  const grupo = grupoDoSlotVidaMinisterio(slot, partTitle);
+  const lista = grupo && regras?.listas?.[grupo];
+  if (!lista?.sequencial) return [];
+  let ultimo;
+  let ultimaData = -1;
+  for (const registro of history) {
+    if (registro.origem && registro.origem !== 'vida_ministerio') continue;
+    const time = new Date(registro.data_reuniao).getTime();
+    const id = String(registro.publicador_id || '');
+    if (Number.isFinite(time) && time >= ultimaData && lista.ids.includes(id)) {
+      ultimo = id;
+      ultimaData = time;
+    }
+  }
+  const proximo = lista.ids.indexOf(ultimo) + 1;
+  return [...lista.ids.slice(proximo), ...lista.ids.slice(0, proximo)];
+}
+
+export function rankLifeMinistryCandidates({
+  slot,
+  partTitle,
+  publishers,
+  history = [],
+  existing = {},
+  regras = null,
+  adjacentUsed = null,
+}) {
+  const used = new Set(Object.values(existing).filter(Boolean));
+  const lastAssigned = buildLastAssignedMap(history);
+  const ordem = sequentialOrder(regras, slot, partTitle, history);
+  const preferido = cargosDaParte(regras, grupoDoSlotVidaMinisterio(slot, partTitle), partTitle)?.preferido;
+  const candidates = publishers.filter(p =>
+    isEligibleForLifeMinistrySlot(p, slot, partTitle, regras) &&
+    !used.has(p.nome_completo) &&
+    (!regras?.intervalo || !adjacentUsed?.has(String(p.id)))
+  );
+  candidates.sort((a, b) =>
+    (preferido ? Number(b.privilegios?.includes(preferido) === true) - Number(a.privilegios?.includes(preferido) === true) : 0) ||
+    ordem.indexOf(String(a.id)) - ordem.indexOf(String(b.id)) ||
+    (lastAssigned.get(a.nome_completo) || 0) - (lastAssigned.get(b.nome_completo) || 0) ||
+    a.nome_completo.localeCompare(b.nome_completo, 'pt-BR') || Number(a.id) - Number(b.id)
+  );
+  return candidates.map(p => ({
+    id: p.id,
+    nome: p.nome_chamado?.trim() || p.nome_completo,
+    nome_completo: p.nome_completo,
+    ultima_designacao: lastAssigned.get(p.nome_completo)
+      ? new Date(lastAssigned.get(p.nome_completo)).toISOString().slice(0, 10)
+      : null,
+  }));
+}
+
+export function suggestLifeMinistryAssignments({
+  schedule,
+  publishers,
+  history = [],
+  existing = {},
+  random = Math.random,
+  regras = null,
+  adjacentUsed = null,
+  priorizarPartesRestritas = false,
+}) {
+  const assignments = { ...existing };
+  const used = new Set(Object.values(existing).filter(Boolean));
+  const lastAssigned = buildLastAssignedMap(history);
+  const titulos = getPartTitles(schedule);
   const eligible = publishers.filter(p => !['inativos', 'removidos'].includes(normalizePartTitle(p.nome_grupo)));
-  const elder = p => p.privilegios?.includes('anciao');
-  const servant = p => p.privilegios?.includes('servo_ministerial');
-  const elders = eligible.filter(elder);
-  const eldersAndServants = eligible.filter(p => elder(p) || servant(p));
-  const males = eligible.filter(p => p.sexo === 'Masculino');
-  const females = eligible.filter(p => p.sexo === 'Feminino');
-  const malesNotElder = males.filter(p => !elder(p));
-  const readers = malesNotElder.filter(p => !servant(p));
   const threshold = Date.now() - 14 * 24 * 60 * 60 * 1000;
 
-  function fill(slot, candidates) {
+  function fill(slot) {
     if (assignments[slot]) return;
-    const available = candidates.filter(p => !used.has(p.nome_completo));
-    available.sort((a, b) => (lastAssigned.get(a.nome_completo) || 0) - (lastAssigned.get(b.nome_completo) || 0));
-    // The editor varies the choice among the three least recently assigned candidates.
-    const lessRecent = available.filter(p => (lastAssigned.get(p.nome_completo) || 0) < threshold);
-    const pool = lessRecent.length ? lessRecent : available;
-    const chosen = pool[Math.floor(random() * Math.min(3, pool.length))]?.nome_completo || '';
+    const partTitle = titulos[slot];
+    const ordem = sequentialOrder(regras, slot, partTitle, history);
+    let available = eligible.filter(p =>
+      isEligibleForLifeMinistrySlot(p, slot, partTitle, regras) &&
+      !used.has(p.nome_completo) &&
+      (!regras?.intervalo || !adjacentUsed?.has(String(p.id)))
+    );
+    const preferido = cargosDaParte(regras, grupoDoSlotVidaMinisterio(slot, partTitle), partTitle)?.preferido;
+    if (preferido) {
+      const prioritarios = available.filter(pessoa => pessoa.privilegios?.includes(preferido));
+      if (prioritarios.length) available = prioritarios;
+    }
+    available.sort((a, b) =>
+      ordem.indexOf(String(a.id)) - ordem.indexOf(String(b.id)) ||
+      (lastAssigned.get(a.nome_completo) || 0) - (lastAssigned.get(b.nome_completo) || 0)
+    );
+    let chosen = '';
+    if (ordem.length) {
+      chosen = available[0]?.nome_completo || '';
+    } else {
+      // The editor varies the choice among the three least recently assigned candidates.
+      const lessRecent = available.filter(p => (lastAssigned.get(p.nome_completo) || 0) < threshold);
+      const pool = lessRecent.length ? lessRecent : available;
+      chosen = pool[Math.floor(random() * Math.min(3, pool.length))]?.nome_completo || '';
+    }
     assignments[slot] = chosen;
     if (chosen) used.add(chosen);
   }
 
-  fill('presidente', elders);
+  fill('presidente');
   if (assignments.presidente) {
     for (const slot of ['comentarios_iniciais', 'comentarios_finais', 'cantico_meio']) {
       assignments[slot] ||= assignments.presidente;
     }
   } else delete assignments.presidente;
-  fill('oracao_inicial', males);
-  fill('oracao_final', males);
 
-  schedule.treasures?.forEach((part, index) => {
-    fill(`tesouro_${index}`, normalizePartTitle(part.title).includes('leitura') ? readers : eldersAndServants);
+  function preencherOracoes() {
+    fill('oracao_inicial');
+    fill('oracao_final');
+  }
+  if (priorizarPartesRestritas) {
+    schedule.living?.forEach((part, index) => {
+      const estudo = normalizePartTitle(part.title).includes('estudo biblico');
+      fill(estudo ? `vida_${index}_1` : `vida_${index}`);
+    });
+    if (regras?.cargos?.estudo_leitor) {
+      schedule.living?.forEach((part, index) => {
+        if (normalizePartTitle(part.title).includes('estudo biblico')) fill(`vida_${index}_2`);
+      });
+    }
+    schedule.treasures?.forEach((_, index) => {
+      const slot = `tesouro_${index}`;
+      if (cargosDaParte(regras, grupoDoSlotVidaMinisterio(slot, titulos[slot]), titulos[slot])?.preferido) fill(slot);
+    });
+  } else preencherOracoes();
+
+  schedule.treasures?.forEach((_, index) => {
+    fill(`tesouro_${index}`);
   });
   schedule.ministry?.forEach((part, index) => {
     if (normalizePartTitle(part.title).includes('discurso')) {
-      fill(`ministerio_${index}`, malesNotElder);
+      fill(`ministerio_${index}`);
     } else {
-      fill(`ministerio_${index}_1`, females);
-      fill(`ministerio_${index}_2`, females);
+      fill(`ministerio_${index}_1`);
+      fill(`ministerio_${index}_2`);
     }
   });
   schedule.living?.forEach((part, index) => {
     if (normalizePartTitle(part.title).includes('estudo biblico')) {
-      fill(`vida_${index}_1`, elders);
-      fill(`vida_${index}_2`, malesNotElder);
-    } else {
-      fill(`vida_${index}`, elders);
-    }
+      if (!priorizarPartesRestritas) fill(`vida_${index}_1`);
+      fill(`vida_${index}_2`);
+    } else if (!priorizarPartesRestritas) fill(`vida_${index}`);
   });
+  if (priorizarPartesRestritas) preencherOracoes();
   return assignments;
 }

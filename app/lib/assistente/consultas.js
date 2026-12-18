@@ -11,7 +11,9 @@ import { podeConsultar } from './politica.js';
 import { alterarExclusao, listarExclusoes } from './regras.js';
 import { compilarRegrasMecanicas, lerRegrasMecanicas, renomearTituloRegraMecanica, salvarRegrasMecanicas } from './regras-mecanicas.js';
 import { getPartTitles, isChairmanshipPart, matchLifeMinistrySlots } from '../life-ministry-parts.js';
-import { suggestLifeMinistryAssignments } from '../life-ministry-suggestions.js';
+import { isEligibleForLifeMinistrySlot, rankLifeMinistryCandidates, requisitoParaParteVidaMinisterio, suggestLifeMinistryAssignments } from '../life-ministry-suggestions.js';
+import { compilarRegrasVidaMinisterio, lerRegrasVidaMinisterio, renomearTituloRegraVidaMinisterio, salvarRegrasVidaMinisterio } from './regras-vida-ministerio.js';
+import { guardarRegrasSetoriais, setoresPermitidosParaRegras } from './regras-setoriais.js';
 
 const origem = '\n\n[Ver em Designações](/admin/designacoes)';
 const linkPrivilegios = '\n\n[Abrir Privilégios Mecânicos](/admin/designacoes?aba=privilegios-mecanicos)';
@@ -144,60 +146,275 @@ async function consultarAgenda(client, plano, hoje, permissoes) {
     (itens.length > limiteLinhas ? '\n\nMostrando os primeiros 40 registros. Reduza o período para refinar a consulta.' : '') + link;
 }
 
-async function simularVidaMinisterio(client, plano, hoje, responsavelId) {
-  const inicio = calendarWeekStart(plano.inicio || plano.fim || hoje);
-  const fim = addCalendarDays(inicio, 6);
+function ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) {
+  const porPublicador = {};
+  const recentes = historico.filter(item => item.origem === 'vida_ministerio' && item.publicador_id && !item.reuniao_cancelada &&
+    dateKey(item.data_reuniao) <= hoje && item.nome_parte?.trim() && !isChairmanshipPart(item.nome_parte))
+    .sort((a, b) => dateKey(b.data_reuniao).localeCompare(dateKey(a.data_reuniao)));
+  for (const item of recentes) {
+    const partes = porPublicador[item.publicador_id] ??= [];
+    if (partes.length === 3) continue;
+    const data = dateKey(item.data_reuniao);
+    if (withCalendarState({ data, tipo: 'Meio de Semana' }, calendario).cancelado) continue;
+    partes.push({ data, parte: item.nome_parte.trim() });
+  }
+  return porPublicador;
+}
+
+async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = false, responsavelId } = {}) {
+  const intervalo = plano.inicio && plano.fim && plano.inicio !== plano.fim;
+  const inicio = intervalo ? plano.inicio : calendarWeekStart(plano.inicio || plano.fim || hoje);
+  const fim = intervalo ? plano.fim : addCalendarDays(inicio, 6);
+  const duracao = daysBetween(inicio, fim);
+  if (duracao < 0 || duracao > 365) return 'Informe um período de até 366 dias, com a data inicial antes da final.' + origem;
+  if (fim < hoje) return 'Escolha um período atual ou futuro para sugerir Vida e Ministério.' + origem;
+
   const semana = periodo(inicio, fim);
-  const [reunioes, calendario] = await Promise.all([
+  const [reunioes, calendario, regras] = await Promise.all([
+    client.query(`SELECT r.id, r.data, r.tipo, r.cancelada, r.motivo_cancelamento, d.dados_json
+      FROM reunioes_registro r
+      LEFT JOIN reunioes_dados d ON d.data_reuniao = r.data AND (d.reuniao_id IS NULL OR d.reuniao_id = r.id)
+      WHERE r.tipo = 'Meio de Semana' AND r.data BETWEEN $1::date AND $2::date
+      ORDER BY r.data, r.id ${bloquearReunioes ? 'FOR UPDATE OF r' : ''}`, [inicio, fim]),
+    getCalendarContext(client),
+    lerRegrasVidaMinisterio(client, responsavelId),
+  ]);
+  const estadoReunioes = reunioes.rows.map(reuniao => withCalendarState(reuniao, calendario))
+    .filter(reuniao => reuniao.data >= hoje)
+    .sort((a, b) => a.data.localeCompare(b.data) || a.id - b.id);
+  const ativas = estadoReunioes.filter(reuniao => !reuniao.cancelado);
+  const cancelamentos = cancelamentosDoPeriodo(estadoReunioes, calendario, inicio, fim, hoje);
+  if (!ativas.length) {
+    return `Não encontrei reuniões ativas de Vida e Ministério de ${semana}.` +
+      (cancelamentos.length ? mostrarCancelamentos(cancelamentos) : '') + origem;
+  }
+  const programadas = ativas.filter(({ dados_json: dados }) =>
+    dados && ['treasures', 'ministry', 'living'].some(secao => Array.isArray(dados[secao]) && dados[secao].length));
+  if (!programadas.length) {
+    return `O período de ${semana} ainda está sem programação de Vida e Ministério no sistema. Importe o programa na tela de Designações para gerar a simulação.` + origem;
+  }
+
+  const [publicadores, gravadas, historico, excluidos] = await Promise.all([
+    client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.privilegios, g.nome_grupo
+      FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
+      WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id`),
+    client.query(`SELECT d.id, d.data_reuniao, d.nome_parte, p.id AS publicador_id, p.nome_completo, p.nome_chamado
+      FROM designacoes_reuniao d JOIN publicadores p ON p.id = d.publicador_id
+      WHERE d.data_reuniao = ANY($1::date[]) ORDER BY d.id`, [programadas.map(reuniao => reuniao.data)]),
+    getPublisherAssignments(client, {
+      origem: 'vida_ministerio',
+      includeMeetingStatus: !bloquearReunioes,
+      until: addCalendarDays(calendarWeekStart(fim), regras?.intervalo ? 13 : 6),
+    }),
+    responsavelId ? listarExclusoes(client, responsavelId) : [],
+  ]);
+  const bloqueados = new Set(excluidos.map(pessoa => pessoa.id));
+  const candidatos = publicadores.rows.filter(pessoa => !bloqueados.has(pessoa.id));
+  const porNome = new Map(candidatos.map(pessoa => [pessoa.nome_completo, pessoa]));
+  const simulatedHistory = historico.filter(item => item.origem === 'vida_ministerio');
+  const semanasVida = {};
+  for (const item of simulatedHistory) {
+    const sem = calendarWeekStart(dateKey(item.data_reuniao));
+    (semanasVida[sem] ??= new Set()).add(String(item.publicador_id));
+  }
+
+  const vagas = [];
+  const ocupados = {};
+  const elegiveis = {};
+  const tabelas = programadas.map(reuniao => {
+    const schedule = reuniao.dados_json;
+    const sem = calendarWeekStart(reuniao.data);
+    const gravadasDaReuniao = gravadas.rows.filter(item => dateKey(item.data_reuniao) === reuniao.data);
+    const externas = (schedule.participantes_externos || []).map(item => [item.parte_id, item]);
+    const salvas = new Map([...externas, ...matchLifeMinistrySlots(schedule, gravadasDaReuniao)]);
+    const existing = Object.fromEntries([...salvas].map(([vaga, item]) => [vaga, item.nome_completo]));
+    const adjacentUsed = new Set();
+    if (regras?.intervalo) {
+      for (const dias of [-7, 7]) {
+        for (const id of semanasVida[addCalendarDays(sem, dias)] || []) adjacentUsed.add(id);
+      }
+    }
+    const sugestoes = suggestLifeMinistryAssignments({
+      schedule,
+      publishers: candidatos,
+      history: simulatedHistory,
+      existing,
+      random: () => 0,
+      regras,
+      adjacentUsed,
+      priorizarPartesRestritas: true,
+    });
+    const usadosNaSemana = new Set(gravadasDaReuniao.map(item => String(item.publicador_id)));
+    const entradas = Object.entries(getPartTitles(schedule))
+      .filter(([vaga, titulo]) => (vaga !== 'ajudante' || sugestoes[vaga]) && titulo && !isChairmanshipPart(titulo));
+
+    const linhas = entradas.map(([vaga, titulo]) => {
+      const atual = salvas.get(vaga);
+      const sugeridoNome = sugestoes[vaga];
+      const candidato = sugeridoNome ? porNome.get(sugeridoNome) : null;
+      const pessoaSugerida = candidato && isEligibleForLifeMinistrySlot(candidato, vaga, titulo, regras) ? candidato : null;
+      const papel = /^ministerio_\d+_[12]$/.test(vaga) ? (vaga.endsWith('_1') ? ' · Estudante' : ' · Ajudante')
+        : /^vida_\d+_[12]$/.test(vaga) ? (vaga.endsWith('_1') ? ' · Dirigente' : ' · Leitor') : '';
+      const parte = titulo + papel;
+      const situacao = atual ? 'Já na escala' : pessoaSugerida ? 'Sugestão' : 'Sem candidato';
+      const nomeExibicao = atual ? nomeParaExibir(atual) : pessoaSugerida ? nomeParaExibir(pessoaSugerida) : '—';
+
+      vagas.push({
+        reuniaoId: reuniao.id,
+        data: reuniao.data,
+        slot: vaga,
+        parte,
+        requisito: requisitoParaParteVidaMinisterio(vaga, titulo, regras),
+        publicadorId: atual?.publicador_id ?? pessoaSugerida?.id ?? null,
+        nome: nomeExibicao,
+        situacao,
+      });
+      if (situacao === 'Sugestão') {
+        elegiveis[`${reuniao.id}:${vaga}`] = candidatos
+          .filter(pessoa => isEligibleForLifeMinistrySlot(pessoa, vaga, titulo, regras))
+          .map(pessoa => pessoa.id);
+        simulatedHistory.push({
+          origem: 'vida_ministerio',
+          nome_completo: pessoaSugerida.nome_completo,
+          publicador_id: pessoaSugerida.id,
+          data_reuniao: reuniao.data,
+          nome_parte: titulo,
+        });
+        (semanasVida[sem] ??= new Set()).add(String(pessoaSugerida.id));
+      }
+      return [parte, nomeExibicao, situacao];
+    });
+    ocupados[sem] = [...usadosNaSemana];
+    return `#### Reunião de ${formatDateBR(reuniao.data)}\n\n` + tabela(['Parte ou função', 'Publicador', 'Situação'], linhas);
+  });
+
+  const semPrograma = ativas.filter(reuniao => !programadas.includes(reuniao));
+  const avisoSemPrograma = semPrograma.length
+    ? '\n\nReuniões sem programação importada: ' + semPrograma.map(item => formatDateBR(item.data)).join(', ') + '.'
+    : '';
+  const sugestoes = vagas.filter(vaga => vaga.situacao === 'Sugestão');
+  const texto = `### Prévia de Vida e Ministério\n\n${semana}\n\n` + tabelas.join('\n\n') +
+    mostrarCancelamentos(cancelamentos) + avisoSemPrograma +
+    (sugestoes.length
+      ? '\n\nAs novas sugestões precisam de confirmação para entrar na escala.'
+      : '\n\nNenhuma atribuição nova foi sugerida.') + origem;
+  if (!sugestoes.length) return { texto, previa: null };
+
+  const publicadoresParaEdicao = publicadores.rows.map(pessoa => ({
+    id: pessoa.id,
+    nome: nomeParaExibir(pessoa),
+    sexo: pessoa.sexo,
+    privilegios: pessoa.privilegios || [],
+    excluido: bloqueados.has(pessoa.id),
+  })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id);
+
+  return {
+    texto,
+    previa: { tipo: 'vida_ministerio', inicio, fim, vagas, ...(cancelamentos.length && { cancelamentos }) },
+    edicao: {
+      ocupados,
+      elegiveis,
+      publicadores: publicadoresParaEdicao,
+      ...(!bloquearReunioes && { historicoPorPublicador: ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) }),
+      ...(regras?.intervalo && {
+        semanasVidaMinisterio: Object.fromEntries(Object.entries(semanasVida).map(([sem, ids]) => [sem, [...ids]])),
+      }),
+    },
+  };
+}
+
+async function substitutosVidaMinisterio(client, plano, hoje, responsavelId) {
+  const inicio = plano.inicio || hoje;
+  const fim = plano.fim || (plano.inicio ? plano.inicio : addCalendarDays(inicio, 13));
+  const duracao = daysBetween(inicio, fim);
+  if (duracao < 0 || duracao > 62) return 'Informe um período de até 63 dias para buscar substitutos.' + origem;
+  if (fim < hoje) return 'Escolha uma data atual ou futura para buscar substitutos.' + origem;
+  const termosParte = termosDoNome(plano.privilegio || plano.parte);
+  if (!termosParte.length) return 'Qual parte de Vida e Ministério precisa de um substituto?' + origem;
+
+  const [reunioes, calendario, regras] = await Promise.all([
     client.query(`SELECT r.id, r.data, r.tipo, r.cancelada, r.motivo_cancelamento, d.dados_json
       FROM reunioes_registro r
       LEFT JOIN reunioes_dados d ON d.data_reuniao = r.data AND (d.reuniao_id IS NULL OR d.reuniao_id = r.id)
       WHERE r.tipo = 'Meio de Semana' AND r.data BETWEEN $1::date AND $2::date
       ORDER BY r.data, r.id`, [inicio, fim]),
     getCalendarContext(client),
+    lerRegrasVidaMinisterio(client, responsavelId),
   ]);
-  const ativas = reunioes.rows.map(reuniao => withCalendarState(reuniao, calendario)).filter(reuniao => !reuniao.cancelado);
-  if (!ativas.length) return `Não encontrei uma reunião ativa de Vida e Ministério de ${semana}.` + origem;
-  const programadas = ativas.filter(({ dados_json: dados }) =>
-    dados && ['treasures', 'ministry', 'living'].some(secao => Array.isArray(dados[secao]) && dados[secao].length));
-  if (!programadas.length) return `A semana de ${semana} ainda está sem programação de Vida e Ministério no sistema. Importe o programa na tela de Designações para gerar a simulação.` + origem;
+  const programadas = reunioes.rows
+    .map(reuniao => withCalendarState(reuniao, calendario))
+    .filter(reuniao => !reuniao.cancelado && reuniao.data >= hoje && reuniao.dados_json);
+  if (!programadas.length) {
+    return `Não encontrei reuniões de Vida e Ministério com programação importada entre ${periodo(inicio, fim)}.` + origem;
+  }
 
   const [publicadores, gravadas, historico, excluidos] = await Promise.all([
     client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.privilegios, g.nome_grupo
       FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
       WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id`),
-    client.query(`SELECT d.id, d.data_reuniao, d.nome_parte, p.nome_completo, p.nome_chamado
+    client.query(`SELECT d.id, d.data_reuniao, d.nome_parte, p.id AS publicador_id, p.nome_completo, p.nome_chamado
       FROM designacoes_reuniao d JOIN publicadores p ON p.id = d.publicador_id
       WHERE d.data_reuniao = ANY($1::date[]) ORDER BY d.id`, [programadas.map(reuniao => reuniao.data)]),
-    getPublisherAssignments(client, { origem: 'vida_ministerio', until: addCalendarDays(inicio, -1) }),
+    getPublisherAssignments(client, {
+      origem: 'vida_ministerio',
+      until: addCalendarDays(calendarWeekStart(fim), regras?.intervalo ? 13 : 6),
+    }),
     responsavelId ? listarExclusoes(client, responsavelId) : [],
   ]);
   const bloqueados = new Set(excluidos.map(pessoa => pessoa.id));
-  const candidatos = publicadores.rows.filter(pessoa => !bloqueados.has(pessoa.id));
-  const nomes = new Map(candidatos.map(pessoa => [pessoa.nome_completo, nomeParaExibir(pessoa)]));
-  const history = historico.filter(item => item.origem === 'vida_ministerio');
-  const tabelas = programadas.map(reuniao => {
+  const candidatosDisponiveis = publicadores.rows.filter(pessoa => !bloqueados.has(pessoa.id));
+  const termosPessoa = termosDoNome(plano.pessoa);
+
+  let vagas = [];
+  for (const reuniao of programadas) {
     const schedule = reuniao.dados_json;
+    const gravadasDaReuniao = gravadas.rows.filter(item => dateKey(item.data_reuniao) === reuniao.data);
     const externas = (schedule.participantes_externos || []).map(item => [item.parte_id, item]);
-    const salvas = new Map([...externas, ...matchLifeMinistrySlots(schedule,
-      gravadas.rows.filter(item => dateKey(item.data_reuniao) === reuniao.data))]);
-    const existing = Object.fromEntries([...salvas].map(([vaga, item]) => [vaga, item.nome_completo]));
-    const sugestoes = suggestLifeMinistryAssignments({ schedule, publishers: candidatos, history, existing, random: () => 0 });
-    const linhas = Object.entries(getPartTitles(schedule))
-      .filter(([vaga, titulo]) => vaga !== 'ajudante' || sugestoes[vaga])
-      .filter(([, titulo]) => titulo && !isChairmanshipPart(titulo))
-      .map(([vaga, titulo]) => {
-        const atual = salvas.get(vaga);
-        const sugerido = sugestoes[vaga];
-        const papel = /^ministerio_\d+_[12]$/.test(vaga) ? (vaga.endsWith('_1') ? ' · Estudante' : ' · Ajudante')
-          : /^vida_\d+_[12]$/.test(vaga) ? (vaga.endsWith('_1') ? ' · Dirigente' : ' · Leitor') : '';
-        return [titulo + papel, atual ? nomeParaExibir(atual) : nomes.get(sugerido) || '—',
-          atual ? 'Já na escala' : sugerido ? 'Sugestão' : 'Sem candidato'];
-      });
-    return `#### Reunião de ${formatDateBR(reuniao.data)}\n\n` + tabela(['Parte ou função', 'Publicador', 'Situação'], linhas);
-  });
-  return `### Simulação de Vida e Ministério\n\n${semana}\n\n` + tabelas.join('\n\n') +
-    '\n\nConfira a disponibilidade dos publicadores antes de preencher a escala.' + origem;
+    const salvas = new Map([...externas, ...matchLifeMinistrySlots(schedule, gravadasDaReuniao)]);
+    for (const [slot, titulo] of Object.entries(getPartTitles(schedule))) {
+      if (!titulo || isChairmanshipPart(titulo) || slot === 'ajudante') continue;
+      const papel = /^ministerio_\d+_[12]$/.test(slot) ? (slot.endsWith('_1') ? 'estudante' : 'ajudante')
+        : /^vida_\d+_[12]$/.test(slot) ? (slot.endsWith('_1') ? 'dirigente' : 'leitor') : '';
+      const rotulo = papel ? `${titulo} · ${papel}` : titulo;
+      if (!incluiTermos(rotulo, termosParte)) continue;
+      const atual = salvas.get(slot);
+      if (termosPessoa.length && (!atual || !incluiTermos(`${atual.nome_completo} ${atual.nome_chamado || ''}`, termosPessoa))) continue;
+      vagas.push({ reuniao, schedule, salvas, slot, titulo, rotulo, atual });
+    }
+  }
+
+  if (!vagas.length) return 'Não encontrei essa parte de Vida e Ministério para o período informado.' + origem;
+  if (vagas.length > 1) {
+    return 'Encontrei mais de uma opção. Informe a data da reunião e o nome exato da parte.\n\n' +
+      tabela(['Data', 'Parte'], vagas.slice(0, 12).map(item => [formatDateBR(item.reuniao.data), item.rotulo])) + origem;
+  }
+
+  const { reuniao, salvas, slot, titulo, rotulo } = vagas[0];
+  const existing = Object.fromEntries([...salvas].map(([chave, item]) => [chave, item.nome_completo]));
+  const sem = calendarWeekStart(reuniao.data);
+  const adjacentUsed = new Set();
+  if (regras?.intervalo) {
+    for (const item of historico) {
+      if (item.origem !== 'vida_ministerio') continue;
+      const itemSem = calendarWeekStart(dateKey(item.data_reuniao));
+      if (itemSem === addCalendarDays(sem, -7) || itemSem === addCalendarDays(sem, 7)) adjacentUsed.add(String(item.publicador_id));
+    }
+  }
+  const candidatos = rankLifeMinistryCandidates({
+    slot,
+    partTitle: titulo,
+    publishers: candidatosDisponiveis,
+    history: historico.filter(item => item.origem === 'vida_ministerio' && dateKey(item.data_reuniao) < reuniao.data),
+    existing,
+    regras,
+    adjacentUsed,
+  }).slice(0, 5);
+  const cabecalho = `### Substitutos para ${textoSeguro(rotulo)}\n\n${formatDateBR(reuniao.data)}`;
+  if (!candidatos.length) return cabecalho + '\n\nNão encontrei candidatos disponíveis para essa parte com as regras da escala.' + origem;
+  return cabecalho + '\n\n' +
+    tabela(['Ordem', 'Candidato', 'Última designação registrada'], candidatos.map((item, indice) =>
+      [indice + 1, item.nome, item.ultima_designacao ? formatDateBR(item.ultima_designacao) : 'Sem registro anterior'])) +
+    '\n\nConfira a disponibilidade antes de alterar a escala.' + origem;
 }
 
 function cancelamentosDoPeriodo(reunioes, calendario, inicio, fim, hoje) {
@@ -391,11 +608,18 @@ async function consultarPrivilegiosDaPessoa(client, plano, inicio, fim, link) {
 }
 
 export async function executarConsultaAssistente(client, permissoes, plano, hoje, opcoes = {}) {
+  if (plano.acao === 'substitutos' && plano.categoria === 'vida_ministerio') {
+    if (!podeConsultar(permissoes, 'vida_ministerio')) {
+      return { texto: 'Sua conta não tem permissão para essa consulta. A liberação é feita em Gestão de Acessos.', acao: null };
+    }
+    return { texto: await substitutosVidaMinisterio(client, plano, hoje, opcoes.responsavelId), acao: 'vida_ministerio' };
+  }
   if (!podeConsultar(permissoes, plano.acao)) {
     return { texto: 'Sua conta não tem permissão para essa consulta. A liberação é feita em Gestão de Acessos.', acao: null };
   }
   if (plano.acao === 'vida_ministerio') {
-    return { texto: await simularVidaMinisterio(client, plano, hoje, opcoes.responsavelId), acao: plano.acao };
+    const resultado = await simularVidaMinisterio(client, plano, hoje, opcoes);
+    return typeof resultado === 'string' ? { texto: resultado, acao: plano.acao } : { ...resultado, acao: plano.acao };
   }
   const resultado = plano.acao === 'confirmacoes' || plano.acao === 'designacoes'
     ? await consultarAgenda(client, plano, hoje, permissoes)
@@ -460,12 +684,106 @@ async function procurarAlvosDeRegra(client, pesquisa) {
   return procurados;
 }
 
+function resolverNomesDoBloco(comando, publicadores, operacao, rotuloVazio) {
+  const { linhas } = comando;
+  if (!linhas.length) {
+    return { resposta: { acao: 'regras', texto: rotuloVazio } };
+  }
+  const invalidas = linhas.filter(linha => !linha.regra);
+  if (invalidas.length) {
+    return {
+      resposta: {
+        acao: 'regras',
+        texto: 'Ainda não salvei o bloco. Reformule estas linhas e envie o bloco novamente:\n\n' +
+          invalidas.map(linha => '- ' + textoSeguro(linha.texto)).join('\n'),
+      },
+    };
+  }
+  const nomes = [...new Set(linhas.flatMap(linha => linha.regra.nomes || []))];
+  const ativos = new Set(publicadores.map(pessoa => pessoa.id));
+  const confirmados = new Map(comando.confirmados || []);
+  if (comando.aceitarUnicos) {
+    for (const alvo of comando.pendentes) {
+      if (alvo.nome !== comando.resposta?.origem && alvo.opcoes.length === 1) confirmados.set(alvo.nome, alvo.opcoes[0].id);
+    }
+  }
+  const exatosPara = nome => publicadores.filter(pessoa =>
+    [pessoa.nome_chamado, pessoa.nome_completo].some(valor => normalizar(valor) === normalizar(nome)));
+  const selecao = comando.resposta && exatosPara(comando.resposta.destino);
+  if (selecao?.length === 1) confirmados.set(comando.resposta.origem, selecao[0].id);
+
+  const encontrados = new Map();
+  const pendentes = [];
+  for (const nome of nomes) {
+    if (ativos.has(confirmados.get(nome))) {
+      encontrados.set(nome, confirmados.get(nome));
+      continue;
+    }
+    const termos = termosDoNome(nome);
+    const corresponde = valor => {
+      const palavras = termosDoNome(valor);
+      return termos.length > 0 && palavras[0] === termos[0] && termos.slice(1).every(termo =>
+        palavras.slice(1).some(palavra => termo.length === 1 ? palavra.startsWith(termo) : palavra === termo));
+    };
+    const exatos = exatosPara(nome);
+    const candidatos = exatos.length ? exatos : publicadores.filter(pessoa =>
+      corresponde(pessoa.nome_chamado) || corresponde(pessoa.nome_completo));
+    if (candidatos.length === 1) {
+      encontrados.set(nome, candidatos[0].id);
+      continue;
+    }
+    const parecidos = candidatos.length ? candidatos : nomesParecidos(nome, publicadores);
+    pendentes.push({
+      nome,
+      opcoes: parecidos.slice(0, 5).map(pessoa =>
+        ({ id: pessoa.id, nome: pessoa.nome_completo, apelido: pessoa.nome_chamado })),
+    });
+  }
+  if (pendentes.length) {
+    const detalhes = pendentes.map(alvo => '- **' + textoSeguro(alvo.nome) + '**' + (alvo.opcoes.length
+      ? ' — você quis dizer ' + alvo.opcoes.map(opcao => textoSeguro(opcao.nome)).join(', ') + '?'
+      : ' — informe o apelido ou nome completo conforme o cadastro.'));
+    const exemplo = pendentes.find(alvo => alvo.opcoes.length !== 1);
+    const instrucoes = [
+      pendentes.some(alvo => alvo.opcoes.length === 1) && 'Responda **Sim** para confirmar os nomes com uma única opção.',
+      exemplo && `Para esclarecer um nome, responda **${textoSeguro(exemplo.nome)} é ${textoSeguro(exemplo.opcoes[0]?.nome || '[nome no cadastro]')}**.`,
+    ].filter(Boolean);
+    const falha = comando.resposta && selecao.length !== 1
+      ? `Não consegui identificar **${textoSeguro(comando.resposta.destino)}** de forma única no cadastro.\n\n` : '';
+    return {
+      resposta: {
+        acao: 'regras',
+        texto: falha + 'O bloco está pendente. Confirme os nomes nesta conversa.\n\n' +
+          detalhes.join('\n') + '\n\n' + instrucoes.join(' '),
+        confirmacao: { operacao, linhas, pendentes, confirmados: [...confirmados], ...(comando.substituir && { substituir: true }) },
+      },
+    };
+  }
+  return { encontrados };
+}
+
 export async function executarRegraPessoal(client, permissoes, responsavelId, comando) {
-  if (!podeConsultar(permissoes, 'regras')) {
-    return { texto: 'Sua conta precisa da permissão Editar Privilégios Mecânicos para gerenciar regras de sugestões.', acao: null };
+  if (comando.operacao === 'orientar-regras-setoriais') {
+    return { texto: 'Envie uma mensagem para cada setor. Comece com “Adicione uma regra para” e o nome do setor.', acao: null };
+  }
+  if (comando.operacao === 'regras-setoriais') {
+    const acao = `regras-setoriais:${comando.setor}`;
+    if (!podeConsultar(permissoes, acao)) return { texto: 'Sua conta não tem permissão para cadastrar regras nesse setor.', acao: null };
+    const setor = setoresPermitidosParaRegras(permissoes).find(item => item.id === comando.setor);
+    if (!comando.textos.length) return { texto: `Escreva a regra de ${setor.nome} após os dois-pontos.`, acao };
+    await guardarRegrasSetoriais(client, responsavelId, setor, comando.textos, comando.substituir);
+    return { texto: `Salvei as regras de **${setor.nome}**. Já estão ativas nas orientações e recomendações do Assistente para esse setor. Confira em **Minhas regras**.`, acao };
+  }
+  const podeGerenciar = podeConsultar(permissoes, 'regras');
+  const somenteSetoriais = comando.operacao === 'listar' && podeConsultar(permissoes, 'regras-setoriais');
+  if (!podeGerenciar && !somenteSetoriais) {
+    return { texto: 'Sua conta precisa da permissão Editar Privilégios Mecânicos ou Salvar Designações para gerenciar regras de sugestões.', acao: null };
   }
 
   if (comando.operacao === 'editar-titulo-regra-mecanica') {
+    if (!isAllowed(permissoes, 'privilegios_mecanicos_editar', 'actions')) {
+      return { texto: 'Sua conta precisa da permissão Editar Privilégios Mecânicos para alterar essas regras.', acao: null };
+    }
     const atual = await lerRegrasMecanicas(client, responsavelId);
     const alteracao = renomearTituloRegraMecanica(atual, comando.de, comando.para);
     if (alteracao.erro) return { acao: 'regras', texto: alteracao.erro };
@@ -473,84 +791,75 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
     return { acao: 'regras', texto: `Atualizei o título para **${textoSeguro(comando.para)}** em Minhas regras. A lista de publicadores foi preservada.` };
   }
 
-  if (comando.operacao === 'regras-mecanicas') {
-    const { linhas } = comando;
-    if (!linhas.length) {
-      return { acao: 'regras', texto: 'Cole o bloco de regras de Privilégios Mecânicos no chat. Ele pode vir em uma ou várias linhas.' };
+  if (comando.operacao === 'editar-titulo-regra-vida-ministerio') {
+    if (!isAllowed(permissoes, 'designacoes_salvar', 'actions')) {
+      return { texto: 'Sua conta precisa da permissão Salvar Designações para alterar regras de Vida e Ministério.', acao: null };
     }
-    const invalidas = linhas.filter(linha => !linha.regra);
-    if (invalidas.length) {
-      return { acao: 'regras', texto: 'Ainda não salvei o bloco. Reformule estas linhas e envie o bloco novamente:\n\n' +
-        invalidas.map(linha => '- ' + textoSeguro(linha.texto)).join('\n') };
-    }
-    const nomes = [...new Set(linhas.flatMap(linha => linha.regra.nomes || []))];
-    const publicadores = await listarPublicadoresMecanicos(client);
-    const ativos = new Set(publicadores.map(pessoa => pessoa.id));
-    const confirmados = new Map(comando.confirmados || []);
-    if (comando.aceitarUnicos) {
-      for (const alvo of comando.pendentes) {
-        if (alvo.nome !== comando.resposta?.origem && alvo.opcoes.length === 1) confirmados.set(alvo.nome, alvo.opcoes[0].id);
-      }
-    }
-    const exatosPara = nome => publicadores.filter(pessoa =>
-      [pessoa.nome_chamado, pessoa.nome_completo].some(valor => normalizar(valor) === normalizar(nome)));
-    const selecao = comando.resposta && exatosPara(comando.resposta.destino);
-    if (selecao?.length === 1) confirmados.set(comando.resposta.origem, selecao[0].id);
+    const atual = await lerRegrasVidaMinisterio(client, responsavelId);
+    const alteracao = renomearTituloRegraVidaMinisterio(atual, comando.de, comando.para);
+    if (alteracao.erro) return { acao: 'regras', texto: alteracao.erro };
+    await salvarRegrasVidaMinisterio(client, responsavelId, alteracao.politica);
+    return { acao: 'regras', texto: `Atualizei o título para **${textoSeguro(comando.para)}** em Minhas regras de Vida e Ministério. A lista de publicadores foi preservada.` };
+  }
 
-    const encontrados = new Map();
-    const pendentes = [];
-    for (const nome of nomes) {
-      if (ativos.has(confirmados.get(nome))) {
-        encontrados.set(nome, confirmados.get(nome));
-        continue;
-      }
-      const termos = termosDoNome(nome);
-      const corresponde = valor => {
-        const palavras = termosDoNome(valor);
-        return termos.length > 0 && palavras[0] === termos[0] && termos.slice(1).every(termo =>
-          palavras.slice(1).some(palavra => termo.length === 1 ? palavra.startsWith(termo) : palavra === termo));
-      };
-      const exatos = exatosPara(nome);
-      const candidatos = exatos.length ? exatos : publicadores.filter(pessoa =>
-        corresponde(pessoa.nome_chamado) || corresponde(pessoa.nome_completo));
-      if (candidatos.length === 1) {
-        encontrados.set(nome, candidatos[0].id);
-        continue;
-      }
-      const parecidos = candidatos.length ? candidatos : nomesParecidos(nome, publicadores);
-      pendentes.push({ nome, opcoes: parecidos.slice(0, 5).map(pessoa =>
-        ({ id: pessoa.id, nome: pessoa.nome_completo, apelido: pessoa.nome_chamado })) });
+  if (comando.operacao === 'regras-mecanicas') {
+    if (!isAllowed(permissoes, 'privilegios_mecanicos_editar', 'actions')) {
+      return { texto: 'Sua conta precisa da permissão Editar Privilégios Mecânicos para gerenciar essas regras.', acao: null };
     }
-    if (pendentes.length) {
-      const detalhes = pendentes.map(alvo => '- **' + textoSeguro(alvo.nome) + '**' + (alvo.opcoes.length
-        ? ' — você quis dizer ' + alvo.opcoes.map(opcao => textoSeguro(opcao.nome)).join(', ') + '?'
-        : ' — informe o apelido ou nome completo conforme o cadastro.'));
-      const exemplo = pendentes.find(alvo => alvo.opcoes.length !== 1);
-      const instrucoes = [
-        pendentes.some(alvo => alvo.opcoes.length === 1) && 'Responda **Sim** para confirmar os nomes com uma única opção.',
-        exemplo && `Para esclarecer um nome, responda **${textoSeguro(exemplo.nome)} é ${textoSeguro(exemplo.opcoes[0]?.nome || '[nome no cadastro]')}**.`,
-      ].filter(Boolean);
-      const falha = comando.resposta && selecao.length !== 1
-        ? `Não consegui identificar **${textoSeguro(comando.resposta.destino)}** de forma única no cadastro.\n\n` : '';
-      return { acao: 'regras', texto: falha + 'O bloco está pendente. Confirme os nomes nesta conversa.\n\n' +
-        detalhes.join('\n') + '\n\n' + instrucoes.join(' '),
-        confirmacao: { operacao: 'regras-mecanicas', linhas, pendentes, confirmados: [...confirmados] } };
+    const publicadores = await listarPublicadoresMecanicos(client);
+    const resolucao = resolverNomesDoBloco(
+      comando,
+      publicadores,
+      'regras-mecanicas',
+      'Cole o bloco de regras de Privilégios Mecânicos no chat. Ele pode vir em uma ou várias linhas.',
+    );
+    if (resolucao.resposta) return resolucao.resposta;
+    const atual = comando.substituir ? null : await lerRegrasMecanicas(client, responsavelId);
+    await salvarRegrasMecanicas(client, responsavelId, compilarRegrasMecanicas(comando.linhas, nome => resolucao.encontrados.get(nome), atual));
+    return { acao: 'regras', texto: `Salvei ${comando.linhas.length} regras de Privilégios Mecânicos na sua conta. Elas ficam ativas para as próximas sugestões e substituições. Confira em **Minhas regras**.` };
+  }
+
+  if (comando.operacao === 'regras-vida-ministerio') {
+    if (!isAllowed(permissoes, 'designacoes_salvar', 'actions')) {
+      return { texto: 'Sua conta precisa da permissão Salvar Designações para gerenciar regras de Vida e Ministério.', acao: null };
     }
-    await salvarRegrasMecanicas(client, responsavelId, compilarRegrasMecanicas(linhas, nome => encontrados.get(nome)));
-    return { acao: 'regras', texto: `Salvei ${linhas.length} regras de Privilégios Mecânicos na sua conta. Você pode conferi-las em **Minhas regras**. Vou aplicá-las nas próximas sugestões e substituições.\n\nPara atualizar esse conjunto, envie o bloco completo revisado.` };
+    const { rows: publicadores } = await client.query(`
+      SELECT p.id, p.nome_completo, p.nome_chamado
+      FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
+      WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id
+    `);
+    const resolucao = resolverNomesDoBloco(
+      comando,
+      publicadores,
+      'regras-vida-ministerio',
+      'Cole o bloco de regras de Vida e Ministério no chat. Ele pode vir em uma ou várias linhas.',
+    );
+    if (resolucao.resposta) return resolucao.resposta;
+    const atual = comando.substituir ? null : await lerRegrasVidaMinisterio(client, responsavelId);
+    const politica = compilarRegrasVidaMinisterio(comando.linhas, nome => resolucao.encontrados.get(nome), atual);
+    if (politica.erro) return { acao: 'regras', texto: politica.erro };
+    await salvarRegrasVidaMinisterio(client, responsavelId, politica);
+    return { acao: 'regras', texto: `Salvei ${comando.linhas.length} regras de Vida e Ministério na sua conta. Elas ficam ativas para as próximas sugestões e substituições. Confira em **Minhas regras**.` };
   }
 
   if (comando.operacao === 'listar') {
-    const [regras, mecanicas] = await Promise.all([
-      listarExclusoes(client, responsavelId), lerRegrasMecanicas(client, responsavelId),
+    const [regras, mecanicas, vidaMinisterio] = await Promise.all([
+      podeGerenciar ? listarExclusoes(client, responsavelId) : [],
+      podeGerenciar ? lerRegrasMecanicas(client, responsavelId) : null,
+      podeGerenciar ? lerRegrasVidaMinisterio(client, responsavelId) : null,
     ]);
     const texto = regras.length
       ? '### Minhas regras de designação\n\n' + regras.map(pessoa => '- Não sugerir **' +
         textoSeguro(nomeParaExibir(pessoa)) + '**.').join('\n') +
         '\n\nPara retirar uma regra, diga “Volte a considerar” seguido do apelido.'
-      : 'Você ainda não tem regras de exclusão. Diga “Não considere [apelido] para nenhuma designação” para salvar uma.';
-    return { texto: texto + (mecanicas?.textos.length ? '\n\n### Privilégios Mecânicos\n\n' +
-      mecanicas.textos.map(linha => '- ' + textoSeguro(linha)).join('\n') : ''), acao: 'regras' };
+      : podeGerenciar ? 'Você ainda não tem regras de exclusão. Diga “Não considere [apelido] para nenhuma designação” para salvar uma.' : '';
+    return {
+      texto: texto +
+        (mecanicas?.textos.length ? '\n\n### Privilégios Mecânicos\n\n' + mecanicas.textos.map(linha => '- ' + textoSeguro(linha)).join('\n') : '') +
+        (vidaMinisterio?.textos.length ? '\n\n### Vida e Ministério\n\n' + vidaMinisterio.textos.map(linha => '- ' + textoSeguro(linha)).join('\n') : '') +
+        (somenteSetoriais ? '\n\nAbra **Minhas regras** para consultar as regras dos outros setores disponíveis na sua conta.' : ''),
+      acao: podeGerenciar ? 'regras' : 'regras-setoriais',
+    };
   }
   if (comando.operacao === 'cancelar') {
     return { texto: 'Certo, deixei essa sugestão de nome de lado.', acao: 'regras' };

@@ -8,6 +8,7 @@ import { lerFormularioComAnexos, prepararAnexos, prepararLeituraAnexos } from '.
 import { criarStreamAnexos } from '../app/lib/assistente/textoProvedor.js';
 import { pedidoDeImportacao } from '../app/lib/assistente/importacao-privilegios.js';
 import { pedidoParaEditarPrivilegios } from '../app/lib/assistente/planejamento.js';
+import { interpretarRegrasSetoriais } from '../app/lib/assistente/regras-setoriais.js';
 
 const id = '00000000-0000-4000-8000-000000000001';
 
@@ -77,7 +78,11 @@ test('envia arquivos sem texto e reutiliza os mesmos anexos em uma pergunta post
     pedidoParaEditarPrivilegios,
     confirmacaoRegraPendente: () => null,
     interpretarEdicaoRegraMecanica: () => null,
+    interpretarEdicaoRegraVidaMinisterio: () => null,
     interpretarRegrasMecanicas: () => null,
+    interpretarRegrasVidaMinisterio: () => null,
+    interpretarRegrasSetoriais,
+    instrucaoDasRegrasSetoriais: async () => '',
     interpretarRegraPessoal: () => null,
     interpretarConfirmacaoRegra: () => null,
     provedoresConfigurados: () => [{ id: 'gemini' }],

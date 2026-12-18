@@ -12,6 +12,7 @@ import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { ajudaAnexos, formatosAnexo, validarAnexos } from '@/app/lib/assistente/anexos';
 import MensagemFormatada from './MensagemFormatada';
 import RevisarPrivilegios from './RevisarPrivilegios';
+import RevisarVidaMinisterio from './RevisarVidaMinisterio';
 import RevisarImportacao from './RevisarImportacao';
 import EditarEscalaPrivilegios from './EditarEscalaPrivilegios';
 
@@ -244,9 +245,9 @@ function Chat({ permissoes, nome }) {
     });
   }
 
-  function confirmarPrivilegios(alteracoes) {
+  function confirmarPrevia(rota, alteracoes) {
     return executar(async signal => {
-      const response = await consultar(api + '/confirmar-privilegios', {
+      const response = await consultar(api + rota, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ comprovante: previa.comprovante, alteracoes }), signal,
       });
@@ -254,7 +255,16 @@ function Chat({ permissoes, nome }) {
       if (signal.aborted) return;
       setPrevia(null);
       setConfirmacao(data.message);
+      window.dispatchEvent(new Event('designacoes-atualizadas'));
     }, error => { throw error; });
+  }
+
+  function confirmarPrivilegios(alteracoes) {
+    return confirmarPrevia('/confirmar-privilegios', alteracoes);
+  }
+
+  function confirmarVidaMinisterio(alteracoes) {
+    return confirmarPrevia('/confirmar-vida-ministerio', alteracoes);
   }
 
   function abrirImportacao() {
@@ -283,8 +293,10 @@ function Chat({ permissoes, nome }) {
   function abrirRegras() {
     return executar(async signal => {
       const response = await consultar(api + '?regras=1', { signal });
-      const { regras, mecanicas } = await response.json();
-      if (!signal.aborted) setRegrasVisiveis({ exclusoes: regras || [], mecanicas: mecanicas || [] });
+      const { regras, mecanicas, vidaMinisterio, setoriais } = await response.json();
+      if (!signal.aborted) {
+        setRegrasVisiveis({ exclusoes: regras || [], mecanicas: mecanicas || [], vidaMinisterio: vidaMinisterio || [], setoriais: setoriais || [] });
+      }
     }, error => setErro(error.message));
   }
 
@@ -297,7 +309,7 @@ function Chat({ permissoes, nome }) {
           <Bot className="size-5 text-purple-700" aria-hidden="true" /> Assistente
         </h1>
         <div className="flex items-center gap-1">
-          {podeConsultar(permissoes, 'regras') && <Button type="button" size="sm" variant="outline"
+          {(podeConsultar(permissoes, 'regras') || podeConsultar(permissoes, 'regras-setoriais')) && <Button type="button" size="sm" variant="outline"
             disabled={ocupado || semAcesso} onClick={abrirRegras}>
             <ListChecks aria-hidden="true" /> Minhas regras
           </Button>}
@@ -438,7 +450,9 @@ function Chat({ permissoes, nome }) {
       </div>
       {paraExcluir && <ConfirmationDialog destructive title="Excluir conversa?" description={paraExcluir.titulo}
         confirmLabel="Excluir" onConfirm={excluirConversa} onCancel={() => setParaExcluir(null)} />}
-      {previa && <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />}
+      {previa && (previa.tipo === 'vida_ministerio'
+        ? <RevisarVidaMinisterio previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarVidaMinisterio} />
+        : <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />)}
       {importacao && <RevisarImportacao previa={importacao} onClose={() => setImportacao(null)} onConfirm={confirmarImportacao} />}
       {edicaoPrivilegios && <EditarEscalaPrivilegios {...edicaoPrivilegios} onClose={() => setEdicaoPrivilegios(null)} />}
       {regrasVisiveis && <Dialog open onOpenChange={aberto => { if (!aberto) setRegrasVisiveis(null); }}>
@@ -447,6 +461,7 @@ function Chat({ permissoes, nome }) {
             <DialogTitle>Minhas regras</DialogTitle>
             <DialogDescription className="text-gray-600">Regras que o Assistente aplica às sugestões da sua conta.</DialogDescription>
           </DialogHeader>
+          {podeConsultar(permissoes, 'regras') && <>
           <div>
             <h3 className="mb-2 text-sm font-semibold">Exclusões de publicadores</h3>
             {regrasVisiveis.exclusoes.length ? <ul className="divide-y divide-gray-200">
@@ -458,8 +473,23 @@ function Chat({ permissoes, nome }) {
             {regrasVisiveis.mecanicas.length ? <ul className="list-disc space-y-1 pl-5 text-sm">
               {regrasVisiveis.mecanicas.map((regra, indice) => <li key={indice}>{regra}</li>)}
             </ul> : <p className="text-sm text-gray-600">Nenhum bloco de regras salvo.</p>}
-            <p className="mt-2 text-sm text-gray-600">Para cadastrar ou atualizar, envie o bloco completo no chat com o título “Insira estas regras para Privilégios Mecânicos”.</p>
+            <p className="mt-2 text-sm text-gray-600">Para acrescentar regras, comece a mensagem com “Adicione uma regra para Privilégios Mecânicos”.</p>
           </div>
+          <div>
+            <h3 className="mb-2 text-sm font-semibold">Vida e Ministério</h3>
+            {regrasVisiveis.vidaMinisterio?.length ? <ul className="list-disc space-y-1 pl-5 text-sm">
+              {regrasVisiveis.vidaMinisterio.map((regra, indice) => <li key={indice}>{regra}</li>)}
+            </ul> : <p className="text-sm text-gray-600">Nenhum bloco de regras salvo.</p>}
+            <p className="mt-2 text-sm text-gray-600">Para acrescentar regras, comece a mensagem com “Adicione uma regra para Vida e Ministério”.</p>
+          </div>
+          </>}
+          {regrasVisiveis.setoriais.map(setor => <div key={setor.id}>
+            <h3 className="mb-2 text-sm font-semibold">{setor.nome}</h3>
+            {setor.textos.length ? <ul className="list-disc space-y-1 pl-5 text-sm">
+              {setor.textos.map(regra => <li key={regra}>{regra}</li>)}
+            </ul> : <p className="text-sm text-gray-600">Nenhuma regra salva.</p>}
+            <p className="mt-2 text-sm text-gray-600">Para acrescentar regras, comece a mensagem com “Adicione uma regra para {setor.nome}”.</p>
+          </div>)}
         </DialogContent>
       </Dialog>}
     </section>

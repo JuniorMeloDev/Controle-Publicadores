@@ -5,7 +5,7 @@ import { meaningfulAssignments } from './alerts.js';
 const normalizeName = expression => `lower(translate(regexp_replace(trim(${expression}), '\\s+', ' ', 'g'),
     'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc'))`;
 
-export async function getPublisherAssignments(client, { publisherId, futureOnly = false, since, until, origem } = {}) {
+export async function getPublisherAssignments(client, { publisherId, futureOnly = false, includeMeetingStatus = false, since, until, origem } = {}) {
     const params = [];
     const filters = [];
     if (publisherId) {
@@ -85,7 +85,12 @@ export async function getPublisherAssignments(client, { publisherId, futureOnly 
                         AND NULLIF(trim(p.nome_chamado), '') IS NOT NULL)
             ) END
         )
-        SELECT a.*, p.nome_completo, p.nome_chamado
+        SELECT a.*, p.nome_completo, p.nome_chamado${includeMeetingStatus ? `, EXISTS (
+            SELECT 1 FROM reunioes_registro r WHERE r.cancelada = TRUE AND (
+                r.id = a.reuniao_id OR (a.reuniao_id IS NULL AND a.origem = 'vida_ministerio'
+                    AND r.data = a.data_reuniao AND r.tipo = 'Meio de Semana')
+            )
+        ) AS reuniao_cancelada` : ''}
         FROM assignments a JOIN publicadores p ON p.id = a.publicador_id
         ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''}
         ORDER BY a.data_reuniao ASC, a.categoria, a.nome_parte, a.id
