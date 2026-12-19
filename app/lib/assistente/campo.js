@@ -17,6 +17,9 @@ const quantidades = { um: 1, dois: 2, tres: 3, quatro: 4, cinco: 5, seis: 6, set
 const horaValida = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
 const assuntoDeCampo = /\b(?:servico de campo|considerac(?:ao|oes) de campo|(?:programacao|agenda|escala|saida)s? de campo)\b/;
 const outroAssuntoDeEscala = /\b(?:privilegios?|vida e ministerio|discursos? publicos?|limpeza(?: semanal)?|reunioes?)\b/;
+const mudancaDeCampo = /\b(?:roteiro|esboco|tema|versiculo|texto biblico|transfer\w*|cancel\w*|alter\w*|troc\w*|edite|editar)\b/;
+const numeroDeTerritorio = /\bterritorio\s+(?:(?:n[º°.]|numero)\s*)?(\d{1,9})\b/;
+const continuacaoDeHistorico = /^(?:e\s+)?(?:(?:a ultima|as (?:(?:3|tres) )?ultimas)(?: (?:datas?|conclusoes?))?(?: (?:do|de|para o) )?(?:territorio\s+\d{1,9})?|(?:(?:o|do)\s+)?(?:territorio\s+)?\d{1,9})(?:\s+(?:por favor|tambem))?[.!?]*$/;
 const verbosDePrevia = 'monte|montar|gere|gerar|planeje|planejar|prepare|preparar|crie|criar|cadastre|cadastrar|agende|agendar|sugira|sugerir|sugestao|simule|simular|previa';
 const pedidoDePrevia = new RegExp(`\\b(?:${verbosDePrevia})\\b`);
 const previaNegada = new RegExp(`\\b(?:nao|sem)\\s+(?:(?:quero|preciso de)\\s+)?(?:${verbosDePrevia})\\b`);
@@ -49,9 +52,44 @@ function periodoDoPedido(texto, hoje) {
     fim: new Date(Date.UTC(ano, numero, 0)).toISOString().slice(0, 10) };
 }
 
+function pedidoDeHistorico(texto, anterior = null) {
+  if (mudancaDeCampo.test(texto)) return null;
+  const numero = numeroDeTerritorio.exec(texto)?.[1];
+  const historico = /\bhistorico\b/.test(texto);
+  const perguntaSobreConclusao = /\b(?:ultima[s]?|quando|em que (?:dia|data)|qual foi a data)\b/.test(texto)
+    && /\b(?:trabalhad[oa]s?|trabalharam|conclu\w*|feit[oa]s?|ultima (?:vez|data))\b/.test(texto);
+  if (/\bterritorio\b/.test(texto) && (historico || perguntaSobreConclusao)) {
+    const variasDatas = /\b(?:ultimas|(?:as )?(?:3|tres) (?:datas|conclusoes))\b/.test(texto);
+    return { acao: 'historico-campo', ...(numero && { numero: Number(numero) }),
+      limite: variasDatas || (historico && !perguntaSobreConclusao) ? 3 : 1 };
+  }
+  if (!continuacaoDeHistorico.test(texto)) return null;
+  const limite = /\bultimas\b/.test(texto) ? 3 : /\bultima\b/.test(texto) ? 1 : anterior?.limite;
+  if (!anterior && !(limite && numero)) return null;
+  const numeroCurto = /^(?:e\s+)?(?:o\s+|do\s+)?(\d{1,9})(?:\s+(?:por favor|tambem))?[.!?]*$/.exec(texto)?.[1];
+  return { acao: 'historico-campo', numero: numero || numeroCurto ? Number(numero || numeroCurto) : anterior?.numero, limite };
+}
+
 export function pedidoDeCampo(pergunta, hoje, mensagens = []) {
   const texto = normalizar(pergunta);
-  if (/\b(?:roteiro|esboco|tema|versiculo|texto biblico|transfer\w*|cancel\w*|histori\w*|alter\w*|troc\w*|edite|editar)\b/.test(texto)) return null;
+  if (mudancaDeCampo.test(texto)) return null;
+  const consultaHistorico = pedidoDeHistorico(texto);
+  if (consultaHistorico) return consultaHistorico;
+  if (continuacaoDeHistorico.test(texto)) {
+    const anterior = mensagens.reduce((consulta, msg) => msg.role === 'user'
+      ? pedidoDeHistorico(normalizar(msg.content), consulta)
+      : consulta, null);
+    if (anterior) return pedidoDeHistorico(texto, anterior);
+  }
+  if (/^(?:e|agora)\s+(?:em|no|na|para)\s+/.test(texto) && !outroAssuntoDeEscala.test(texto)) {
+    const periodo = periodoDoPedido(texto, hoje);
+    if (periodo.inicio) {
+      const indice = mensagens.findLastIndex(msg => msg.role === 'user');
+      const anterior = indice >= 0 && pedidoDeCampo(mensagens[indice].content, hoje, mensagens.slice(0, indice));
+      if (['agenda-campo', 'planejar-campo'].includes(anterior?.acao)) return { ...anterior, ...periodo };
+    }
+  }
+  if (/\bhistorico\b/.test(texto)) return null;
   if (!assuntoDeCampo.test(texto)) {
     if (!/\b(?:programacao|agenda|escala|saidas)\b/.test(texto) || outroAssuntoDeEscala.test(texto)) return null;
     const anterior = mensagens.findLast(msg => {
@@ -68,7 +106,7 @@ export function pedidoDeCampo(pergunta, hoje, mensagens = []) {
   if (!montar && !/\b(?:consulte|consultar|mostre|listar|liste|ver|qual|quais|quem|agenda|programacao)\b/.test(texto)) return null;
   const horario = /\bas\s+(\d{1,2}:\d{2})\b/.exec(texto)?.[1].padStart(5, '0');
   const quantidade = /\b(\d{1,3}|um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez)\s+territorios?\b/.exec(texto)?.[1];
-  const numero = /\bterritorio\s+(?:n[º°.]?\s*)?(\d{1,9})\b/.exec(texto)?.[1];
+  const numero = numeroDeTerritorio.exec(texto)?.[1];
   const periodo = periodoDoPedido(texto, hoje);
   const dirigente = periodo.inicio && periodo.inicio === periodo.fim
     ? /\b(?:dirigente\s+|com\s+)(?!\d|(?:um|dois|tres|quatro|cinco|seis|sete|oito|nove|dez|territorios?)\b)([\p{L}][\p{L} '-]{0,119}?)(?=\s+(?:as\s+\d|e\s+|no\s+|na\s+|em\s+|com\s+)|[,.!?]|$)/u.exec(texto)?.[1].trim()
@@ -131,6 +169,21 @@ function regrasDoPeriodo(pedido, config, dados, inicio) {
 export async function executarPedidoDeCampo(db, permissoes, pedido, publicadorId, hoje) {
   if (!podeConsultar(permissoes, pedido.acao)) return aviso('Sua conta precisa de acesso a Designações e, para preparar a agenda, da permissão de editar Serviço de Campo.');
   const { inicio, fim, acao } = pedido;
+  if (acao === 'historico-campo') {
+    const { numero } = pedido;
+    if (!Number.isInteger(numero) || numero < 1) return aviso('Informe o número do território. Por exemplo, “Quando o território 21 foi trabalhado pela última vez?”.');
+    const { rows: [territorio] } = await db.query(`SELECT t.numero, ARRAY(
+      SELECT DISTINCT d.data_conclusao::text AS data FROM campo_designacoes d
+      WHERE d.territorio_id = t.id AND d.data_conclusao <= $2::date
+      ORDER BY data DESC LIMIT $3
+    ) AS conclusoes FROM campo_territorios t WHERE t.numero = $1`, [numero, hoje, pedido.limite === 3 ? 3 : 1]);
+    if (!territorio) return { acao, texto: `O território ${numero} não foi encontrado no cadastro.` };
+    const datas = territorio.conclusoes.map(data => formatDateBR(data));
+    if (!datas.length) return { acao, texto: `O território ${numero} ainda não tem uma conclusão registrada.` };
+    return { acao, texto: pedido.limite === 3
+      ? `### Conclusões recentes do território ${numero}\n\n- ${datas.join('\n- ')}`
+      : `A última conclusão registrada do **território ${numero}** foi em **${datas[0]}**.` };
+  }
   if (!isCalendarDate(inicio) || !isCalendarDate(fim) || fim < inicio || (Date.parse(fim) - Date.parse(inicio)) / 86400000 > 92) {
     return aviso('Informe uma data ou um mês para a agenda de campo. Por exemplo, “Consulte a agenda de campo do próximo mês”.');
   }

@@ -236,6 +236,7 @@ export async function POST(request) {
         }
         let resposta = '';
         let resultadoConsulta;
+        let pedidoConsultado = campo;
         let entradaNova;
         let previaImportacao;
         let edicaoPrivilegios;
@@ -246,7 +247,7 @@ export async function POST(request) {
         }
         const nome = nomeDeTratamento(perfil.user);
         const mensagens = contexto.mensagens.map(msg => msg.role === 'assistant'
-          ? { ...msg, content: textoDaResposta(msg.content, null, true) }
+          ? { ...msg, content: textoDaResposta(msg.content, perfil.permissions, true) }
           : msg.anexos?.length ? { role: msg.role, content: `${msg.content}\n[Anexos enviados nesta mensagem: ${JSON.stringify(msg.anexos)}]` } : msg);
         if (campo) {
           resultadoConsulta = await executarPedidoDeCampo(pool, perfil.permissions, campo, publicadorId, hoje);
@@ -316,7 +317,10 @@ export async function POST(request) {
             signal.throwIfAborted();
             if (plano) {
               const acesso = await getUserAccess(pool, publicadorId);
-              resultadoConsulta = await executarConsultaAssistente(pool, acesso?.permissions, plano, hoje, { responsavelId: publicadorId });
+              pedidoConsultado = plano;
+              resultadoConsulta = plano.acao.endsWith('-campo')
+                ? await executarPedidoDeCampo(pool, acesso?.permissions, plano, publicadorId, hoje)
+                : await executarConsultaAssistente(pool, acesso?.permissions, plano, hoje, { responsavelId: publicadorId });
             } else {
               resposta += texto;
               enviar({ trecho: texto });
@@ -346,7 +350,7 @@ export async function POST(request) {
         signal.throwIfAborted();
         const previa = resultadoConsulta?.previa;
         let comprovante;
-        if (previa?.tipo === 'campo') comprovante = comprovanteDeCampo(campo, previa, publicadorId);
+        if (previa?.tipo === 'campo') comprovante = comprovanteDeCampo(pedidoConsultado, previa, publicadorId);
         else if (previa?.tipo === 'vida_ministerio') comprovante = criarComprovanteVidaMinisterio(previa, publicadorId);
         else if (previa) comprovante = criarComprovantePrevia(previa, publicadorId);
         if (previaImportacao && !podeConsultar((await getUserAccess(pool, publicadorId))?.permissions, 'privilegios')) {
@@ -354,7 +358,7 @@ export async function POST(request) {
           return;
         }
         const salva = codificarResposta(resposta, resultadoConsulta?.acao ?? (previaImportacao ? 'privilegios' : null),
-          undefined, resultadoConsulta?.periodoPrivilegios);
+          undefined, resultadoConsulta?.periodoPrivilegios, resultadoConsulta?.acao === pedidoConsultado?.acao ? pedidoConsultado : undefined);
         const conversa = await salvarInteracao(pool, publicadorId, id, contexto.versao, pergunta, salva, nomesAnexos, entradaNova);
         if (!conversa) {
           enviar({ erro: 'A conversa mudou em outro dispositivo. Abra o histórico e tente novamente.' });

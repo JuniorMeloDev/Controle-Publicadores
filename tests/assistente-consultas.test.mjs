@@ -916,3 +916,36 @@ test('o chat entrega a prévia de campo para um pedido contextual sem recorrer a
   assert.equal(eventos.at(-1).previa?.tipo, 'campo');
   assert.equal(eventos.at(-1).previa?.comprovante, 'comprovante-campo');
 });
+
+test('a continuação de uma consulta usa seus parâmetros, mantém o resultado protegido e executa a ferramenta do mesmo setor', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const consultaAnterior = { acao: 'historico-campo', numero: 21, limite: 1 };
+  const respostaAnterior = politica.codificarResposta('Conclusão em data protegida', consultaAnterior.acao, undefined, undefined, consultaAnterior);
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao,
+    todayInBrazil: () => hoje,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ mensagens: [{ role: 'user', content: 'Qual a última conclusão do território 21?' },
+      { role: 'assistant', content: respostaAnterior }] }),
+    provedoresConfigurados: () => ['simulado'],
+    criarStreamTextoProvedor: ({ messages }) => {
+      assert.match(messages.at(-2).content, /"acao":"historico-campo","numero":21,"limite":1/);
+      assert.doesNotMatch(messages.at(-2).content, /data protegida/);
+      return texto('{"acao":"historico-campo","numero":29,"limite":1}');
+    },
+    executarPedidoDeCampo: async (_db, _acesso, pedido) => {
+      assert.equal(pedido.numero, 29);
+      return { acao: pedido.acao, texto: 'A última conclusão foi em 05/12/2029.' };
+    },
+    salvarInteracao: async (_db, _autor, _id, _versao, _pergunta, resposta) => {
+      assert.match(politica.textoDaResposta(resposta, permissoes, true), /"numero":29/);
+      assert.doesNotMatch(politica.textoDaResposta(resposta, basico, true), /"numero":29|05\/12\/2029/);
+      return { id };
+    },
+  });
+  const post = await rota.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+    body: JSON.stringify({ conversaId: id, mensagem: 'Pode repetir a consulta, mas para o de número 29?' }) }));
+  const eventos = (await post.text()).trim().split('\n').map(JSON.parse);
+  assert.match(eventos[0].trecho, /05\/12\/2029/);
+});

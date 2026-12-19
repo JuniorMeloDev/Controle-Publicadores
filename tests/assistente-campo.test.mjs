@@ -164,6 +164,60 @@ test('consultar a agenda exige acesso a Designações e confirmar exige permiss�
   assert.equal(canAccessRoute({ permissions: permissoes }, '/api/admin/assistente/confirmar-campo', 'POST'), true);
 });
 
+test('uma pergunta sobre a última vez em que o território foi trabalhado consulta a última conclusão', async () => {
+  const pedido = pedidoDeCampo('qual foi a ultima vez que foi trabalhado o territorio 21', hoje);
+  assert.deepEqual(pedido, { acao: 'historico-campo', numero: 21, limite: 1 });
+  const db = { query: async (sql, params) => {
+    assert.match(sql, /data_conclusao <= \$2::date/);
+    assert.match(sql, /ORDER BY data DESC LIMIT \$3/);
+    assert.deepEqual(params, [21, hoje, 1]);
+    return { rows: [{ numero: 21, conclusoes: ['2026-12-01'] }] };
+  } };
+  const leitura = { pages: { assistente: true, designacoes: true } };
+  const resultado = await executarPedidoDeCampo(db, leitura, pedido, 42, hoje);
+  assert.equal(resultado.acao, 'historico-campo');
+  assert.match(resultado.texto, /território 21.*01\/12\/2026/);
+  const negado = await executarPedidoDeCampo({ query: () => assert.fail('Consulta sem acesso a Designações') },
+    { pages: { assistente: true } }, pedido, 42, hoje);
+  assert.match(negado.texto, /acesso a Designações/);
+});
+
+test('histórico distingue território ausente de território sem conclusões e oferece até três datas', async () => {
+  const pedido = pedidoDeCampo('Mostre as três últimas conclusões do território nº 21.', hoje);
+  assert.deepEqual(pedido, { acao: 'historico-campo', numero: 21, limite: 3 });
+  for (const [rows, esperado] of [
+    [[], /não foi encontrado/],
+    [[{ numero: 21, conclusoes: [] }], /não tem uma conclusão registrada/],
+    [[{ numero: 21, conclusoes: ['2026-12-01', '2026-11-01', '2026-10-01'] }], /01\/12\/2026\n- 01\/11\/2026\n- 01\/10\/2026/],
+  ]) {
+    const db = { query: async (_sql, params) => {
+      assert.deepEqual(params, [21, hoje, 3]);
+      return { rows };
+    } };
+    assert.match((await executarPedidoDeCampo(db, permissoes, pedido, 42, hoje)).texto, esperado);
+  }
+});
+
+test('perguntas curtas mantêm o assunto e mudam apenas o território ou a quantidade de conclusões', () => {
+  const mensagens = [{ role: 'user', content: 'qual foi a ultima vez que foi trabalhado o territorio 21' },
+    { role: 'assistant', content: 'O território 21 ainda não tem uma conclusão registrada.' }];
+  const ultima29 = { acao: 'historico-campo', numero: 29, limite: 1 };
+  assert.deepEqual(pedidoDeCampo('a ultima do territorio 29', hoje, mensagens), ultima29);
+  assert.deepEqual(pedidoDeCampo('e o 29?', hoje, mensagens), ultima29);
+  mensagens.push({ role: 'user', content: 'e o 29?' });
+  assert.deepEqual(pedidoDeCampo('e as três últimas?', hoje, mensagens), { ...ultima29, limite: 3 });
+  mensagens.push({ role: 'user', content: 'Agora monte a escala de privilégios mecânicos.' });
+  assert.equal(pedidoDeCampo('e o 30?', hoje, mensagens), null);
+});
+
+test('uma continuação de período mantém o tipo de agenda ou prévia de campo e seus filtros', () => {
+  const mensagens = [{ role: 'user', content: 'Monte a programação de campo de janeiro de 2027 às 08:30.' }];
+  assert.deepEqual(pedidoDeCampo('e em fevereiro?', hoje, mensagens), {
+    acao: 'planejar-campo', inicio: '2027-02-01', fim: '2027-02-28', horario: '08:30',
+  });
+  assert.equal(pedidoDeCampo('e em março?', hoje, [{ role: 'user', content: 'Consulte Vida e Ministério.' }]), null);
+});
+
 test('consulta com “desse mes” retorna apenas as saídas do mês atual', async () => {
   const pedido = pedidoDeCampo('consulte a agenda de campo desse mes?', hoje);
   assert.deepEqual(pedido, { acao: 'agenda-campo', inicio: '2026-12-01', fim: '2026-12-31' });

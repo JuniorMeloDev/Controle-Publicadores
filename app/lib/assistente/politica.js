@@ -6,7 +6,7 @@ const prefixoConsulta = 'assistente:mensagem:v1\n';
 
 export function podeConsultar(permissoes, acao) {
   if (!isAllowed(permissoes, 'assistente')) return false;
-  if (acao === 'designacoes' || acao === 'vida_ministerio') return isAllowed(permissoes, 'designacoes');
+  if (['designacoes', 'vida_ministerio', 'historico-campo'].includes(acao)) return isAllowed(permissoes, 'designacoes');
   if (acao === 'agenda-campo' || acao === 'planejar-campo') {
     return isAllowed(permissoes, 'designacoes') && (acao === 'agenda-campo' || isAllowed(permissoes, 'servico_campo_editar', 'actions'));
   }
@@ -22,9 +22,9 @@ export function podeConsultar(permissoes, acao) {
   return false;
 }
 
-export function codificarResposta(texto, acao, confirmacao, periodoPrivilegios) {
+export function codificarResposta(texto, acao, confirmacao, periodoPrivilegios, pedido) {
   return acao || texto.startsWith(prefixoConsulta)
-    ? prefixoConsulta + JSON.stringify({ acao, texto, confirmacao, periodoPrivilegios })
+    ? prefixoConsulta + JSON.stringify({ acao, texto, confirmacao, periodoPrivilegios, pedido })
     : texto;
 }
 
@@ -66,10 +66,15 @@ export function confirmacaoRegraPendente(mensagem) {
 
 export function textoDaResposta(content, permissoes, paraModelo = false) {
   if (!content.startsWith(prefixoConsulta)) return content;
-  const { acao, texto } = lerRespostaProtegida(content) || {};
+  const { acao, texto, pedido } = lerRespostaProtegida(content) || {};
   if (typeof texto === 'string') {
     if (acao === null) return texto;
-    if (paraModelo) return 'O aplicativo já apresentou uma consulta. Consulte novamente para obter o dado atualizado.';
+    if (paraModelo) {
+      const contexto = pedido?.acao === acao && podeConsultar(permissoes, acao)
+        ? ` Consulta feita com estes parâmetros: ${JSON.stringify(pedido)}.`
+        : '';
+      return `O aplicativo já apresentou uma consulta. Consulte novamente para obter o dado atualizado.${contexto}`;
+    }
     if (podeConsultar(permissoes, acao)) return texto;
   }
   return 'Resultado oculto porque seu acesso a essa consulta mudou.';

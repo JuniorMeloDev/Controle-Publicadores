@@ -2,6 +2,8 @@
 
 ## Pelo Assistente
 
+Para consultar o histórico de um território, pergunte “Quando o território 21 foi trabalhado pela última vez?” ou “Mostre as três últimas conclusões do território 21”.
+
 Para consultar as saídas salvas, envie “Consulte a agenda de campo deste mês”. Para criar novas saídas, envie “Monte a programação de campo do próximo mês” ou “Cadastre uma consideração de campo na próxima terça com Paulo César às 09:00 e território 20”. Confira as saídas, selecione as que deseja criar e clique em **Salvar na agenda**.
 
 Os horários e dirigentes padrão da sua conta podem ser configurados em uma mensagem no Assistente. O último valor de cada dia ou do intervalo substitui o valor anterior dessa configuração.
