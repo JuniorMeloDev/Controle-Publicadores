@@ -112,7 +112,8 @@ export function rankMechanicalCandidates({ meeting, type, publishers, history, a
     if (regras?.intervalo) ocuparSemanasVizinhas(used, meeting.data, mechanicalPublishersByWeek(history));
     const candidates = publishers.filter(p => isEligibleForMechanicalType(p, type, regras));
     return rankAvailable(candidates, used, lastAssigned, ordemDoRodizio(regras, type, meeting.data, history)).map(p => ({
-        nome: p.nome_chamado?.trim() || p.nome_completo, ultima_designacao: lastAssigned.get(String(p.id)),
+        id: p.id, nome: p.nome_chamado?.trim() || p.nome_completo, nome_completo: p.nome_completo,
+        ultima_designacao: lastAssigned.get(String(p.id)),
     }));
 }
 

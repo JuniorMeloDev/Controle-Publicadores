@@ -10,6 +10,37 @@ const dateFormat = await loadModule('../../app/lib/date-format.js');
 const assignment = { id: 'vida-123', origem: 'vida_ministerio', publicador_id: 7, data_reuniao: '2030-01-10', nome_parte: 'Leitura', nome_completo: 'Pessoa fictícia', descricao_semana: 'Semana', reuniao_id: 8 };
 const version = responses.assignmentVersion(assignment);
 
+test('refusal notifications use the current nickname and resolve only active assignments for the recipient', async () => {
+  const source = readFileSync(new URL('../app/lib/assignment-refusals.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
+  let active = [assignment];
+  const context = vm.createContext({
+    ...responses, refusalRecipientCondition, ensureResponseTables: async () => {},
+    getActiveAssignments: async (_client, options) => {
+      assert.deepEqual({ ...options }, { publisherId: 7, today: '2030-01-10', until: '2030-01-10' });
+      return active;
+    },
+  });
+  vm.runInContext(source + '\nglobalThis.api = { getRefusalNotifications, getRefusedAssignment };', context);
+  const client = { query: async (sql, args) => {
+    assert.match(sql, /n.destinatario_id=\$1 AND r.resposta='nao'/);
+    if (args[0] !== 99) return { rows: [] };
+    if (sql.includes('SELECT n.id')) {
+      assert.match(sql, /trim\(d.nome_chamado\)/);
+      return { rows: [{ id: 42, nome: 'Bia', dados: assignment }] };
+    }
+    assert.equal(args[1], '42');
+    return { rows: [{ versao: version, publicador_id: 7, data: '2030-01-10' }] };
+  } };
+  const result = await context.api.getRefusalNotifications(client, 99, { today: '2030-01-07', versions: [version] });
+  assert.match(result[0].detail, /^Bia — Leitura/);
+  assert.equal(result[0].origemRecusa, 'vida_ministerio');
+  assert.equal(await context.api.getRefusedAssignment(client, 99, '42', '2030-01-07'), assignment);
+  assert.equal(await context.api.getRefusedAssignment(client, 98, '42', '2030-01-07'), null);
+  active = [{ ...assignment, nome_parte: 'Parte alterada' }];
+  assert.equal(await context.api.getRefusedAssignment(client, 99, '42', '2030-01-07'), null);
+});
+
 test('assignment versions invalidate old invitations after date, publisher or part changes', () => {
   for (const change of [{ data_reuniao: '2030-01-11' }, { publicador_id: 9 }, { nome_parte: 'Outro' }, { descricao_semana: 'Outra' }, { reuniao_id: 10 }]) {
     assert.notEqual(responses.assignmentVersion({ ...assignment, ...change }), version);
@@ -131,7 +162,7 @@ function emailModule(dependencies) {
 
 test('confirmation email buttons preserve the chosen answer and include plain-text bearer links', async () => {
   const mailApi = emailModule({ createResponseLink: async () => 'https://example.test/confirmar-designacao#token=fixture' });
-  const content = await mailApi.confirmationEmailContent({}, [{ ...assignment, nome_parte: '<script>fake</script>' }]);
+  const content = await mailApi.confirmationEmailContent({ query: async () => ({ rows: [] }) }, [{ ...assignment, nome_parte: '<script>fake</script>' }]);
   assert.ok(!content.html.includes('resposta=sim'));
   assert.match(content.html, /resposta=nao/);
   assert.ok(!content.html.includes('<script>'));
@@ -139,6 +170,29 @@ test('confirmation email buttons preserve the chosen answer and include plain-te
   assert.match(content.text, /10\/01\/2030/);
   assert.ok(!content.text.includes('2030-01-10'));
   assert.ok(!content.text.includes('continua válida'));
+});
+
+test('assignment email omits refusals and stops asking for replies already recorded during preparation', async () => {
+  const confirmed = { ...assignment, id: 'vida-124', nome_parte: 'Confirmada' };
+  const concurrent = { ...assignment, id: 'vida-125', nome_parte: 'Recusada durante a preparação' };
+  const pending = { ...assignment, id: 'vida-126', nome_parte: 'Pendente' };
+  const invited = [];
+  const saved = new Map([[version, 'nao'], [responses.assignmentVersion(confirmed), 'sim']]);
+  const client = { query: async (_sql, [versions]) => ({
+    rows: versions.filter(value => saved.has(value)).map(versao => ({ versao, resposta: saved.get(versao) })),
+  }) };
+  const mailApi = emailModule({ createResponseLink: async (_client, item) => {
+    invited.push(item.id);
+    if (item.id === concurrent.id) saved.set(item.versao, 'nao');
+    return 'https://example.test/confirmar-designacao#token=fixture';
+  } });
+  const content = await mailApi.confirmationEmailContent(client, [assignment, confirmed, concurrent, pending]);
+  assert.deepEqual(invited, [concurrent.id, pending.id]);
+  assert.deepEqual(Array.from(content.assignments, item => item.id), [confirmed.id, pending.id]);
+  for (const body of [content.html, content.text]) {
+    assert.match(body, /Pendente/);
+    assert.doesNotMatch(body, /Recusada|Confirmada|Leitura/);
+  }
 });
 
 test('SMTP failure leaves refusal email pending for cron and retries recheck current assignments and permission', async () => {

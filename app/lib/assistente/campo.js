@@ -7,7 +7,7 @@ import { generateFieldSchedule } from '../field-planner.js';
 import { readFieldService } from '../field-service-server.js';
 import { extrairPeriodoMensal } from './planejamento.js';
 import { chaveDaRegraDeCampo, lerRegrasSetoriais, setoresComRegras } from './regras-setoriais.js';
-import { podeConsultar } from './politica.js';
+import { consultaNaoPermitida, podeConsultar } from './politica.js';
 
 const setor = setoresComRegras.find(item => item.id === 'servico_campo');
 const audience = 'assistente:confirmar-campo';
@@ -167,7 +167,7 @@ function regrasDoPeriodo(pedido, config, dados, inicio) {
 }
 
 export async function executarPedidoDeCampo(db, permissoes, pedido, publicadorId, hoje) {
-  if (!podeConsultar(permissoes, pedido.acao)) return aviso('Sua conta precisa de acesso a Designações e, para preparar a agenda, da permissão de editar Serviço de Campo.');
+  if (!podeConsultar(permissoes, pedido.acao)) return aviso(consultaNaoPermitida);
   const { inicio, fim, acao } = pedido;
   if (acao === 'historico-campo') {
     const { numero } = pedido;

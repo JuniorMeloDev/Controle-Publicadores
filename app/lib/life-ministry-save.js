@@ -21,10 +21,10 @@ export async function gravarAtribuicoesVidaMinisterio(client, vagas) {
     if (!schedule) return false;
 
     const { rows: gravadas } = await client.query(
-      `SELECT d.id, d.data_reuniao, d.nome_parte, p.nome_completo, p.nome_chamado
+      `SELECT d.id, d.data_reuniao, d.nome_parte, d.descricao_semana, d.publicador_id, p.nome_completo, p.nome_chamado
        FROM designacoes_reuniao d JOIN publicadores p ON p.id = d.publicador_id
-       WHERE d.data_reuniao = $1 ORDER BY d.id`,
-      [meeting.data],
+       WHERE d.data_reuniao = $1 AND (d.reuniao_id IS NULL OR d.reuniao_id = $2) ORDER BY d.id`,
+      [meeting.data, reuniaoId],
     );
     const externas = new Set((schedule.participantes_externos || []).map(item => item.parte_id));
     const salvas = matchLifeMinistrySlots(schedule, gravadas);
@@ -33,13 +33,20 @@ export async function gravarAtribuicoesVidaMinisterio(client, vagas) {
     const semana = schedule.weekDate || 'Semana';
 
     for (const vaga of itens) {
-      if (externas.has(vaga.slot) || salvas.has(vaga.slot)) return false;
-      const nomeParte = titulos[vaga.slot];
+      const atual = salvas.get(vaga.slot);
+      if (externas.has(vaga.slot) || Boolean(atual) !== Boolean(vaga.substituida)) return false;
+      const nomeParte = atual?.nome_parte || titulos[vaga.slot];
       if (!nomeParte) return false;
+      if (atual) {
+        if (`vida-${atual.id}` !== vaga.substituida.id || String(atual.publicador_id) !== String(vaga.substituida.publicador_id)) return false;
+        const removida = await client.query('DELETE FROM designacoes_reuniao WHERE id = $1 AND publicador_id = $2', [atual.id, atual.publicador_id]);
+        if (removida.rowCount !== 1) return false;
+        delete slots[atual.id];
+      }
       const { rows: [saved] } = await client.query(
         `INSERT INTO designacoes_reuniao (publicador_id, data_reuniao, descricao_semana, nome_parte, reuniao_id)
          VALUES ($1, $2, $3, $4, $5) RETURNING id`,
-        [vaga.publicadorId, meeting.data, semana, nomeParte, reuniaoId],
+        [vaga.publicadorId, meeting.data, atual?.descricao_semana ?? semana, nomeParte, reuniaoId],
       );
       slots[saved.id] = vaga.slot;
     }

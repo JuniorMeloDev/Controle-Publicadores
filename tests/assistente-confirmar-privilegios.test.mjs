@@ -10,7 +10,7 @@ const { bloquearRegrasDoResponsavel } = await import('../app/lib/assistente/regr
 const { canAccessRoute } = await import('../app/lib/route-access.js');
 
 const semAcesso = { pages: { assistente: true } };
-const permissoes = { ...semAcesso, actions: { privilegios_mecanicos_editar: true } };
+const permissoes = { pages: { assistente: true, designacoes: true }, actions: { privilegios_mecanicos_editar: true } };
 const previa = {
   inicio: '2030-01-07', fim: '2030-01-13',
   vagas: [
@@ -27,6 +27,7 @@ test('a confirmação exige permissões de Assistente e Privilégios Mecânicos'
   assert.equal(canAccessRoute({ permissions: permissoes }, path, 'POST'), true);
   assert.equal(canAccessRoute({ permissions: permissoes }, path, 'GET'), false);
   assert.equal(canAccessRoute({ permissions: semAcesso }, path, 'POST'), false);
+  assert.equal(canAccessRoute({ permissions: { ...semAcesso, actions: permissoes.actions } }, path, 'POST'), false);
   assert.equal(canAccessRoute({ permissions: { actions: permissoes.actions } }, path, 'POST'), false);
 });
 

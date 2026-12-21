@@ -179,7 +179,7 @@ test('uma pergunta sobre a última vez em que o território foi trabalhado consu
   assert.match(resultado.texto, /território 21.*01\/12\/2026/);
   const negado = await executarPedidoDeCampo({ query: () => assert.fail('Consulta sem acesso a Designações') },
     { pages: { assistente: true } }, pedido, 42, hoje);
-  assert.match(negado.texto, /acesso a Designações/);
+  assert.equal(negado.texto, 'Você não tem permissão para essa consulta');
 });
 
 test('histórico distingue território ausente de território sem conclusões e oferece até três datas', async () => {

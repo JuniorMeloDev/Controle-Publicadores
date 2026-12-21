@@ -110,14 +110,21 @@ test('personal notifications bind identity to queries and preserve persisted rea
     const notificationId = buildNotifications({ assignments, settings: defaults, today })[0].id;
     const client = { query: async (sql, values) => {
         queries.push({ sql, values });
-        if (sql.includes('SELECT notificacao_id')) return { rows: [{ notificacao_id: notificationId }, { notificacao_id: 'campo-saida:1' }] };
+        if (sql.includes('SELECT notificacao_id')) return { rows: [
+            { notificacao_id: notificationId },
+            { notificacao_id: 'campo-saida:1' },
+            { notificacao_id: 'mural:1', excluida_em: today },
+        ] };
         if (sql.includes('SELECT p.id')) { assert.deepEqual([...values], [990001, 'Dezembro', 2030]); return { rows: [] }; }
         return { rows: [] };
     } };
-    const result = await service.getPersonalNotifications(client, 990001, today);
+    const result = await service.getPersonalNotifications(client, 990001, today, {
+        refusals: [{ id: 'mural:1', read: false }],
+    });
     assert.equal(result.length, 4); assert.equal(result.find(n => n.id === notificationId).read, true);
     assert.equal(result.find(n => n.id === 'campo-saida:1').read, true);
     assert.ok(result.every(n => !n.id.includes('990104')));
+    assert.ok(result.every(n => n.id !== 'mural:1'));
     const reportQuery = queries.find(q => q.sql.includes('relatorios_mensais')).sql;
     assert.match(reportQuery, /participou_ministerio = TRUE OR r.horas IS NOT NULL OR r.estudos_biblicos IS NOT NULL/);
 });
@@ -271,6 +278,7 @@ test('cron builds personalized messages using a simulated mail transport only', 
         getAlertSettings: async () => ({ ...defaults, emailEnabled: true }),
         todayInBrazil: () => today, getActiveAssignments: async () => assignments,
         buildEmailReminders, reminderMessage,
+        confirmationEmailContent: async (_client, items) => ({ assignments: items, html: '', text: '' }),
         deliverAbsenceEmails: async () => ({ sent: 0, failed: 0, skipped: 0 }),
         getEmailLogoAttachment: async () => ({ filename: 'logo.png', content: Buffer.from('fixture'), cid: 'congregacao-logo' }),
         emailSender: address => ({ name: 'Praia dos Corais | Controle de Publicadores', address }),
@@ -282,6 +290,43 @@ test('cron builds personalized messages using a simulated mail transport only', 
     assert.equal(outgoing[0].to, 'alfa@example.test');
     assert.match(outgoing[0].html, /Volante/); assert.match(outgoing[0].html, /Parte fictícia/);
     assert.ok(!outgoing[0].html.includes('Pessoa Fictícia Beta'));
+});
+
+test('cron skips an email when every assignment was refused and keeps the other parts in a mixed reminder', async () => {
+    const outgoing = [], queries = [];
+    let refuseAll = true;
+    const client = { release() {}, query: async sql => {
+        queries.push(sql);
+        if (sql.includes('SELECT p.id')) return { rows: publishers };
+        if (sql.includes('RETURNING chave')) return { rows: [{ chave: '990001:2030-01-09:2' }] };
+        return { rows: [] };
+    } };
+    const route = loadRoute('../../app/api/cron/lembretes/route.js', {
+        Pool: class { connect() { return client; } },
+        process: { env: { CRON_SECRET: 'fictitious-test-secret', EMAIL_USER: 'sender@example.test', EMAIL_PASS: 'fictitious-password' } },
+        getAlertSettings: async () => ({ ...defaults, emailEnabled: true }),
+        todayInBrazil: () => today, getActiveAssignments: async () => assignments,
+        buildEmailReminders, reminderMessage, deliverReminders: serviceFixture().deliverReminders,
+        confirmationEmailContent: async (_client, items) => {
+            assert.match(queries.at(-1), /RETURNING chave/);
+            return { assignments: refuseAll ? [] : items.filter(item => item.nome_parte === 'Volante'), html: '', text: '' };
+        },
+        deliverAbsenceEmails: async () => ({ sent: 0, failed: 0, skipped: 0 }),
+        getEmailLogoAttachment: async () => ({}), emailSender: address => address,
+        nodemailer: { createTransport: () => ({ sendMail: async mail => { outgoing.push(mail); return { rejected: [] }; } }) },
+    });
+    const request = { headers: new Headers({ authorization: 'Bearer fictitious-test-secret' }) };
+    const skipped = await route.GET(request);
+    assert.equal(skipped.status, 200);
+    assert.equal(skipped.body.sent, 0);
+    assert.equal(skipped.body.skipped, 1);
+    assert.equal(outgoing.length, 0);
+    assert.match(queries.at(-1), /SET status = 'ignorado'/);
+    refuseAll = false;
+    const sent = await route.GET(request);
+    assert.equal(sent.body.sent, 1);
+    assert.match(outgoing[0].html, /Volante/);
+    assert.doesNotMatch(outgoing[0].html, /Parte fictícia/);
 });
 
 test('email is opted in by default but explicit opt-out blocks scheduled messages and retries', () => {

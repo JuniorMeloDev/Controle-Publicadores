@@ -1,25 +1,56 @@
 import { isAllowed } from '../access-control.js';
 import { isCalendarDate } from '../meeting-calendar.js';
 import { setoresPermitidosParaRegras } from './regras-setoriais.js';
+import { interpretarRegraDeSubstituicao } from './regras-substituicao.js';
 
 const prefixoConsulta = 'assistente:mensagem:v1\n';
+export const consultaNaoPermitida = 'Você não tem permissão para essa consulta';
+
+export function acaoParaSubstituirRecusa(origem) {
+  if (origem === 'vida_ministerio') return 'vida_ministerio';
+  if (origem === 'privilegios_mecanicos') return 'substitutos';
+  return null;
+}
 
 export function podeConsultar(permissoes, acao) {
   if (!isAllowed(permissoes, 'assistente')) return false;
-  if (['designacoes', 'vida_ministerio', 'historico-campo'].includes(acao)) return isAllowed(permissoes, 'designacoes');
-  if (acao === 'agenda-campo' || acao === 'planejar-campo') {
-    return isAllowed(permissoes, 'designacoes') && (acao === 'agenda-campo' || isAllowed(permissoes, 'servico_campo_editar', 'actions'));
+  if (Array.isArray(acao)) {
+    return acao.length > 0 && acao.every(item => typeof item === 'string' && podeConsultar(permissoes, item));
   }
-  if (acao === 'confirmacoes') return isAllowed(permissoes, 'designacoes_confirmacoes', 'actions');
-  if (acao === 'privilegios' || acao === 'substitutos') return isAllowed(permissoes, 'privilegios_mecanicos_editar', 'actions');
-  if (acao === 'regras') {
-    return isAllowed(permissoes, 'privilegios_mecanicos_editar', 'actions') || isAllowed(permissoes, 'designacoes_salvar', 'actions');
+  if (acao === 'dados-publicador') return isAllowed(permissoes, 'publicadores');
+  if (acao === 'cartao-publicador') {
+    return isAllowed(permissoes, 's21_visualizar', 'actions') &&
+      (isAllowed(permissoes, 'publicadores') || isAllowed(permissoes, 'relatorios'));
+  }
+  const designacoes = isAllowed(permissoes, 'designacoes');
+  if (['designacoes', 'vida_ministerio', 'historico-campo'].includes(acao)) return designacoes;
+  if (acao === 'agenda-campo' || acao === 'planejar-campo') {
+    return designacoes && (acao === 'agenda-campo' || isAllowed(permissoes, 'servico_campo_editar', 'actions'));
+  }
+  if (acao === 'confirmacoes') return designacoes && isAllowed(permissoes, 'designacoes_confirmacoes', 'actions');
+  if (acao === 'privilegios' || acao === 'substitutos') return designacoes && isAllowed(permissoes, 'privilegios_mecanicos_editar', 'actions');
+  if (acao === 'regras-substituicao') {
+    return podeConfirmarSubstituicao(permissoes, 'substitutos') || podeConfirmarSubstituicao(permissoes, 'vida_ministerio');
+  }
+  if (['regras', 'regras-mecanicas', 'regras-vida-ministerio', 'regras-exclusoes'].includes(acao)) {
+    const mecanicas = designacoes && isAllowed(permissoes, 'privilegios_mecanicos_editar', 'actions');
+    const vidaMinisterio = designacoes && isAllowed(permissoes, 'designacoes_salvar', 'actions');
+    if (acao === 'regras-mecanicas') return mecanicas;
+    if (acao === 'regras-vida-ministerio') return vidaMinisterio;
+    if (acao === 'regras-exclusoes') return mecanicas || vidaMinisterio;
+    return mecanicas && vidaMinisterio;
   }
   if (acao === 'regras-setoriais') return setoresPermitidosParaRegras(permissoes).length > 0;
   if (typeof acao === 'string' && acao.startsWith('regras-setoriais:')) {
     return setoresPermitidosParaRegras(permissoes).some(setor => acao === `regras-setoriais:${setor.id}`);
   }
   return false;
+}
+
+export function podeConfirmarSubstituicao(permissoes, acao) {
+  if (acao === 'substitutos') return podeConsultar(permissoes, acao);
+  return acao === 'vida_ministerio' && podeConsultar(permissoes, acao) &&
+    isAllowed(permissoes, 'designacoes_salvar', 'actions');
 }
 
 export function codificarResposta(texto, acao, confirmacao, periodoPrivilegios, pedido) {
@@ -52,11 +83,72 @@ function lerRespostaProtegida(content) {
   }
 }
 
+export function ofertaDeSubstituicao(mensagem, permissoes) {
+  if (mensagem?.role !== 'assistant') return null;
+  const resposta = lerRespostaProtegida(mensagem.content);
+  return podeConfirmarSubstituicao(permissoes, resposta?.acao) ? resposta.pedido?.oferta ?? null : null;
+}
+
+export function exibirOfertaDeSubstituicao(oferta) {
+  if (!oferta) return undefined;
+  const { id, nome, excecao, confirmada } = oferta;
+  return { id, nome, excecao, confirmada };
+}
+
+export function marcarSubstituicaoConfirmada(content) {
+  const resposta = lerRespostaProtegida(content);
+  resposta.pedido.oferta.confirmada = true;
+  return prefixoConsulta + JSON.stringify(resposta);
+}
+
+export function normalizarEscolhaSubstituto(texto) {
+  return texto.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function lerPedidoSubstituto(pergunta) {
+  const texto = normalizarEscolhaSubstituto(pergunta);
+  if (/^(?:pode |me )?(?:(?:sugira|sugerir|tente|tentar|busque|buscar)(?: um substituto)? (?:de novo|novamente)|repita(?: a sugestao)?)(?: por favor)?$/u.test(texto)) {
+    return { tipo: 'repetir' };
+  }
+  if (/^(?:(?:me |pode )?(?:sugira|sugerir|mostre|mostrar|liste|listar) )?(?:outr[oa](?:s (?:opcoes|nomes|pessoas)| (?:opcao|nome|pessoa|substituto))?|mais (?:opcoes|nomes))(?: por favor)?$/u.test(texto)) {
+    return { tipo: 'alternativas' };
+  }
+  const nome = /^(?:por favor )?(?:coloque|ponha|escolha|escolhi|prefiro|selecione|selecionei|pode ser|use|troque por|substitua por|vou de) (?:(?:o|a) )?(.+?)(?: por favor)?$/u.exec(texto)?.[1];
+  return nome && nome.length <= 120 ? { tipo: 'escolher', nome } : null;
+}
+
+export function pedidoDeSubstituicaoEmConversa(mensagens, pergunta) {
+  // Conversas anteriores podiam exibir uma lista sem guardar o vínculo com a recusa.
+  for (let i = mensagens.length - 1; i >= 0; i -= 2) {
+    const mensagem = mensagens[i];
+    if (mensagem?.role !== 'assistant') return null;
+    const resposta = lerRespostaProtegida(mensagem.content);
+    const anterior = resposta?.pedido;
+    if (anterior?.recusaId) {
+      const nome = normalizarEscolhaSubstituto(pergunta);
+      const pedido = pergunta === anterior.pergunta ? { tipo: 'repetir' }
+        : lerPedidoSubstituto(pergunta) || (anterior.alternativas?.some(opcao => normalizarEscolhaSubstituto(opcao) === nome)
+          ? { tipo: 'escolher', nome } : null);
+      return pedido && { ...pedido, recusaId: anterior.recusaId,
+        ...(pedido.tipo !== 'repetir' && {
+          candidatosExibidos: anterior.candidatosExibidos ?? [anterior.ultimoCandidatoId ?? anterior.oferta?.publicadorId].filter(Boolean),
+          nomesExibidos: anterior.nomesExibidos ?? (anterior.candidatosExibidos ? [] : anterior.alternativas ?? []),
+          alternativas: anterior.alternativas,
+        }) };
+    }
+    const entrada = mensagens[i - 1];
+    if (entrada?.role === 'user' && (resposta?.acao === 'regras-substituicao' || interpretarRegraDeSubstituicao(entrada.content))) continue;
+    if (!['vida_ministerio', 'substitutos'].includes(resposta?.acao) || !resposta.texto?.startsWith('### Substitutos para ')
+        || entrada?.role !== 'user' || !lerPedidoSubstituto(entrada.content)) return null;
+  }
+  return null;
+}
+
 export function confirmacaoRegraPendente(mensagem) {
   if (mensagem?.role !== 'assistant') return null;
   const resposta = lerRespostaProtegida(mensagem.content);
   const confirmacao = resposta?.confirmacao;
-  if (resposta?.acao !== 'regras') return null;
+  if (!['regras', 'regras-mecanicas', 'regras-vida-ministerio', 'regras-exclusoes'].includes(resposta?.acao)) return null;
   if (['regras-mecanicas', 'regras-vida-ministerio'].includes(confirmacao?.operacao) && Array.isArray(confirmacao.linhas)
     && Array.isArray(confirmacao.pendentes) && confirmacao.pendentes.length) return confirmacao;
   if (!['excluir', 'liberar'].includes(confirmacao?.operacao)

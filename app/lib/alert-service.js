@@ -14,9 +14,16 @@ export async function ensureAlertTables(client) {
         CREATE TABLE IF NOT EXISTS alertas_lidos (
             -- Read state is independent of each user's email preference.
             publicador_id INTEGER REFERENCES publicadores(id) ON DELETE CASCADE,
-            notificacao_id TEXT NOT NULL, lida_em TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            notificacao_id TEXT NOT NULL, lida_em TIMESTAMPTZ NOT NULL DEFAULT NOW(), excluida_em TIMESTAMPTZ,
             PRIMARY KEY (publicador_id, notificacao_id)
         );
+        DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_attribute
+                WHERE attrelid = 'alertas_lidos'::regclass AND attname = 'excluida_em' AND NOT attisdropped)
+            THEN
+                ALTER TABLE alertas_lidos ADD COLUMN IF NOT EXISTS excluida_em TIMESTAMPTZ;
+            END IF;
+        END $$;
         CREATE TABLE IF NOT EXISTS alertas_email_envios (
             chave TEXT PRIMARY KEY, publicador_id INTEGER REFERENCES publicadores(id) ON DELETE CASCADE,
             data_designacao DATE NOT NULL, antecedencia INTEGER NOT NULL,
@@ -83,9 +90,10 @@ export async function getPersonalNotifications(client, publisherId, today, optio
     if (options.includeField !== false) notifications.unshift(...await readFieldNotifications(client, publisherId, today));
     if (options.includeBoard) notifications.unshift(...await readBoardNotifications(client, publisherId));
     notifications.unshift(...(options.refusals || []));
-    const { rows: read } = await client.query('SELECT notificacao_id FROM alertas_lidos WHERE publicador_id = $1', [publisherId]);
-    const readIds = new Set(read.map(row => row.notificacao_id));
-    return notifications.map(n => ({ ...n, read: n.read === true || readIds.has(n.id) }));
+    const { rows: states } = await client.query('SELECT notificacao_id, excluida_em FROM alertas_lidos WHERE publicador_id = $1', [publisherId]);
+    const statesById = new Map(states.map(row => [row.notificacao_id, row]));
+    return notifications.filter(n => !statesById.get(n.id)?.excluida_em)
+        .map(n => ({ ...n, read: n.read === true || statesById.has(n.id) }));
 }
 
 export async function deliverReminders(client, reminders, sendMail) {
@@ -97,16 +105,22 @@ export async function deliverReminders(client, reminders, sendMail) {
             (chave, publicador_id, data_designacao, antecedencia, status)
             VALUES ($1, $2, $3, $4, 'processando')
             ON CONFLICT (chave) DO UPDATE SET status = 'processando', tentativas = alertas_email_envios.tentativas + 1, atualizado_em = NOW()
-            WHERE alertas_email_envios.status = 'falhou' OR
+            WHERE alertas_email_envios.status IN ('falhou', 'ignorado') OR
                 (alertas_email_envios.status = 'processando' AND alertas_email_envios.atualizado_em < NOW() - INTERVAL '15 minutes')
             RETURNING chave`, [reminder.key, reminder.publisherId, reminder.date, reminder.days]);
         if (!claim.rows.length) { totals.skipped++; return; }
+        let result;
         try {
-            const result = await sendMail(reminder);
+            result = await sendMail(reminder);
             if (result?.rejected?.length) throw new Error('Destinatário recusado pelo servidor de e-mail.');
         } catch {
             await client.query("UPDATE alertas_email_envios SET status = 'falhou', atualizado_em = NOW() WHERE chave = $1", [reminder.key]);
             totals.failed++;
+            return;
+        }
+        if (result === false) {
+            await client.query("UPDATE alertas_email_envios SET status = 'ignorado', atualizado_em = NOW() WHERE chave = $1", [reminder.key]);
+            totals.skipped++;
             return;
         }
         // Keep a DB failure after SMTP acceptance distinct from an SMTP rejection.

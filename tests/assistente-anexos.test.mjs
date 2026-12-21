@@ -7,9 +7,11 @@ import { limiteBytesAnexos } from '../app/lib/assistente/anexos.js';
 import { lerFormularioComAnexos, prepararAnexos, prepararLeituraAnexos } from '../app/lib/assistente/lerAnexos.js';
 import { criarStreamAnexos } from '../app/lib/assistente/textoProvedor.js';
 import { pedidoDeImportacao } from '../app/lib/assistente/importacao-privilegios.js';
-import { pedidoParaEditarPrivilegios } from '../app/lib/assistente/planejamento.js';
+import { pedidoDeDadosDoPublicador, pedidoParaEditarPrivilegios } from '../app/lib/assistente/planejamento.js';
 import { interpretarRegrasSetoriais } from '../app/lib/assistente/regras-setoriais.js';
 import { pedidoDeCampo } from '../app/lib/assistente/campo.js';
+import { exibirOfertaDeSubstituicao, ofertaDeSubstituicao, pedidoDeSubstituicaoEmConversa } from '../app/lib/assistente/politica.js';
+import { interpretarRegraDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
 
 const id = '00000000-0000-4000-8000-000000000001';
 
@@ -77,14 +79,19 @@ test('envia arquivos sem texto e reutiliza os mesmos anexos em uma pergunta post
     nomeDeTratamento: () => '',
     pedidoDeImportacao,
     pedidoParaEditarPrivilegios,
+    pedidoDeDadosDoPublicador,
     pedidoDeCampo,
     confirmacaoRegraPendente: () => null,
+    pedidoDeSubstituicaoEmConversa,
+    interpretarRegraDeSubstituicao,
+    exibirOfertaDeSubstituicao,
+    ofertaDeSubstituicao,
     interpretarEdicaoRegraMecanica: () => null,
     interpretarEdicaoRegraVidaMinisterio: () => null,
     interpretarRegrasMecanicas: () => null,
     interpretarRegrasVidaMinisterio: () => null,
     interpretarRegrasSetoriais,
-    instrucaoDasRegrasSetoriais: async () => '',
+    instrucaoDasRegrasSetoriais: async () => ({ acoes: [], instrucao: '' }),
     interpretarRegraPessoal: () => null,
     interpretarConfirmacaoRegra: () => null,
     provedoresConfigurados: () => [{ id: 'gemini' }],

@@ -26,6 +26,16 @@ test('expired session produces an actionable error instead of treating read mark
     }) }), error => error.status === 401 && /sessão expirou/.test(error.message) && /Entre novamente/.test(error.message));
 });
 
+test('the notification client sends deletions with the current session', async () => {
+    await requestNotifications({ ids: ['ficticio-alfa'], remove: true, fetcher: async (url, options) => {
+        assert.equal(url, '/api/admin/notificacoes');
+        assert.equal(options.method, 'DELETE');
+        assert.equal(options.credentials, 'same-origin');
+        assert.deepEqual(JSON.parse(options.body), { ids: ['ficticio-alfa'] });
+        return { ok: true, json: async () => ({ notifications: [], unread: 0 }) };
+    } });
+});
+
 test('mark all read persists across reloads and cannot mark another user notifications', async () => {
     const ledger = new Map();
     let userId = 990001;
@@ -55,6 +65,38 @@ test('mark all read persists across reloads and cannot mark another user notific
     assert.equal((await route.GET({})).body.unread, 2);
     userId = null;
     assert.equal((await route.POST({ json: async () => ({ ids: fixture }) })).status, 401);
+});
+
+test('deleting unread and read notifications persists for their owner only', async () => {
+    const removed = new Set();
+    const queries = [];
+    let userId = 990001;
+    const notices = [{ id: 'unread', read: false }, { id: 'read', read: true }];
+    const route = loadRoute('../../app/api/admin/notificacoes/route.js', {
+        getUserIdFromRequest: () => userId,
+        getBellNotifications: async (_client, owner) => notices.filter(n => !removed.has(`${owner}:${n.id}`)),
+        Pool: class { connect() { return { query: async (sql, [owner, ids]) => {
+            queries.push({ sql, owner, ids: Array.from(ids) });
+            assert.match(sql, /INSERT INTO alertas_lidos \(publicador_id, notificacao_id, excluida_em\)/);
+            for (const id of ids) removed.add(`${owner}:${id}`);
+        }, release() {} }; } },
+    });
+    const del = ids => route.DELETE({ json: async () => ({ ids, publicador_id: 990002 }) });
+    const invalid = await del('unread');
+    assert.equal(invalid.status, 400);
+    const first = await del(['unread', 'foreign']);
+    assert.equal(first.status, 200);
+    assert.equal(first.body.unread, 0);
+    assert.deepEqual(Array.from(first.body.notifications, n => n.id), ['read']);
+    assert.deepEqual(queries.map(({ owner, ids }) => [owner, ids]), [[990001, ['unread']]]);
+    assert.equal((await del(['read'])).body.notifications.length, 0);
+    assert.equal((await route.GET({})).body.notifications.length, 0);
+    assert.equal((await del(['read'])).status, 200);
+    assert.equal(queries.length, 2);
+    userId = 990002;
+    assert.equal((await route.GET({})).body.notifications.length, 2);
+    userId = null;
+    assert.equal((await del(['unread'])).status, 401);
 });
 
 test('middleware authorizes notification and programme POSTs and rejects expired sessions', async () => {

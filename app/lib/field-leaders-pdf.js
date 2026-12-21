@@ -1,4 +1,19 @@
 import { FIELD_MODES, fieldOutingTerritorySummary } from './field-service.js';
+import { calendarWeekStart } from './meeting-calendar.js';
+
+const WEEKDAYS_SHORT = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
+
+function formatDateWithWeekday(isoDate) {
+  const [, month, day] = isoDate.split('-');
+  const weekday = WEEKDAYS_SHORT[new Date(`${isoDate}T12:00:00Z`).getUTCDay()];
+  return `${day}/${month} (${weekday})`;
+}
+
+function formatGroupList(names) {
+  if (!names.length) return '';
+  if (names.length === 1) return names[0];
+  return `${names.slice(0, -1).join(', ')} e ${names.at(-1)}`;
+}
 
 export function fieldLeadersReport(data, year, month) {
   const y = Number(year), m = Number(month);
@@ -20,52 +35,111 @@ export function writeFieldLeadersPdf(doc, data, year, month) {
   const report = fieldLeadersReport(data, year, month);
   const width = doc.internal.pageSize.getWidth(), height = doc.internal.pageSize.getHeight();
   const margin = 16, contentWidth = width - margin * 2;
-  const weights = [26, 24, 22, 52, 53, 38, 50], widths = weights.map(w => w / 265 * contentWidth);
-  const headers = ['DATA', 'DIA', 'HORÁRIO', 'DIRIGENTE', 'LOCAL', 'GRUPOS', 'TERRITÓRIOS'];
-  const purple = [76, 29, 110], ink = [39, 39, 47], muted = [105, 105, 119];
+  const widths = [0.17, 0.24, 0.19, 0.40].map(ratio => ratio * contentWidth);
+  const headers = ['DATA / DIA', 'DIRIGENTE', 'LOCAL', 'TERRITÓRIOS'];
+  const blue = [59, 98, 157], weekBg = [238, 244, 251], ink = [30, 41, 59], muted = [100, 116, 139];
+  const zebra = [248, 250, 252], border = [226, 232, 240], weekBorder = [203, 213, 225];
   const font = (size, bold = false, color = ink) => { doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(size); doc.setTextColor(...color); };
-  doc.setProperties({ title: `Dirigentes do serviço de campo - ${report.label}` });
+  const times = [...new Set(report.rows.map(row => row.time).filter(Boolean))];
+  const groupNames = (data.grupos || []).filter(group => group.ativo !== false).map(group => group.nome).filter(Boolean);
+  const monthUpper = report.label.split(' de ')[0].toUpperCase();
+
+  doc.setProperties({ title: `Dirigentes do Serviço de Campo - ${report.label}` });
+
+  const weeks = [];
+  for (const row of report.rows) {
+    const weekStart = calendarWeekStart(row.date);
+    if (!weeks.length || weeks.at(-1).weekStart !== weekStart) {
+      weeks.push({ weekStart, rows: [row] });
+    } else {
+      weeks.at(-1).rows.push(row);
+    }
+  }
+
   let y;
   function pageHeader() {
-    doc.setFillColor(...purple); doc.rect(0, 0, width, 37, 'F');
-    font(8, true, [220, 200, 239]); doc.text('CONGREGAÇÃO PRAIA DOS CORAIS', margin, 11);
-    font(20, true, [255, 255, 255]); doc.text('Dirigentes do serviço de campo', margin, 23);
-    font(10, false, [238, 227, 246]); doc.text(report.label, margin, 32);
-    y = 45;
-    doc.setFillColor(...purple); doc.rect(margin, y, contentWidth, 9, 'F');
-    font(7.5, true, [255, 255, 255]);
-    let x = margin;
-    headers.forEach((header, i) => { doc.text(header, x + 3, y + 5.8); x += widths[i]; });
-    y += 9;
-  }
-  pageHeader();
-  report.rows.forEach((row, index) => {
-    const values = [row.date.split('-').reverse().join('/'), row.weekday, row.time, row.leader, row.place, row.groups, row.territories];
-    font(8.5);
-    const lines = values.map((value, i) => doc.splitTextToSize(value, widths[i] - 6));
-    const lineCount = Math.max(1, ...lines.map(value => value.length));
-    for (let offset = 0; offset < lineCount;) {
-      if (y + 14 > height - 23) { doc.addPage(); pageHeader(); }
-      const capacity = Math.max(1, Math.floor((height - 23 - y - 8) / 4));
-      const count = Math.min(capacity, lineCount - offset), rowHeight = Math.max(14, count * 4 + 8);
-      doc.setFillColor(...(index % 2 ? [255, 255, 255] : [248, 248, 251])); doc.rect(margin, y, contentWidth, rowHeight, 'F');
-      let x = margin;
-      lines.forEach((value, i) => {
-        font(8.5, i === 3, i === 3 ? row.leaderId ? purple : [157, 104, 24] : ink);
-        const part = value.slice(offset, offset + count);
-        if (part.length) doc.text(part, x + 3, y + 6, { lineHeightFactor: 4 / (8.5 * 0.3528) });
-        x += widths[i];
-      });
-      doc.setDrawColor(229, 229, 236); doc.setLineWidth(0.2); doc.line(margin, y + rowHeight, width - margin, y + rowHeight);
-      y += rowHeight; offset += count;
+    font(15, true, blue);
+    doc.text('CONGREGAÇÃO PRAIA DOS CORAIS', margin, 17);
+    font(9.5, false, muted);
+    doc.text(`Dirigentes do Serviço de Campo · ${report.label}`, margin, 23.5);
+    if (times.length) {
+      font(8.5, true, ink);
+      doc.text(`Horário: ${times.join(', ')}`, width - margin, 16.5, { align: 'right' });
     }
+    if (groupNames.length) {
+      font(8.5, false, blue);
+      doc.text(`Grupos: ${formatGroupList(groupNames)}`, width - margin, 22.5, { align: 'right', maxWidth: contentWidth * 0.48 });
+    }
+    y = 30;
+    doc.setFillColor(...blue);
+    doc.rect(margin, y, contentWidth, 8.5, 'F');
+    font(8, true, [255, 255, 255]);
+    let x = margin;
+    headers.forEach((header, i) => { doc.text(header, x + 3, y + 5.6); x += widths[i]; });
+    y += 8.5;
+  }
+
+  function drawWeekBanner(weekIndex, group) {
+    if (y + 17 > height - 22) { doc.addPage(); pageHeader(); }
+    const firstDay = group.rows[0].date.slice(8, 10);
+    const lastDay = group.rows.at(-1).date.slice(8, 10);
+    const title = `${weekIndex + 1}ª SEMANA — ${firstDay} A ${lastDay} DE ${monthUpper}`;
+    doc.setFillColor(...weekBg);
+    doc.rect(margin, y, contentWidth, 7, 'F');
+    font(8, true, blue);
+    doc.text(title, margin + 3, y + 4.8);
+    doc.setDrawColor(...weekBorder);
+    doc.setLineWidth(0.2);
+    doc.line(margin, y + 7, width - margin, y + 7);
+    y += 7;
+  }
+
+  pageHeader();
+  weeks.forEach((group, weekIndex) => {
+    drawWeekBanner(weekIndex, group);
+    group.rows.forEach((row, index) => {
+      const territories = row.territories.replace(/\n+/g, ' · ');
+      const values = [formatDateWithWeekday(row.date), row.leader, row.place, territories];
+      font(8.5);
+      const lines = values.map((value, i) => doc.splitTextToSize(value, widths[i] - 6));
+      const lineCount = Math.max(1, ...lines.map(value => value.length));
+      for (let offset = 0; offset < lineCount;) {
+        if (y + 10 > height - 22) { doc.addPage(); pageHeader(); }
+        const capacity = Math.max(1, Math.floor((height - 22 - y - 5) / 4));
+        const count = Math.min(capacity, lineCount - offset);
+        const rowHeight = Math.max(10, count * 4 + 5);
+        doc.setFillColor(...(index % 2 ? zebra : [255, 255, 255]));
+        doc.rect(margin, y, contentWidth, rowHeight, 'F');
+        let x = margin;
+        lines.forEach((value, i) => {
+          const bold = i === 0 || i === 1;
+          const color = i === 1 && !row.leaderId ? [157, 104, 24] : ink;
+          font(8.5, bold, color);
+          const part = value.slice(offset, offset + count);
+          if (part.length) doc.text(part, x + 3, y + 5.6, { lineHeightFactor: 4 / (8.5 * 0.3528) });
+          x += widths[i];
+        });
+        doc.setDrawColor(...border);
+        doc.setLineWidth(0.2);
+        doc.line(margin, y + rowHeight, width - margin, y + rowHeight);
+        y += rowHeight;
+        offset += count;
+      }
+    });
   });
-  if (!report.rows.length) { font(10, false, muted); doc.text('Nenhuma saída cadastrada para este mês.', margin + 3, y + 12); }
+
+  if (!report.rows.length) {
+    font(10, false, muted);
+    doc.text('Nenhuma saída cadastrada para este mês.', margin + 3, y + 12);
+  }
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
-    doc.setPage(page); doc.setDrawColor(229, 229, 236); doc.line(margin, height - 17, width - margin, height - 17);
-    font(8, false, muted); doc.text(`Controle de Publicadores | Serviço de Campo | ${report.label}`, margin, height - 11);
-    doc.text(`${page} / ${pages}`, width - margin, height - 11, { align: 'right' });
+    doc.setPage(page);
+    doc.setDrawColor(...border);
+    doc.line(margin, height - 17, width - margin, height - 17);
+    font(8, false, muted);
+    doc.text(`Controle de Publicadores | Serviço de Campo | ${report.label}`, margin, height - 11);
+    doc.text(`Página ${page} de ${pages}`, width - margin, height - 11, { align: 'right' });
   }
   return doc;
 }

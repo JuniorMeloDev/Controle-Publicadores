@@ -59,9 +59,11 @@ export async function GET(request) {
         const reminders = buildEmailReminders({ assignments, publishers, settings, today, retries });
         if (reminders.length) logo ||= await getEmailLogoAttachment();
         const totals = await deliverReminders(client, reminders, async reminder => {
-            reminder.confirmation = await confirmationEmailContent(client, reminder.assignments);
+            const confirmation = await confirmationEmailContent(client, reminder.assignments);
+            if (!confirmation.assignments.length) return false;
             return transporter.sendMail({
-                from: emailSender(process.env.EMAIL_USER), to: reminder.email, ...reminderMessage(reminder), attachments: [logo],
+                from: emailSender(process.env.EMAIL_USER), to: reminder.email,
+                ...reminderMessage({ ...reminder, assignments: confirmation.assignments, confirmation }), attachments: [logo],
             });
         });
         return NextResponse.json({ message: 'Lembretes processados.', ...totals, absence, ...pushResult }, { status: totals.failed || absence.failed || pushFailed ? 503 : 200 });

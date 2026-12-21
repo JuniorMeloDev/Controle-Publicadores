@@ -44,3 +44,30 @@ test('monthly leader report shows territories per group under the common leader'
   assert.equal(report.rows[0].territories, 'Grupo 3: 17\nGrupo 5: A definir');
   assert.equal(report.leaders, 1);
 });
+
+test('portrait PDF groups outings by week with header metadata and inline group territories', () => {
+  const doc = new jsPDF({ orientation: 'portrait', format: 'a4' });
+  const texts = [];
+  const originalText = doc.text.bind(doc);
+  doc.text = (value, x, y, ...args) => {
+    texts.push(Array.isArray(value) ? value.join(' ') : String(value));
+    return originalText(value, x, y, ...args);
+  };
+  writeFieldLeadersPdf(doc, {
+    publicadores: [{ id: 1, nome: 'Paulo Cesar' }],
+    locais: [{ id: 2, nome: 'Zoom' }, { id: 3, nome: 'Salão do Reino' }],
+    grupos: [{ id: 10, nome: 'Opala' }, { id: 11, nome: 'Turquesa' }],
+    territorios: [{ id: 4, numero: 1 }, { id: 5, numero: 18 }],
+    saidas: [
+      { id: 1, data: '2026-12-01', horario: '08:30', dirigente_publicador_id: 1, local_id: 2, grupos: [], territorios: [4], modalidade: 'territorio' },
+      { id: 2, data: '2026-12-05', horario: '08:30', dirigente_publicador_id: 1, local_id: 3, grupos: [10, 11], dirigente_unico: true, territorios_por_grupo: { 10: [4], 11: [5] }, modalidade: 'territorio' },
+    ],
+  }, 2026, 12);
+  assert.ok(texts.includes('CONGREGAÇÃO PRAIA DOS CORAIS'));
+  assert.ok(texts.includes('Dirigentes do Serviço de Campo · Dezembro de 2026'));
+  assert.ok(texts.includes('Horário: 08:30'));
+  assert.ok(texts.includes('Grupos: Opala e Turquesa'));
+  assert.ok(texts.includes('1ª SEMANA — 01 A 05 DE DEZEMBRO'));
+  assert.ok(texts.includes('01/12 (Ter)'));
+  assert.ok(texts.some(line => line.includes('Opala: 1 · Turquesa: 18')));
+});

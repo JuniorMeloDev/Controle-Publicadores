@@ -26,6 +26,14 @@ export async function gravarAtribuicaoMecanica(client, { reuniaoId, tipoId, publ
   return true;
 }
 
+export async function substituirAtribuicaoMecanica(client, vaga, designacao) {
+  const removida = await client.query(`DELETE FROM reunioes_privilegios
+    WHERE id=$1 AND reuniao_id=$2 AND privilegio_tipo_id=$3 AND publicador_id=$4`,
+  [designacao.id.slice('mecanico-'.length), vaga.reuniaoId, vaga.tipoId, designacao.publicador_id]);
+  if (removida.rowCount !== 1) return false;
+  return gravarAtribuicaoMecanica(client, { ...vaga, privilegio: designacao.nome_parte });
+}
+
 // O chamador mantém a transação e reverte o lote inteiro se alguma vaga tiver sido preenchida.
 export async function preencherVagasMecanicas(client, vagas) {
   const inseridas = await client.query(`INSERT INTO reunioes_privilegios (reuniao_id, privilegio_tipo_id, publicador_id)

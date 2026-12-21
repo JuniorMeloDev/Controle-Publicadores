@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { loadModule, loadRoute } from './helpers/load-source.mjs';
+import { ordenarCandidatosDeSubstituicao, periodoRecenteDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
 
 const politica = await loadModule('../../app/lib/assistente/politica.js');
 const planejamento = await loadModule('../../app/lib/assistente/planejamento.js');
@@ -42,6 +43,9 @@ function consultas(dependencias = {}, funcao = 'consultar') {
     withAssignmentResponses: async (_client, assignments) => assignments,
     lerRegrasMecanicas: async () => null,
     lerRegrasVidaMinisterio: async () => null,
+    lerRegraDeSubstituicao: async () => null,
+    ordenarCandidatosDeSubstituicao,
+    periodoRecenteDeSubstituicao,
     ...dependencias,
   });
   vm.runInContext(source + '\nglobalThis.consultar = executarConsultaAssistente; globalThis.regra = executarRegraPessoal;', context);
@@ -188,6 +192,9 @@ test('a edição recebe até três designações anteriores de Vida e Ministéri
 });
 
 test('substitutos de Vida e Ministério ranqueia candidatos elegíveis para a parte solicitada', async () => {
+  let gravadas = [];
+  let regra = null;
+  let historicoExtra = [];
   const schedule = {
     treasures: [{ title: 'Leitura da Bíblia (4 min)' }],
     ministry: [],
@@ -199,16 +206,23 @@ test('substitutos de Vida e Ministério ranqueia candidatos elegíveis para a pa
     { id: 3, nome_completo: 'Leitor Recente', nome_chamado: 'Caio', sexo: 'Masculino', privilegios: [] },
   ];
   const consultar = consultas({
+    lerRegraDeSubstituicao: async () => regra,
+    listarExclusoes: async () => [],
     getPublisherAssignments: async () => [
       { origem: 'vida_ministerio', publicador_id: 3, nome_completo: 'Leitor Recente', data_reuniao: '2030-01-02' },
+      ...historicoExtra,
     ],
+    withAssignmentResponses: async (_db, partes) => {
+      assert.deepEqual(Array.from(partes, parte => parte.data_reuniao), ['2030-01-02', '2029-12-20', '2029-12-27']);
+      return partes.map(parte => ({ ...parte, resposta: parte.publicador_id === 2 ? 'nao' : 'sem_resposta' }));
+    },
   });
   const db = {
     async query(sql) {
       if (sql.includes('FROM reunioes_registro r')) {
         return { rows: [{ id: 10, data: '2030-01-09', tipo: 'Meio de Semana', dados_json: schedule }] };
       }
-      if (sql.includes('FROM designacoes_reuniao d')) return { rows: [] };
+      if (sql.includes('FROM designacoes_reuniao d')) return { rows: gravadas };
       if (sql.includes('FROM publicadores p')) return { rows: publicadores };
       assert.fail('Consulta inesperada: ' + sql);
     },
@@ -224,6 +238,39 @@ test('substitutos de Vida e Ministério ranqueia candidatos elegíveis para a pa
   assert.match(resultado.texto, /Substitutos para Leitura da Bíblia/);
   assert.match(resultado.texto, /\| 1 \| Beto \| Sem registro anterior \|/);
   assert.match(resultado.texto, /\| 2 \| Caio \| 02\/01\/2030 \|/);
+  gravadas = [{ ...publicadores[0], id: 51, publicador_id: 1, reuniao_id: 10, data_reuniao: '2030-01-09', nome_parte: 'Leitura da Bíblia (4 min)' }];
+  const recusa = await consultar(db, permissoes,
+    { acao: 'substitutos', categoria: 'vida_ministerio', privilegio: 'Leitura da Bíblia (4 min)', inicio: '2030-01-09', fim: '2030-01-09' },
+    '2030-01-07', { designacaoRecusada: { id: 'vida-51', publicador_id: 1, reuniao_id: 10 } });
+  assert.match(recusa.texto, /Sugestão: \*\*Beto\*\*/);
+  assert.doesNotMatch(recusa.texto, /Caio/);
+
+  const revalidada = await consultar(db, permissoes,
+    { acao: 'substitutos', categoria: 'vida_ministerio', privilegio: 'Leitura da Bíblia (4 min)', inicio: '2030-01-09', fim: '2030-01-09' },
+    '2030-01-07', { designacaoRecusada: { id: 'vida-51', publicador_id: 1, reuniao_id: 10 }, pedidoSubstituicao: { publicadorId: 3 } });
+  assert.equal(revalidada.substituicao.publicadorId, 3);
+
+  const planoRecusa = { acao: 'substitutos', categoria: 'vida_ministerio', privilegio: 'Leitura da Bíblia (4 min)', inicio: '2030-01-09', fim: '2030-01-09' };
+  const opcoes = { responsavelId: 42, designacaoRecusada: { id: 'vida-51', publicador_id: 1, reuniao_id: 10 } };
+  regra = { exclusiva: false, ids: [1, 3] };
+  assert.equal((await consultar(db, permissoes, planoRecusa, '2030-01-07', opcoes)).substituicao.publicadorId, 3);
+  regra = { exclusiva: true, ids: [1, 3] };
+  assert.equal((await consultar(db, permissoes, planoRecusa, '2030-01-07',
+    { ...opcoes, pedidoSubstituicao: { tipo: 'escolher', nome: 'beto' } })).substituicao, undefined);
+  regra = { exclusiva: true, ids: [1] };
+  assert.match((await consultar(db, permissoes, planoRecusa, '2030-01-07', opcoes)).texto, /Não encontrei candidatos/);
+
+  historicoExtra = [
+    { data_reuniao: '2029-09-30' },
+    { data_reuniao: '2029-12-13', reuniao_cancelada: true },
+    { data_reuniao: '2029-12-20' },
+    { data_reuniao: '2029-12-27' },
+    { data_reuniao: '2030-01-09' },
+  ].map(parte => ({ origem: 'vida_ministerio', publicador_id: 2, nome_completo: 'Leitor Antigo', ...parte }));
+  regra = { exclusiva: false, ids: [], mesesRecentes: 3 };
+  const porHistorico = await consultar(db, permissoes, planoRecusa, '2030-01-07', opcoes);
+  assert.equal(porHistorico.substituicao.publicadorId, 3);
+  assert.deepEqual(periodoRecenteDeSubstituicao('2028-05-31', 3), { inicio: '2028-02-29', ate: '2028-05-31' });
 });
 
 test('regras de Vida e Ministério salva bloco, pede desambiguação e renomeia título', async () => {

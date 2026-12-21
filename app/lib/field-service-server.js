@@ -35,6 +35,15 @@ async function reference(client, table, selected, previous, needsActive = true) 
   if (selected.some(id => !result.rows.some(row => row.id === id && (!needsActive || row.ativo !== false || previous.includes(id))))) throw fieldError('Uma seleção foi removida ou desativada. Atualize a lista e tente novamente.');
 }
 
+function sameIds(selected = [], previous = []) {
+  return selected.length === previous.length && selected.every(id => previous.includes(id));
+}
+
+function sameTerritoriesByGroup(current, previous) {
+  const groups = new Set([...Object.keys(current), ...Object.keys(previous)]);
+  return [...groups].every(id => sameIds(current[id], previous[id]));
+}
+
 export async function mutateFieldService(client, body) {
   if (body && ['result', 'batch', 'import'].includes(body.action)) return mutateFieldBatch(client, body, mutateFieldService);
   if (!body || !Object.hasOwn(tables, body.entity)) throw fieldError('Cadastro inválido.');
@@ -88,24 +97,27 @@ export async function mutateFieldService(client, body) {
   }
   const handoverDate = handover ? record.data : null;
   let linkedDeliveries = [];
+  let recordedTerritories = new Set();
+  let sameOutingPlan = false;
   let old = {};
   if (record.id) {
     old = (await client.query(`SELECT *${body.entity === 'saidas' ? ', data::text AS data' : ''} FROM ${table} WHERE id = $1 FOR UPDATE`, [record.id])).rows[0];
     if (!old) throw fieldError('Registro não encontrado.', 404);
     if (body.entity === 'saidas') {
-      const recorded = await client.query('SELECT id FROM campo_saida_resultados WHERE saida_id = $1', [record.id]);
-      if (recorded.rows.length && (record.data !== String(old.data).slice(0, 10) || record.dirigente_publicador_id !== old.dirigente_publicador_id
-        || record.dirigente_unico !== (old.dirigente_unico !== false)
-        || JSON.stringify(record.territorios_por_grupo) !== JSON.stringify(old.territorios_por_grupo || {})
-        || JSON.stringify([...record.territorios].sort((a, b) => a - b)) !== JSON.stringify([...old.territorios].sort((a, b) => a - b)))) {
-        throw fieldError('Esta saída já tem resultados. Preserve sua data, dirigente e territórios para manter o histórico.', 409);
+      const recorded = await client.query('SELECT territorio_id FROM campo_saida_resultados WHERE saida_id = $1', [record.id]);
+      recordedTerritories = new Set(recorded.rows.map(row => row.territorio_id));
+      const sameDate = record.data === String(old.data).slice(0, 10);
+      const sameTerritories = sameIds(record.territorios, old.territorios);
+      sameOutingPlan = sameDate && sameTerritories && record.modalidade === old.modalidade && record.dirigente_unico === (old.dirigente_unico !== false) &&
+        sameTerritoriesByGroup(record.territorios_por_grupo, old.territorios_por_grupo || {});
+      if (recordedTerritories.size && !sameOutingPlan) {
+        throw fieldError('Esta saída já tem resultados. Preserve a data e a distribuição dos territórios para manter o histórico.', 409);
       }
       // Exact system-generated source marker also recognizes deliveries already saved.
       linkedDeliveries = (await client.query('SELECT *, data_designacao::text AS data_designacao FROM campo_designacoes WHERE observacoes = $1 FOR UPDATE',
         [`Entrega registrada pela saída ${record.id}.`])).rows;
       if (linkedDeliveries.some(row => row.data_transferencia || row.designacao_anterior_id)
-        && (record.data !== String(old.data).slice(0, 10) || record.dirigente_publicador_id !== old.dirigente_publicador_id
-          || JSON.stringify([...record.territorios].sort((a, b) => a - b)) !== JSON.stringify([...old.territorios].sort((a, b) => a - b)))) {
+        && (!sameDate || !sameTerritories)) {
         throw fieldError('Esta saída tem transferências. Para retirar um território que não foi trabalhado, cancele a designação pendente no Histórico.', 409);
       }
     }
@@ -116,7 +128,8 @@ export async function mutateFieldService(client, body) {
   if (record.dirigente_publicador_id) await reference(client, 'publicadores', [record.dirigente_publicador_id], [], false);
   if (record.territorios) await reference(client, 'campo_territorios', record.territorios, old.territorios || []);
   if (record.territorio_id) await reference(client, 'campo_territorios', [record.territorio_id], [old.territorio_id]);
-  if (body.entity === 'saidas' && usesGroupTerritories(record) && record.territorios.length) {
+  if (body.entity === 'saidas' && usesGroupTerritories(record) && record.territorios.length
+    && !(sameOutingPlan && sameIds(record.grupos, old.grupos))) {
     const territories = (await client.query('SELECT id, mapa_grupo_id FROM campo_territorios WHERE id = ANY($1::int[]) FOR SHARE', [record.territorios])).rows;
     if (record.territorios.some(id => !territories.some(t => t.id === id && isTerritoryAllowedForOuting(t, record)))) {
       throw fieldError('No fim de semana, escolha territórios vinculados no mapa aos grupos desta saída ou ainda sem grupo definido. Confira os grupos e os territórios selecionados.');
@@ -164,14 +177,25 @@ export async function mutateFieldService(client, body) {
   if (handover || syncDeliveries) {
     // Same transaction and advisory lock as the outing. One handover per territory,
     // starting on the first date even when the outing repeats weekly.
-    const targets = record.modalidade === 'territorio' && record.dirigente_publicador_id ? record.territorios : [];
-    const completed = linkedDeliveries.filter(row => row.data_conclusao || row.data_transferencia);
-    const retained = new Set(completed.map(row => row.territorio_id));
     const responsibilityContextUnchanged = record.dirigente_publicador_id === old.dirigente_publicador_id;
+    const leaderChange = sameOutingPlan && !responsibilityContextUnchanged;
+    const linkedTerritories = new Set(linkedDeliveries.map(row => row.territorio_id));
+    const targets = record.modalidade === 'territorio' && record.dirigente_publicador_id
+      ? record.territorios.filter(id => handover || !leaderChange || linkedTerritories.has(id)) : [];
+    // Saved results may point to pending deliveries, including partial work.
+    const retained = new Set([...recordedTerritories, ...linkedDeliveries
+      .filter(row => row.data_conclusao || row.data_transferencia).map(row => row.territorio_id)]);
+    const keepPending = leaderChange && !record.dirigente_publicador_id &&
+      (retained.size > 0 || linkedDeliveries.some(row => row.designacao_anterior_id || row.quadras_concluidas?.length));
     const firstOuting = { ...record, data: handoverDate || record.data };
     const responsible = new Map();
     for (const delivery of linkedDeliveries.filter(row => !row.data_conclusao && !row.data_transferencia)) {
       const territoryId = delivery.territorio_id;
+      if (keepPending || recordedTerritories.has(territoryId) || (sameOutingPlan &&
+        (delivery.designacao_anterior_id || delivery.quadras_concluidas?.length))) {
+        retained.add(territoryId);
+        continue;
+      }
       if (targets.includes(territoryId)) {
         const sameGroup = fieldTerritoryGroup(firstOuting, territoryId) === fieldTerritoryGroup(old, territoryId);
         const keepResponsible = responsibilityContextUnchanged && sameGroup;
@@ -181,7 +205,7 @@ export async function mutateFieldService(client, body) {
         && String(delivery.data_designacao).slice(0, 10) === record.data) {
         retained.add(delivery.territorio_id);
       } else {
-        if (delivery.designacao_anterior_id) throw fieldError('Esta saída recebeu uma transferência. Preserve a data, o dirigente e os territórios para manter o histórico.', 409);
+        if (delivery.designacao_anterior_id) throw fieldError('Esta saída recebeu uma transferência. Preserve a data e os territórios para manter o histórico.', 409);
         if (delivery.quadras_concluidas?.length) throw fieldError('Esta entrega tem quadras concluídas. Transfira a pendência pelo Histórico para preservar o progresso.', 409);
         await client.query('DELETE FROM campo_designacoes WHERE id = $1 AND data_conclusao IS NULL', [delivery.id]);
         deliveryChanges.push(delivery);

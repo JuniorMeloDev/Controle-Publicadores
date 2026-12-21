@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Bot, History, ListChecks, LoaderCircle, MessageSquare, Paperclip, Plus, Send, Trash2, X } from 'lucide-react';
 import { DashboardLayout } from '@/app/components/DashboardLayout';
 import { useUserSession } from '@/app/components/UserSessionProvider';
 import { Button } from '@/app/components/ui/button';
 import { ConfirmationDialog } from '@/app/components/ui/confirmation-dialog';
-import { podeConsultar } from '@/app/lib/assistente/politica';
+import { consultaNaoPermitida, podeConsultar } from '@/app/lib/assistente/politica';
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { ajudaAnexos, formatosAnexo, validarAnexos } from '@/app/lib/assistente/anexos';
 import MensagemFormatada from './MensagemFormatada';
@@ -35,6 +36,7 @@ async function consultar(url, options) {
   const data = await response.json().catch(() => null);
   const error = new Error(data?.message || 'Não foi possível acessar o Assistente.');
   error.status = response.status;
+  error.pergunta = data?.pergunta;
   throw error;
 }
 
@@ -66,6 +68,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
   const [ativa, setAtiva] = useState(null);
   const [mensagens, setMensagens] = useState([]);
   const [rascunho, setRascunho] = useState('');
+  const [recusaParaReenviar, setRecusaParaReenviar] = useState(null);
   const [arquivos, setArquivos] = useState([]);
   const [usarAnexos, setUsarAnexos] = useState(true);
   const [pendente, setPendente] = useState(null);
@@ -83,6 +86,8 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
   const rolagem = useRef(null);
   const campo = useRef(null);
   const seletorArquivos = useRef(null);
+  const recusaId = useSearchParams().get('substituir');
+  const recusaProcessada = useRef(null);
   const exemplosVisiveis = exemplos.filter(({ acao }) => podeConsultar(permissoes, acao));
   const ultimaMensagemComAnexos = mensagens.findLast(msg => msg.anexos?.length);
 
@@ -94,6 +99,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
       setMensagens([]);
       setAtiva(null);
       setRascunho('');
+      setRecusaParaReenviar(null);
       setArquivos([]);
       setParaExcluir(null);
       setPrevia(null);
@@ -154,6 +160,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
     setAtiva(null);
     setMensagens([]);
     setRascunho('');
+    setRecusaParaReenviar(null);
     setArquivos([]);
     setUsarAnexos(true);
     setErro('');
@@ -169,6 +176,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
       setAtiva(conversa.id);
       setMensagens(conversa.mensagens);
       setRascunho('');
+      setRecusaParaReenviar(null);
       setArquivos([]);
       setUsarAnexos(true);
       setMostrandoHistorico(false);
@@ -207,13 +215,17 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
     event.preventDefault();
     const pergunta = rascunho.trim();
     if (!pergunta && !arquivos.length) return;
+    const recusa = !arquivos.length && recusaParaReenviar?.pergunta === pergunta ? recusaParaReenviar.id : null;
+    return enviarMensagem(pergunta, recusa);
+  }
 
-    const anexos = arquivos.map(arquivo => arquivo.name);
+  function enviarMensagem(pergunta, recusa = null) {
+    const anexos = recusa ? [] : arquivos.map(arquivo => arquivo.name);
     let opcoes = {
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversaId: ativa, mensagem: pergunta, usarAnexos }),
+      body: JSON.stringify(recusa ? { recusaId: recusa } : { conversaId: ativa, mensagem: pergunta, usarAnexos }),
     };
-    if (arquivos.length) {
+    if (!recusa && arquivos.length) {
       const body = new FormData();
       if (ativa) body.set('conversaId', ativa);
       body.set('mensagem', pergunta);
@@ -222,29 +234,64 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
     }
 
     return executar(async signal => {
+      if (recusa) novaConversa();
       setPendente({ pergunta, resposta: '', anexos });
       setRascunho('');
+      setRecusaParaReenviar(null);
       setArquivos([]);
       const response = await consultar(api, { ...opcoes, method: 'POST', signal });
       let resposta = '';
-      const { conversa, previa: novaPrevia, importacao: novaImportacao, edicaoPrivilegios: novaEdicao } = await lerResposta(response, trecho => {
+      const { conversa, pergunta: perguntaRecebida, substituicao, previa: novaPrevia, importacao: novaImportacao, edicaoPrivilegios: novaEdicao } = await lerResposta(response, trecho => {
         resposta += trecho;
         if (!signal.aborted) setPendente({ pergunta, resposta, anexos });
       });
       if (signal.aborted) return;
       setAtiva(conversa.id);
       setHistorico(lista => [conversa, ...lista.filter(item => item.id !== conversa.id)]);
-      setMensagens(lista => [...lista, { role: 'user', content: pergunta, anexos, anexosReutilizaveis: anexos.length > 0 }, { role: 'assistant', content: resposta }]);
+      setMensagens(lista => [...lista, { role: 'user', content: perguntaRecebida || pergunta, anexos, anexosReutilizaveis: anexos.length > 0 }, { role: 'assistant', content: resposta, substituicao }]);
       if (anexos.length) setUsarAnexos(true);
       if (novaPrevia) setPrevia(novaPrevia);
       if (novaImportacao) setImportacao(novaImportacao);
       if (novaEdicao) setEdicaoPrivilegios(novaEdicao);
     }, error => {
+      if (error.message === consultaNaoPermitida) {
+        setErro(error.message);
+        return;
+      }
       if (![401, 403].includes(error.status)) {
-        setRascunho(pergunta);
-        setArquivos(arquivos);
+        setRascunho(error.pergunta || pergunta);
+        if (recusa) {
+          if (!error.status || error.status >= 500) setRecusaParaReenviar({ id: recusa, pergunta: error.pergunta || pergunta });
+        } else setArquivos(arquivos);
       }
       mostrarErro(error);
+    });
+  }
+
+  const enviarRecusa = useEffectEvent(id => enviarMensagem('', id));
+  useEffect(() => {
+    if (!recusaId) {
+      recusaProcessada.current = null;
+      return;
+    }
+    if (ocupado || semAcesso || !permissoes?.pages?.assistente || recusaProcessada.current === recusaId) return;
+    recusaProcessada.current = recusaId;
+    const url = new URL(window.location.href);
+    url.searchParams.delete('substituir');
+    window.history.replaceState(null, '', url);
+    enviarRecusa(recusaId);
+  }, [recusaId, ocupado, semAcesso, permissoes]);
+
+  function confirmarSubstituicao(oferta) {
+    return executar(async signal => {
+      await consultar(api + '/confirmar-substituicao', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, signal,
+        body: JSON.stringify({ conversaId: ativa, ofertaId: oferta.id, autorizarExcecao: oferta.excecao }),
+      });
+      if (signal.aborted) return;
+      setMensagens(lista => lista.map(msg => msg.substituicao?.id === oferta.id
+        ? { ...msg, substituicao: { ...msg.substituicao, confirmada: true } } : msg));
+      window.dispatchEvent(new Event('designacoes-atualizadas'));
     });
   }
 
@@ -296,9 +343,9 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
   function abrirRegras() {
     return executar(async signal => {
       const response = await consultar(api + '?regras=1', { signal });
-      const { regras, mecanicas, vidaMinisterio, setoriais } = await response.json();
+      const { regras, mecanicas, vidaMinisterio, setoriais, substituicoes } = await response.json();
       if (!signal.aborted) {
-        setRegrasVisiveis({ exclusoes: regras || [], mecanicas: mecanicas || [], vidaMinisterio: vidaMinisterio || [], setoriais: setoriais || [] });
+        setRegrasVisiveis({ exclusoes: regras || [], mecanicas: mecanicas || [], vidaMinisterio: vidaMinisterio || [], setoriais: setoriais || [], substituicoes });
       }
     }, error => setErro(error.message));
   }
@@ -381,9 +428,9 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
               </div>
             )}
             {(mensagens.length > 0 || pendente) && <ol className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
-              {mensagens.map((msg, index) => <Mensagem key={index} {...msg} />)}
+              {mensagens.map((msg, index) => <Mensagem key={index} {...msg} ocupado={ocupado} confirmarSubstituicao={confirmarSubstituicao} />)}
               {pendente && <>
-                <Mensagem role="user" content={pendente.pergunta} anexos={pendente.anexos} />
+                {(pendente.pergunta || pendente.anexos.length > 0) && <Mensagem role="user" content={pendente.pergunta} anexos={pendente.anexos} />}
                 <Mensagem role="assistant" content={pendente.resposta}
                   status={pendente.anexos.length || (usarAnexos && ultimaMensagemComAnexos?.anexosReutilizaveis) ? 'Lendo os anexos…' : undefined} />
               </>}
@@ -391,7 +438,11 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
           </div>
 
           <form onSubmit={enviar} className="mx-auto w-full max-w-3xl shrink-0 px-3 pb-3 sm:px-6 sm:pb-5">
-            {erro && <p role="alert" className="mb-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">{erro}</p>}
+            {erro && <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md bg-red-50 px-3 py-2 text-sm text-red-700">
+              <p role="alert">{erro}</p>
+              {recusaParaReenviar && <Button type="button" variant="outline" size="sm" className="bg-white" disabled={ocupado}
+                onClick={() => enviarMensagem(recusaParaReenviar.pergunta, recusaParaReenviar.id)}>Tentar novamente</Button>}
+            </div>}
             {confirmacao && <p role="status" className="mb-2 rounded-md bg-green-50 px-3 py-2 text-sm text-green-700">{confirmacao}</p>}
             <div className="rounded-xl border border-gray-300 bg-white p-2 focus-within:ring-2 focus-within:ring-purple-600">
               {arquivos.length > 0 && <>
@@ -464,7 +515,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
   );
 }
 
-function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…' }) {
+function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…', substituicao, ocupado, confirmarSubstituicao }) {
   if (role === 'user') {
     return <li className="ml-auto w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-md bg-purple-50 px-4 py-3 text-sm text-purple-900">
       <span className="sr-only">Você: </span>
@@ -483,6 +534,12 @@ function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…' }
       <div className="min-w-0 flex-1 break-words pt-1.5">
         <span className="sr-only">Assistente: </span>
         {content ? <MensagemFormatada conteudo={content} /> : <p role="status" className="text-gray-600">{status}</p>}
+        {substituicao?.confirmada ? <p role="status" className="mt-3 text-sm font-medium text-green-700">
+          Troca confirmada. {substituicao.nome} está na escala.
+        </p> : substituicao && <Button type="button" size="sm" className="mt-3 min-h-9 bg-purple-700 text-white hover:bg-purple-800"
+          disabled={ocupado} onClick={() => confirmarSubstituicao(substituicao)}>
+          {substituicao.excecao ? 'Confirmar troca com exceção' : 'Confirmar troca'}
+        </Button>}
       </div>
     </li>
   );
@@ -492,6 +549,10 @@ export default function AssistentePage() {
   const { user } = useUserSession();
   const permissoes = user?.permissions;
   const isSuperAdmin = user?.isSuperAdmin === true;
-  const chave = [user?.id, isSuperAdmin, ...exemplos.map(({ acao }) => podeConsultar(permissoes, acao))].join(':');
-  return <DashboardLayout contentClassName="flex min-h-0 flex-col"><Chat key={chave} permissoes={permissoes} nome={nomeDeTratamento(user)} isSuperAdmin={isSuperAdmin} /></DashboardLayout>;
+  const chave = JSON.stringify([user?.id, isSuperAdmin, permissoes]);
+  return <DashboardLayout contentClassName="flex min-h-0 flex-col">
+    <Suspense fallback={null}>
+      <Chat key={chave} permissoes={permissoes} nome={nomeDeTratamento(user)} isSuperAdmin={isSuperAdmin} />
+    </Suspense>
+  </DashboardLayout>;
 }

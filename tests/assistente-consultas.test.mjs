@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import vm from 'node:vm';
 import { loadModule, loadRoute as carregarRota } from './helpers/load-source.mjs';
 import { pedidoDeCampo, executarPedidoDeCampo, comprovanteDeCampo } from '../app/lib/assistente/campo.js';
+import { interpretarRegraDeSubstituicao, ordenarCandidatosDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
 
 const politica = await loadModule('../../app/lib/assistente/politica.js');
 const planejamento = await loadModule('../../app/lib/assistente/planejamento.js');
@@ -22,6 +24,10 @@ const controle = await loadModule('../../app/lib/access-control.js');
 const { dateKey, daysBetween } = await loadModule('../../app/lib/alerts.js');
 
 const loadRoute = (arquivo, dependencias) => carregarRota(arquivo, {
+  pedidoDeSubstituicaoEmConversa: politica.pedidoDeSubstituicaoEmConversa,
+  interpretarRegraDeSubstituicao,
+  lerRegraDeSubstituicao: async () => null,
+  pedidoDeDadosDoPublicador: planejamento.pedidoDeDadosDoPublicador,
   interpretarEdicaoRegraMecanica: regrasMecanicas.interpretarEdicaoRegraMecanica,
   interpretarRegrasMecanicas: regrasMecanicas.interpretarRegrasMecanicas,
   responderRegrasMecanicas: regrasMecanicas.responderRegrasMecanicas,
@@ -33,7 +39,7 @@ const loadRoute = (arquivo, dependencias) => carregarRota(arquivo, {
   interpretarRegrasSetoriais: regrasSetoriais.interpretarRegrasSetoriais,
   setoresPermitidosParaRegras: regrasSetoriais.setoresPermitidosParaRegras,
   lerRegrasSetoriais: async () => [],
-  instrucaoDasRegrasSetoriais: async () => '',
+  instrucaoDasRegrasSetoriais: async () => ({ acoes: [], instrucao: '' }),
   pedidoDeCampo,
   executarPedidoDeCampo,
   comprovanteDeCampo,
@@ -68,9 +74,12 @@ function consultas(dependencias = {}, funcao = 'consultar') {
     withAssignmentResponses: async (_client, assignments) => assignments,
     lerRegrasMecanicas: async () => null,
     lerRegrasVidaMinisterio: async () => null,
+    lerRegraDeSubstituicao: async () => null,
+    prepararRegraDeSubstituicao: async () => {},
+    ordenarCandidatosDeSubstituicao,
     ...dependencias,
   });
-  vm.runInContext(source + '\nglobalThis.consultar = executarConsultaAssistente; globalThis.regra = executarRegraPessoal;', context);
+  vm.runInContext(source + '\nglobalThis.consultar = executarConsultaAssistente; globalThis.regra = executarRegraPessoal; globalThis.plano = planoDaSubstituicao;', context);
   return context[funcao];
 }
 
@@ -93,12 +102,268 @@ test('interpreta consultas no fluxo, mantém respostas gerais e rejeita ações 
 test('as permissões de cada consulta são exigidas antes de acessar o banco', async () => {
   const consultar = consultas();
   const proibido = { query: () => assert.fail('Uma consulta negada acessou o banco.') };
-  for (const acao of ['designacoes', 'confirmacoes', 'privilegios', 'substitutos', 'salvar']) {
+  for (const acao of ['dados-publicador', 'cartao-publicador', 'designacoes', 'confirmacoes', 'privilegios', 'substitutos', 'salvar']) {
     const resultado = await consultar(proibido, basico, { acao }, hoje);
     assert.match(resultado.texto, /não tem permissão/);
     assert.equal(resultado.acao, null);
   }
   assert.equal(politica.podeConsultar(controle.normalizePermissions({ pages: { assistente: true, designacoes: true } }), 'confirmacoes'), false);
+});
+
+test('dados cadastrais, S-21 e designações obedecem a permissões distintas', async () => {
+  const consultar = consultas();
+  const acesso = controle.normalizePermissions({
+    pages: { assistente: true, publicadores: true },
+    actions: { designacoes_confirmacoes: true, privilegios_mecanicos_editar: true },
+  });
+  const db = { query: () => assert.fail('O Assistente não deve buscar dados cadastrais ou S-21.') };
+  const dados = await consultar(db, acesso, { acao: 'dados-publicador' }, hoje);
+  assert.match(dados.texto, /\/admin\/gerenciar/);
+  for (const acao of ['cartao-publicador', 'confirmacoes', 'privilegios']) {
+    assert.equal((await consultar(db, acesso, { acao }, hoje)).texto, politica.consultaNaoPermitida);
+  }
+  const acessoS21 = { ...acesso, actions: { s21_visualizar: true } };
+  assert.match((await consultar(db, acessoS21, { acao: 'cartao-publicador' }, hoje)).texto, /\/admin\/gerenciar/);
+  assert.equal(politica.podeConsultar({ ...acessoS21, pages: basico.pages }, 'cartao-publicador'), false);
+  assert.equal((await consultar(db, permissoes, { acao: 'regras' }, hoje)).texto, politica.consultaNaoPermitida);
+  assert.match(politica.textoDaResposta(politica.codificarResposta(dados.texto, dados.acao), basico), /Resultado oculto/);
+});
+
+test('o atalho identifica o publicador no histórico e permite repetir a consulta sem chamar o provedor', async () => {
+  let acesso = permissoes;
+  let encontrada = true;
+  let totalConsultas = 0;
+  let falha = false;
+  const idConversa = '00000000-0000-4000-8000-000000000001';
+  const designacao = { id: 'mecanico-51', origem: 'privilegios_mecanicos', reuniao_id: 10, publicador_id: 7, nome_chamado: '  Paco  ', nome_completo: 'Paulo Exemplo', nome_parte: 'Indicador Interno', data_reuniao: '2030-01-09' };
+  const perguntaCompleta = 'Sugira um substituto para Paco, que recusou a designação “Indicador Interno” de 09/01/2030 (Privilégios Mecânicos).';
+  const perguntaRepetida = 'Pode sugerir novamente?';
+  const mensagens = [];
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, NextResponse: Response, ...politica, randomUUID, formatDateBR: datas.formatDateBR,
+    planoDaSubstituicao: consultas({}, 'plano'),
+    getUserIdFromRequest: () => 13,
+    getUserAccess: async () => ({ permissions: acesso }),
+    getRefusedAssignment: async (_db, usuario, id, data) => {
+      assert.deepEqual([usuario, id, data], [13, '42', hoje]);
+      return encontrada ? designacao : null;
+    },
+    executarConsultaAssistente: async (_db, _permissoes, plano, data, opcoes) => {
+      totalConsultas++;
+      assert.equal(data, hoje);
+      assert.equal(opcoes.responsavelId, 13);
+      assert.equal(opcoes.designacaoRecusada, designacao);
+      assert.deepEqual({ ...plano }, { acao: 'substitutos', inicio: '2030-01-09', fim: '2030-01-09', privilegio: 'Indicador Interno' });
+      if (falha) throw new Error('Banco indisponível após identificar a recusa.');
+      return { texto: 'Sugestão: **Dani**.', substituicao: { reuniaoId: 10, tipoId: 3, publicadorId: 18, nome: 'Dani', excecao: false } };
+    },
+    provedoresConfigurados: () => assert.fail('O atalho não precisa de IA.'),
+    lerContexto: async (_db, usuario, id) => {
+      assert.equal(usuario, 13);
+      assert.equal(id, idConversa);
+      return { versao: mensagens.length / 2, mensagens };
+    },
+    salvarInteracao: async (_db, usuario, id, versao, pergunta, resposta) => {
+      assert.equal(usuario, 13);
+      assert.equal(id, mensagens.length ? idConversa : null);
+      assert.equal(versao, mensagens.length ? mensagens.length / 2 : undefined);
+      assert.equal(pergunta, mensagens.length === 2 ? perguntaRepetida : perguntaCompleta);
+      assert.equal(politica.textoDaResposta(resposta, permissoes), 'Sugestão: **Dani**.');
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id: idConversa };
+    },
+  });
+  const post = body => route.POST(new Request('https://teste.example/api/admin/assistente', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }));
+  const abrir = recusaId => post({ recusaId, pessoa: 'Forjada' });
+  const result = await abrir('recusa:42');
+  assert.equal(result.status, 200);
+  const eventos = (await result.text()).trim().split('\n').map(linha => JSON.parse(linha));
+  assert.equal(eventos[0].trecho, 'Sugestão: **Dani**.');
+  assert.equal(eventos[1].pergunta, perguntaCompleta);
+  assert.equal(eventos[1].substituicao.nome, 'Dani');
+  assert.equal(eventos[1].substituicao.publicadorId, undefined);
+  assert.equal(politica.ofertaDeSubstituicao(mensagens[1], permissoes).publicadorId, 18);
+  assert.equal((await post({ conversaId: idConversa, mensagem: perguntaRepetida })).status, 200);
+  assert.equal((await post({ conversaId: idConversa, mensagem: perguntaCompleta })).status, 200);
+  falha = true;
+  const indisponivel = await abrir('recusa:42');
+  assert.equal(indisponivel.status, 503);
+  assert.equal((await indisponivel.json()).pergunta, perguntaCompleta);
+  assert.equal(mensagens.length, 6);
+  falha = false;
+  acesso = { pages: { assistente: true, designacoes: true }, actions: {} };
+  assert.equal((await abrir('recusa:42')).status, 403);
+  acesso = permissoes;
+  encontrada = false;
+  assert.equal((await abrir('recusa:42')).status, 404);
+  assert.equal((await abrir('recusa:9223372036854775808')).status, 400);
+  assert.equal(totalConsultas, 4);
+});
+
+test('na conversa de uma recusa, sugira outro e a escolha por nome preparam uma oferta para o candidato escolhido', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const data = '2030-01-09';
+  const parte = 'Leitura da Bíblia (4 min)';
+  const designacao = { id: 'vida-51', publicador_id: 13, reuniao_id: 10, origem: 'vida_ministerio',
+    data_reuniao: data, nome_chamado: 'João', nome_parte: parte };
+  const publicadores = [
+    { id: 13, nome_completo: 'João Exemplo', sexo: 'Masculino', privilegios: [] },
+    { id: 14, nome_completo: 'Bruno Exemplo', nome_chamado: 'Beto', sexo: 'Masculino', privilegios: [] },
+    { id: 15, nome_completo: 'Danilo Paixão Exemplo', nome_chamado: 'Danilo Paixão', sexo: 'Masculino', privilegios: [] },
+    ...Array.from({ length: 6 }, (_, indice) => ({
+      id: 20 + indice, nome_completo: `Zara ${indice + 1}`, sexo: 'Masculino', privilegios: [],
+    })),
+  ];
+  const mensagens = [];
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {
+      async query(sql) {
+        if (sql.includes('FROM reunioes_registro')) return { rows: [{ id: 10, data, tipo: 'Meio de Semana', dados_json: { treasures: [{ title: parte }] } }] };
+        if (sql.includes('FROM designacoes_reuniao')) return { rows: [{ ...publicadores[0], id: 51, publicador_id: 13, reuniao_id: 10, data_reuniao: data, nome_parte: parte }] };
+        if (sql.includes('FROM publicadores p')) return { rows: publicadores };
+        assert.fail(sql);
+      }
+    },
+    Response, randomUUID, ...politica, formatDateBR: datas.formatDateBR,
+    planoDaSubstituicao: consultas({}, 'plano'),
+    executarConsultaAssistente: consultas({ listarExclusoes: async () => [] }),
+    getUserIdFromRequest: () => 13,
+    getUserAccess: async () => ({ permissions: permissoes }),
+    getRefusedAssignment: async (_db, usuario, recusaId) => {
+      assert.deepEqual([usuario, recusaId], [13, '42']);
+      return designacao;
+    },
+    lerContexto: async () => ({ mensagens }),
+    salvarInteracao: async (_db, _usuario, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+    provedoresConfigurados: () => assert.fail('A escolha de um substituto não passa pelo provedor.'),
+  });
+  const enviar = async body => {
+    const resposta = await route.POST(new Request('https://teste.example/api/admin/assistente', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }));
+    assert.equal(resposta.status, 200);
+    return (await resposta.text()).trim().split('\n').map(linha => JSON.parse(linha));
+  };
+  const inicial = await enviar({ recusaId: 'recusa:42' });
+  assert.equal(inicial[1].substituicao.nome, 'Beto');
+  const lista = await enviar({ conversaId: id, mensagem: 'sugira outro' });
+  assert.match(lista[0].trecho, /Danilo Paixão/);
+  assert.doesNotMatch(lista[0].trecho, /Beto/);
+  const outraLista = await enviar({ conversaId: id, mensagem: 'sugira outro' });
+  assert.match(outraLista[0].trecho, /Zara 5/);
+  assert.doesNotMatch(outraLista[0].trecho, /Danilo Paixão|Zara 1/);
+  const esgotou = await enviar({ conversaId: id, mensagem: 'sugira outro' });
+  assert.match(esgotou[0].trecho, /Todos os candidatos disponíveis já apareceram/);
+  const escolhida = await enviar({ conversaId: id, mensagem: 'coloque danilo paixao' });
+  assert.match(escolhida[0].trecho, /Publicador escolhido: \*\*Danilo Paixão\*\*/);
+  assert.doesNotMatch(escolhida[0].trecho, /Última designação registrada/);
+  assert.equal(escolhida[1].substituicao.nome, 'Danilo Paixão');
+  assert.equal(politica.ofertaDeSubstituicao(mensagens.at(-1), permissoes).publicadorId, 15);
+
+  const listaAntiga = { role: 'assistant', content: politica.codificarResposta('### Substitutos para a parte\n\nLista antiga', 'vida_ministerio') };
+  mensagens.splice(2, mensagens.length, { role: 'user', content: 'sugira outro' }, listaAntiga,
+    { role: 'user', content: 'coloque danilo paixão' }, listaAntiga);
+  const recuperada = await enviar({ conversaId: id, mensagem: 'coloque danilo paixão' });
+  assert.equal(recuperada[1].substituicao.nome, 'Danilo Paixão');
+  mensagens.push({ role: 'user', content: 'Priorize para substituições: Danilo Paixão' },
+    { role: 'assistant', content: politica.codificarResposta('Regra salva', 'regras-substituicao') });
+  assert.equal(politica.pedidoDeSubstituicaoEmConversa(mensagens, 'Sugira novamente').recusaId, 'recusa:42');
+  mensagens.push({ role: 'user', content: 'Quem substitui no microfone amanhã?' }, listaAntiga);
+  assert.equal(politica.pedidoDeSubstituicaoEmConversa(mensagens, 'coloque danilo paixão'), null);
+});
+
+test('a regra pessoal salva a ordem dos nomes encontrados e não grava uma lista incompleta', async () => {
+  const escritas = [];
+  const executar = consultas({ salvarRegraDeSubstituicao: async (_db, id, regra) => escritas.push({ id, regra }) }, 'regra');
+  const db = { query: async (_sql, [_termos, nome]) => ({ rows: {
+    bia: [{ id: 2, nome_chamado: 'Bia', nome_completo: 'Beatriz Silva' }],
+    ana: [{ id: 1, nome_chamado: 'Ana', nome_completo: 'Ana Silva' }],
+  }[nome] ?? [] }) };
+  const comando = interpretarRegraDeSubstituicao('Use apenas para substituições: Bia, Ana');
+  assert.match((await executar(db, basico, 13, comando)).texto, /não tem permissão/);
+  assert.equal(escritas.length, 0);
+  const invalida = interpretarRegraDeSubstituicao('Priorize para substituições: Bia, Desconhecida');
+  assert.match((await executar(db, permissoes, 13, invalida)).texto, /Desconhecida/);
+  assert.equal(escritas.length, 0);
+  assert.match((await executar(db, permissoes, 13, comando)).texto, /lista exclusiva/);
+  assert.deepEqual(Array.from(escritas[0].regra.ids), [2, 1]);
+  assert.equal(escritas[0].regra.exclusiva, true);
+  await executar(db, permissoes, 13, interpretarRegraDeSubstituicao('Limpe a lista de substituições'));
+  assert.deepEqual(escritas[1], { id: 13, regra: null });
+});
+
+test('o chat entende a regra de histórico da imagem e ensina os comandos reais sem chamar a IA', async () => {
+  let regra = { exclusiva: true, ids: [5], nomes: ['Bia'] };
+  const preparar = [];
+  const executar = consultas({
+    prepararRegraDeSubstituicao: async () => preparar.push('preparar'),
+    lerRegraDeSubstituicao: async () => regra,
+    salvarRegraDeSubstituicao: async (_db, id, valor) => { assert.equal(id, 13); regra = valor; },
+  }, 'regra');
+  const client = { query: async () => ({}), release() {} };
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class { connect() { return client; } }, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    bloquearRegrasDoResponsavel: async () => {},
+    executarRegraPessoal: executar,
+    salvarInteracao: async () => ({ id: 'conversa-regras' }),
+    provedoresConfigurados: () => assert.fail('Cadastro e ajuda de regras são processados pelo servidor.'),
+  });
+  const enviar = async mensagem => {
+    const resposta = await route.POST(new Request('https://teste.example/api/admin/assistente', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mensagem }),
+    }));
+    const eventos = (await resposta.text()).trim().split('\n').map(linha => JSON.parse(linha));
+    return eventos[0].trecho;
+  };
+  assert.match(await enviar('Insira na regra de subsitituições, publicadores que mais tem feito partes nos ultimos 3 meses'), /Salvei a regra.*últimos 3 meses/s);
+  assert.deepEqual(preparar, ['preparar']);
+  assert.deepEqual({ ...regra }, { exclusiva: true, ids: [5], mesesRecentes: 3 });
+  const ajuda = await enviar('como eu insiro minhas regras?');
+  assert.match(ajuda, /Digite a regra aqui no chat.*Priorize nas substituições quem mais fez partes nos últimos 3 meses/s);
+  assert.doesNotMatch(ajuda, /Clique|Adicionar Regra|formulário/i);
+  assert.match(await enviar('Priorize nas substituições quem mais fez partes nos últimos 99 meses'), /1 a 12 meses/);
+  assert.equal(regra.mesesRecentes, 3);
+  await enviar('Remova a prioridade por histórico nas substituições');
+  assert.deepEqual({ ...regra }, { exclusiva: true, ids: [5], mesesRecentes: null });
+});
+
+test('o chat recusa cadastro e horas sem consultar dados, inclusive em perguntas de acompanhamento', async () => {
+  let chamadasAoProvedor = 0;
+  const route = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class { query() { assert.fail('A consulta negada acessou o banco.'); } },
+    Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao,
+    getUserIdFromRequest: () => 13,
+    getUserAccess: async () => ({ permissions: basico }),
+    lerContexto: async () => ({ mensagens: [{ role: 'user', content: 'Quantas horas Ana fez?' }] }),
+    salvarInteracao: async () => ({ id: 'nova-conversa' }),
+    executarConsultaAssistente: consultas(),
+    provedoresConfigurados: () => [{ id: 'teste' }],
+    criarStreamTextoProvedor: () => {
+      chamadasAoProvedor++;
+      return texto('{"acao":"cartao-publicador"}');
+    },
+  });
+  const enviar = async (mensagem, conversaId) => {
+    const response = await route.POST(new Request('https://teste.example/api/admin/assistente', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mensagem, conversaId }),
+    }));
+    return (await response.text()).trim().split('\n').map(linha => JSON.parse(linha));
+  };
+  for (const mensagem of ['Qual é o telefone da Ana?', 'Quantas horas Ana fez em dezembro?', 'O que consta no cartão do publicador?']) {
+    assert.equal((await enviar(mensagem))[0].trecho, politica.consultaNaoPermitida);
+  }
+  assert.equal(chamadasAoProvedor, 0);
+  assert.equal((await enviar('E o Marcos?', '00000000-0000-4000-8000-000000000001'))[0].trecho, politica.consultaNaoPermitida);
+  assert.equal(chamadasAoProvedor, 1);
+  assert.equal(planejamento.pedidoDeDadosDoPublicador('Quais são as designações da publicadora Ana?'), null);
+  assert.equal(planejamento.pedidoDeDadosDoPublicador('O que é o S-21?'), null);
 });
 
 test('a consulta de partes pede desambiguação e filtra por período e nome com acentos', async () => {
@@ -470,7 +735,7 @@ test('prévia preserva a escala, ignora reunião cancelada e recomenda substitut
     if (sql.includes('FROM privilegios_tipos')) return { rows: [{ id: 1, nome: 'Microfone', ativo: true, ordem: 1 }, { id: 2, nome: 'Volante', ativo: true, ordem: 2 }] };
     if (sql.includes('FROM publicadores p')) return { rows: publicadores };
     assert.equal(params[0].join(','), '1');
-    return { rows: [{ reuniao_id: 1, tipo_id: 1, publicador_id: 9, nome_completo: 'Publicador Atual', nome_chamado: 'Paco' }] };
+    return { rows: [{ id: 51, reuniao_id: 1, tipo_id: 1, publicador_id: 9, nome_completo: 'Publicador Atual', nome_chamado: 'Paco' }] };
   } };
   const previa = await consultar(db, permissoes, { acao: 'privilegios', inicio: hoje }, hoje);
   assert.match(previa.texto, /Microfone \| Paco \| Já na escala/);
@@ -480,6 +745,12 @@ test('prévia preserva a escala, ignora reunião cancelada e recomenda substitut
   const troca = await consultar(db, permissoes, { acao: 'substitutos', privilegio: 'Microfone', pessoa: 'paco' }, hoje);
   assert.match(troca.texto, /Léo/);
   assert.doesNotMatch(troca.texto, /Candidato Livre|Candidato Ocupado|Candidato Inelegível|Publicador Atual/);
+  const designacaoRecusada = { id: 'mecanico-51', reuniao_id: 1, publicador_id: 9 };
+  const plano = { acao: 'substitutos', privilegio: 'Microfone', inicio: '2030-01-09', fim: '2030-01-09' };
+  const recusa = await consultar(db, permissoes, plano, hoje, { designacaoRecusada });
+  assert.match(recusa.texto, /Sugestão: \*\*Léo\*\*/);
+  const recusaAntiga = await consultar(db, permissoes, plano, hoje, { designacaoRecusada: { ...designacaoRecusada, id: 'mecanico-99' } });
+  assert.doesNotMatch(recusaAntiga.texto, /Léo/);
   const comRegra = await consultar(db, permissoes, { acao: 'privilegios', inicio: hoje }, hoje, { responsavelId: 99 });
   assert.match(comRegra.texto, /Microfone \| Paco \| Já na escala/);
   assert.match(comRegra.texto, /Volante \| — \| Sem candidato/);
@@ -489,6 +760,42 @@ test('prévia preserva a escala, ignora reunião cancelada e recomenda substitut
   const trocaComRegra = await consultar(db, permissoes, { acao: 'substitutos', privilegio: 'Microfone' }, hoje, { responsavelId: 99 });
   assert.doesNotMatch(trocaComRegra.texto, /Léo/);
   assert.ok(consultasSql.every(sql => sql.startsWith('SELECT')));
+});
+
+test('a recusa mecânica só oferece exceção ao intervalo quando há candidato livre na semana e elegível', async () => {
+  const regrasDaEscala = { intervalo: true, listas: { interno: { ids: ['1', '2', '3'] } }, exclusivos: {}, bloqueios: {} };
+  const publicadores = [
+    { id: 1, nome_completo: 'Publicador que recusou', sexo: 'Masculino', data_batismo: '2000-01-01' },
+    { id: 2, nome_completo: 'Candidato da Semana Vizinha', nome_chamado: 'Dani', sexo: 'Masculino', data_batismo: '2000-01-01' },
+    { id: 3, nome_completo: 'Candidato Ocupado', sexo: 'Masculino', data_batismo: '2000-01-01' },
+    { id: 4, nome_completo: 'Fora da Lista', sexo: 'Masculino', data_batismo: '2000-01-01' },
+  ];
+  const historico = [
+    { reuniao_id: 9, publicador_id: 2, data_reuniao: '2027-01-24', origem: 'privilegios_mecanicos' },
+    { reuniao_id: 10, publicador_id: 3, data_reuniao: '2027-01-27', origem: 'privilegios_mecanicos' },
+  ];
+  const consultar = consultas({ lerRegrasMecanicas: async () => regrasDaEscala, getPublisherAssignments: async () => historico });
+  const db = { query: async sql => {
+    if (sql.includes('FROM reunioes_registro')) return { rows: [{ id: 11, data: '2027-01-31', tipo: 'Fim de Semana' }] };
+    if (sql.includes('FROM privilegios_tipos')) return { rows: [{ id: 2, nome: 'Indicador Interno', ativo: true }] };
+    if (sql.includes('FROM publicadores p')) return { rows: publicadores };
+    assert.match(sql, /FROM reunioes_privilegios/);
+    return { rows: [{ id: 50, reuniao_id: 11, tipo_id: 2, publicador_id: 1 }] };
+  } };
+  const plano = { acao: 'substitutos', privilegio: 'Indicador Interno', inicio: '2027-01-31', fim: '2027-01-31' };
+  const opcoes = { designacaoRecusada: { id: 'mecanico-50', reuniao_id: 11, publicador_id: 1 } };
+  const recusa = await consultar(db, permissoes, plano, '2026-12-21', opcoes);
+  assert.match(recusa.texto, /regra de não repetir em semanas consecutivas/);
+  assert.match(recusa.texto, /Se você autorizar uma exceção para esta reunião, \*\*Dani\*\*/);
+  assert.equal(recusa.substituicao.excecao, true);
+  assert.equal(recusa.substituicao.publicadorId, 2);
+  assert.doesNotMatch(recusa.texto, /Fora da Lista|Candidato Ocupado|Publicador que recusou/);
+  assert.equal(regrasDaEscala.intervalo, true);
+  historico.push({ reuniao_id: 10, publicador_id: 2, data_reuniao: '2027-01-27', origem: 'privilegios_mecanicos' });
+  const semAlternativa = await consultar(db, permissoes, plano, '2026-12-21', opcoes);
+  assert.match(semAlternativa.texto, /Não encontrei candidatos/);
+  assert.equal(semAlternativa.substituicao, undefined);
+  assert.doesNotMatch(semAlternativa.texto, /Dani|exceção/);
 });
 
 test('comandos de memória reconhecem instruções explícitas e aceitam apelido', async () => {
@@ -583,6 +890,7 @@ test('o painel Minhas regras usa o identificador da sessão e só aceita super a
     mecanicas: ['Leitor (apenas aos domingos): Beto'],
     vidaMinisterio: [],
     setoriais: [],
+    substituicoes: null,
   });
   isSuperAdmin = false;
   assert.equal((await route.GET(request)).status, 403);
@@ -594,6 +902,7 @@ test('o painel Minhas regras usa o identificador da sessão e só aceita super a
 
 test('regras dos novos setores acumulam por conta e entram nas recomendações do setor em outra conversa', async () => {
   const registros = new Map();
+  let respostaSalva;
   const executar = consultas({}, 'regra');
   class Pool {
     async connect() { return this; }
@@ -621,7 +930,10 @@ test('regras dos novos setores acumulam por conta e entram nas recomendações d
     getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: acesso }),
     executarRegraPessoal: executar,
     bloquearRegrasDoResponsavel: async (_db, id) => assert.equal(id, 13),
-    salvarInteracao: async () => ({ id: 'nova-conversa' }),
+    salvarInteracao: async (_db, _conta, _id, _versao, _pergunta, resposta) => {
+      respostaSalva = resposta;
+      return { id: 'nova-conversa' };
+    },
     instrucaoDasRegrasSetoriais: regrasSetoriais.instrucaoDasRegrasSetoriais,
     provedoresConfigurados: () => [{ id: 'teste' }],
     criarStreamTextoProvedor: ({ systemInstruction }) => {
@@ -640,11 +952,14 @@ test('regras dos novos setores acumulam por conta e entram nas recomendações d
   assert.deepEqual(registros.get('13:limpeza_semanal'), ['Materiais separados por sala.', 'Confira o salão.']);
   assert.equal(registros.size, 3);
   assert.match(await enviar('Como você recomenda organizar a limpeza semanal?'), /Sugestão de limpeza/);
+  assert.equal(politica.textoDaResposta(respostaSalva, acesso), 'Sugestão de limpeza');
+  assert.match(politica.textoDaResposta(respostaSalva, basico), /Resultado oculto/);
 
   acesso = controle.normalizePermissions({ pages: { assistente: true }, actions: { limpeza_semanal_editar: true } });
   assert.match(await enviar('Adicione uma regra para Discursos Públicos: Regra sem permissão.'), /não tem permissão/);
   assert.deepEqual(registros.get('13:discursos_publicos'), ['Convide por telefone.']);
-  assert.equal(await regrasSetoriais.instrucaoDasRegrasSetoriais(new Pool(), 13, acesso, 'Como organizar discursos públicos?', []), '');
+  assert.deepEqual(await regrasSetoriais.instrucaoDasRegrasSetoriais(new Pool(), 13, acesso, 'Como organizar discursos públicos?', []),
+    { acoes: [], instrucao: '' });
 });
 
 test('adicionar regras mecânicas preserva a lista anterior e suas condições', async () => {

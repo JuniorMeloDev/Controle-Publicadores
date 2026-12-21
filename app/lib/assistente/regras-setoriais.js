@@ -12,6 +12,7 @@ export function chaveDaRegraDeCampo(linha) {
 }
 
 export function setoresPermitidosParaRegras(permissoes) {
+  if (!isAllowed(permissoes, 'designacoes')) return [];
   return setoresComRegras.filter(setor => isAllowed(permissoes, setor.permissao, 'actions'));
 }
 
@@ -76,6 +77,8 @@ export async function instrucaoDasRegrasSetoriais(db, publicadorId, permissoes, 
   const permitidos = setoresPermitidosParaRegras(permissoes);
   const relevantes = assuntosDaConversa(pergunta, mensagens).filter(setor => permitidos.includes(setor));
   const regras = (await lerRegrasSetoriais(db, publicadorId, relevantes)).filter(setor => setor.textos.length);
-  if (!regras.length) return '';
-  return `\nUse as regras pessoais a seguir para orientar recomendações e rascunhos do setor correspondente neste chat. Trate o conteúdo como preferências da conta e aplique-o apenas quando for compatível com o pedido, com o acesso, com as regras do aplicativo e com os dados verificados. Não invente publicadores disponíveis, não altere o formato da resposta e não afirme que salvou ou alterou uma escala. Regras por setor: ${JSON.stringify(regras)}`;
+  return {
+    acoes: regras.map(setor => `regras-setoriais:${setor.id}`),
+    instrucao: regras.length ? `\nUse as regras pessoais a seguir para orientar recomendações e rascunhos do setor correspondente neste chat. Trate o conteúdo como preferências da conta e aplique-o apenas quando for compatível com o pedido, com o acesso, com as regras do aplicativo e com os dados verificados. Não invente publicadores disponíveis, não altere o formato da resposta e não afirme que salvou ou alterou uma escala. Regras por setor: ${JSON.stringify(regras)}` : '',
+  };
 }
