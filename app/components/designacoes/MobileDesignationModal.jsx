@@ -7,13 +7,13 @@ import { useState, useEffect, useRef } from 'react';
 import { usePermissions } from '@/app/components/PermissionsContext';
 import { isAllowed } from '@/app/lib/access-control';
 import { suggestLifeMinistryAssignments } from '@/app/lib/life-ministry-suggestions';
-import { isChairmanshipPart } from '@/app/lib/life-ministry-parts';
+import { getPartTitles, isChairmanshipPart, isStudentAssignmentSlot } from '@/app/lib/life-ministry-parts';
 import { updateDraftAssignments, updateDraftSchedule } from '@/app/lib/life-ministry-draft';
 
 const footerButtonClass = 'h-10 min-w-0 w-full px-3 rounded-md text-sm font-medium inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 disabled:opacity-50 disabled:cursor-not-allowed [&_svg]:shrink-0';
 
 // Internal SearchableSelect Component
-const SearchableSelect = ({ value, options, onChange, placeholder }) => {
+const SearchableSelect = ({ value, options, onChange, placeholder, label }) => {
    const [isOpen, setIsOpen] = useState(false);
    const [searchTerm, setSearchTerm] = useState('');
    const [activeIndex, setActiveIndex] = useState(0);
@@ -38,7 +38,7 @@ const SearchableSelect = ({ value, options, onChange, placeholder }) => {
    // Normalize for accent-insensitive search
    const normalize = (str) => str ? str.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() : '';
    const filteredOptions = options?.filter(o =>
-      normalize(o.label).includes(normalize(searchTerm))
+      normalize(o.label).includes(normalize(searchTerm)) || normalize(o.value).includes(normalize(searchTerm))
    );
 
    const handleSelect = (val) => {
@@ -57,7 +57,7 @@ const SearchableSelect = ({ value, options, onChange, placeholder }) => {
          <button
             type="button"
             ref={triggerRef}
-            aria-label={placeholder || 'Selecionar publicador'}
+            aria-label={label || placeholder || 'Selecionar publicador'}
             aria-expanded={isOpen}
             aria-haspopup="listbox"
             className="w-full text-sm p-2 border border-gray-300 rounded-md bg-white text-gray-900 focus-within:border-purple-500 focus-within:ring-1 focus-within:ring-purple-500 cursor-pointer flex justify-between items-center"
@@ -175,7 +175,7 @@ const normalizeText = (text) => {
       .replace(/[\u0300-\u036f]/g, '');
 };
 
-export function MobileDesignationModal({ isOpen, onClose, schedule: savedSchedule, assignments: savedAssignments, weekDescription, observacaoEvento, publicadores, pessoasEspeciais = [], historyData = [], onSave, isSaving, onPrint, onOpenEmail, onShareWhatsApp }) {
+export function MobileDesignationModal({ isOpen, onClose, schedule: savedSchedule, assignments: savedAssignments, weekDescription, observacaoEvento, publicadores, pessoasEspeciais = [], estudantes = [], erroEstudantes, historyData = [], onSave, isSaving, onPrint, onOpenEmail, onShareWhatsApp }) {
    const [schedule, setSchedule] = useState(() => structuredClone(savedSchedule));
    const [assignments, setAssignments] = useState(() => ({ ...savedAssignments }));
    const onAssignmentChange = (partId, name) => setAssignments(prev => updateDraftAssignments(prev, partId, name));
@@ -201,6 +201,12 @@ export function MobileDesignationModal({ isOpen, onClose, schedule: savedSchedul
       value: p.nome_completo,
       label: `${p.nome_completo} (${p.papel === 'superintendente' ? 'Superintendente' : 'Esposa do superintendente'})`
    }))];
+   const nomesDisponiveis = new Set(pubOptions.map(opcao => opcao.value));
+   const studentOptions = [...pubOptions, ...estudantes.filter(pessoa => !nomesDisponiveis.has(pessoa.nome_completo)).map(pessoa => ({
+      value: pessoa.nome_completo,
+      label: `${pessoa.nome_chamado || pessoa.nome_completo} (Estudante)`
+   }))];
+   const titles = getPartTitles(schedule);
 
    const handleAutoFill = () => {
       onAssignmentChange(suggestLifeMinistryAssignments({ schedule, publishers: publicadores, history: historyData }));
@@ -246,13 +252,16 @@ export function MobileDesignationModal({ isOpen, onClose, schedule: savedSchedul
    const renderEditableItem = (label, partKey, value, subLabel = null, subPartKey = null, subValue = null, editConfig = null) => {
       const displayLabel = formatPartTitle(label);
 
-      const renderSelect = (key, currentVal) => (
-         <SearchableSelect
+      const renderSelect = (key, currentVal, fieldLabel) => {
+         const acceptsStudents = isStudentAssignmentSlot(key, titles[key]);
+         return <SearchableSelect
             value={currentVal || ''}
-            options={pubOptions}
+            options={acceptsStudents ? studentOptions : pubOptions}
+            label={fieldLabel}
+            placeholder={acceptsStudents ? 'Selecione um publicador ou estudante' : undefined}
             onChange={(val) => handleManualChange(key, val)}
-         />
-      );
+         />;
+      };
 
       const isEditingThisContext = editConfig && editingPartIndex?.section === editConfig.section && editingPartIndex?.index === (editConfig.idx ?? null);
 
@@ -286,12 +295,12 @@ export function MobileDesignationModal({ isOpen, onClose, schedule: savedSchedul
                )}
             </div>
 
-            <div className="mb-1">{renderSelect(partKey, value)}</div>
+            <div className="mb-1">{renderSelect(partKey, value, displayLabel)}</div>
 
             {subPartKey && (
                <div className="mt-2 pl-3 border-l-2 border-gray-100">
                   <div className="text-xs font-semibold text-gray-400 uppercase mb-1">{subLabel || 'Ajudante/Leitor'}</div>
-                  <div>{renderSelect(subPartKey, subValue)}</div>
+                  <div>{renderSelect(subPartKey, subValue, `${displayLabel} · ${subLabel || 'Ajudante/Leitor'}`)}</div>
                </div>
             )}
          </div>
@@ -348,6 +357,7 @@ export function MobileDesignationModal({ isOpen, onClose, schedule: savedSchedul
             </DialogHeader>
 
             <div className="flex-1 min-h-0 p-4 overflow-y-auto">
+               {erroEstudantes && <p role="status" className="mb-3 text-sm text-red-700">{erroEstudantes}</p>}
 
                {/* SALÃO PRINCIPAL */}
                {renderSectionHeader(<Users size={16} />, "Salão Principal", "text-blue-600 border-blue-100")}

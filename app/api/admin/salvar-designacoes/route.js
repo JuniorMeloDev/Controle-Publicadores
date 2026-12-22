@@ -5,7 +5,8 @@ import { getUserIdFromRequest, getUserPermissions } from '@/app/lib/server-acces
 import { isAllowed } from '@/app/lib/access-control';
 import { registerAuditLog } from '@/app/lib/audit-log';
 import { lockAssignmentMeeting } from '@/app/lib/meeting-calendar-service';
-import { getPartTitles } from '@/app/lib/life-ministry-parts';
+import { getPartTitles, isStudentAssignmentSlot } from '@/app/lib/life-ministry-parts';
+import { limparNomeDeEstudante, localizarEstudantesPorNome } from '@/app/lib/estudantes-vida-ministerio';
 import { getSpecialParticipants } from '@/app/lib/special-participants';
 
 const pool = new Pool({
@@ -77,16 +78,27 @@ export async function POST(request) {
     const publicadorMap = new Map(pubRes.rows.map(p => [p.nome_completo, p.id]));
     const participantesExternos = [];
     const specialNames = new Set((await getSpecialParticipants(client)).map(p => p.nome_completo).filter(Boolean));
+    const nomesExternos = [...new Set(Object.values(assignments)
+      .filter(nome => typeof nome === 'string' && nome.trim() && !publicadorMap.has(nome) && !specialNames.has(nome))
+      .map(nome => limparNomeDeEstudante(nome).toLowerCase()))];
+    const estudantes = nomesExternos.length ? await localizarEstudantesPorNome(client, nomesExternos) : [];
+    const porNomeDeEstudante = new Map(estudantes.map(pessoa => [pessoa.nome_completo.toLowerCase(), pessoa]));
     for (const [partId, nome] of Object.entries(assignments)) {
       if (!nome || publicadorMap.has(nome)) continue;
       const titulo = partTitles[partId];
       const parteEstudante = (/^tesouro_\d+$/.test(partId) && normalizeStr(titulo).includes('leitura da biblia')) ||
         (/^ministerio_\d+(?:_[12])?$/.test(partId) && !normalizeStr(titulo).includes('consideracao'));
+      const estudante = porNomeDeEstudante.get(limparNomeDeEstudante(nome).toLowerCase());
+      if (estudante && !isStudentAssignmentSlot(partId, titulo)) {
+        await client.query('ROLLBACK');
+        return NextResponse.json({ message: 'Estudantes cadastrados só podem participar da Leitura da Bíblia e das designações de estudante ou ajudante no ministério.' }, { status: 400 });
+      }
       if (!titulo || (!parteEstudante && !specialNames.has(nome)) || typeof nome !== 'string' || !nome.trim()) {
         await client.query('ROLLBACK');
         return NextResponse.json({ message: 'Participantes sem cadastro são permitidos apenas em partes de estudantes.' }, { status: 400 });
       }
-      participantesExternos.push({ parte_id: partId, nome_parte: titulo, nome_completo: nome.trim() });
+      participantesExternos.push({ parte_id: partId, nome_parte: titulo, nome_completo: estudante?.nome_completo || nome.trim(),
+        ...(estudante && { estudante_id: estudante.id, nome_chamado: estudante.nome_chamado }) });
     }
 
     // 1. Salva o Programa

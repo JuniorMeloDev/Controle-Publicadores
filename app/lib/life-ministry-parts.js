@@ -6,6 +6,13 @@ export function isChairmanshipPart(title) {
     return /^(comentarios (iniciais|finais)|cantico|cantemos)\b/.test(normalizePartTitle(title));
 }
 
+export function isStudentAssignmentSlot(slot, title) {
+    if (!title) return false;
+    const normalized = normalizePartTitle(title);
+    return (/^tesouro_\d+$/.test(slot) && /^\d*\s*[.)]?\s*leitura da biblia\b/.test(normalized)) ||
+        (/^ministerio_\d+(?:_[12])?$/.test(slot) && !normalized.includes('consideracao'));
+}
+
 export function truncatePartTitle(title) {
     if (!title) return '';
     const normalized = normalizePartTitle(title);

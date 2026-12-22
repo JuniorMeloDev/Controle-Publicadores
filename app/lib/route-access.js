@@ -48,6 +48,10 @@ export function canAccessRoute(access, pathname, method = 'GET') {
   }
   if (!pathname.startsWith('/api/admin/')) return false;
   const route = pathname.slice('/api/admin/'.length);
+  if (route === 'estudantes') {
+    if (method === 'GET' || method === 'HEAD') return ['publicadores', 'designacoes'].some(page => isAllowed(permissions, page));
+    return method === 'POST' && isAllowed(permissions, 'publicadores') && isAllowed(permissions, 'publicadores_editar', 'actions');
+  }
   if (route === 'assistente') return ['GET', 'HEAD', 'POST', 'DELETE'].includes(method) && isAllowed(permissions, 'assistente');
   if (route === 'assistente/confirmar-substituicao') {
     return method === 'POST' && isAllowed(permissions, 'assistente') && isAllowed(permissions, 'designacoes') &&

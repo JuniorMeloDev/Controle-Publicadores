@@ -4,7 +4,7 @@
 
 import Link from 'next/link';
 import React, { useState, useMemo, useEffect, useRef } from 'react';
-import { Search, ShieldCheck, Star, X, Plus, ChevronDown, ChevronUp, Shuffle, ClipboardCheck, Download } from 'lucide-react';
+import { Search, ShieldCheck, Star, X, Plus, ChevronDown, ChevronUp, Shuffle, ClipboardCheck, Download, BookOpen } from 'lucide-react';
 import { normalizeString } from '@/lib/utils'; 
 
 export default function FiltroELista({ 
@@ -12,6 +12,7 @@ export default function FiltroELista({
     selectedId, 
     onPublicadorSelect, 
     onNovoPublicador,
+    onEstudantes,
     onStartTransfer,
     onExport,
     exporting = false,
@@ -110,6 +111,10 @@ export default function FiltroELista({
                 {exporting ? 'Exportando…' : 'Exportar'}
             </button>
             
+            {onEstudantes && <button type="button" onClick={onEstudantes}
+              className="flex items-center gap-1.5 rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 shadow-xs transition-colors hover:bg-gray-50">
+              <BookOpen size={14} aria-hidden="true" /> Estudante
+            </button>}
             {/* BOTÃO NOVO PUBLICADOR */}
             <button 
                 onClick={onNovoPublicador} 

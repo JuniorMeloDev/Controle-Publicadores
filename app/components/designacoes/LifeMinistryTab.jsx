@@ -162,6 +162,8 @@ export function LifeMinistryTab() {
   const canEmail = isAllowed(permissions, 'designacoes_email', 'actions');
   const [publicadores, setPublicadores] = useState([]);
   const [pessoasEspeciais, setPessoasEspeciais] = useState([]);
+  const [estudantes, setEstudantes] = useState([]);
+  const [erroEstudantes, setErroEstudantes] = useState('');
   const [savedMeetingsList, setSavedMeetingsList] = useState([]);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [exportingMeeting, setExportingMeeting] = useState(null);
@@ -207,7 +209,7 @@ export function LifeMinistryTab() {
           fetch('/api/admin/get-publicadores'),
           fetch('/api/admin/get-reunioes'),
           fetch('/api/admin/get-historico-designacoes?origem=vida_ministerio'),
-          fetch('/api/admin/pessoas-especiais')
+          fetch('/api/admin/pessoas-especiais'),
         ]);
 
         if (!pubRes.ok) throw new Error('Falha ao buscar publicadores');
@@ -236,6 +238,25 @@ export function LifeMinistryTab() {
     }
     fetchData();
   }, []);
+
+  useEffect(() => {
+    if (!isMobileModalOpen) return;
+    const controller = new AbortController();
+    (async () => {
+      try {
+        const response = await fetch('/api/admin/estudantes', { cache: 'no-store', signal: controller.signal });
+        if (!response.ok) throw new Error('Não foi possível carregar os estudantes.');
+        const lista = await response.json();
+        if (controller.signal.aborted) return;
+        setEstudantes(lista);
+        setErroEstudantes('');
+      } catch {
+        if (controller.signal.aborted) return;
+        setErroEstudantes('Não foi possível atualizar a lista de estudantes.');
+      }
+    })();
+    return () => controller.abort();
+  }, [isMobileModalOpen]);
 
   useEffect(() => {
     if (toastData.message) {
@@ -1352,6 +1373,8 @@ export function LifeMinistryTab() {
         observacaoEvento={savedMeetingsList.find(m => m.dataSQL === meetingDates[currentIndex])?.observacao_evento}
         publicadores={publicadores}
         pessoasEspeciais={pessoasEspeciais}
+        estudantes={estudantes}
+        erroEstudantes={erroEstudantes}
         historyData={historyData}
         onSave={handleSaveCurrent}
         isSaving={isSaving}
@@ -1424,7 +1447,11 @@ export function LifeMinistryTab() {
                     part.title?.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().includes('leitura da biblia')) ?? -1;
                   const displayName = slot => {
                     const fullName = assignments[slot];
-                    if (!fullName || schedule.participantes_externos?.some(p => p.parte_id === slot && p.nome_completo === fullName)) return fullName;
+                    if (!fullName) return fullName;
+                    const externo = schedule.participantes_externos?.find(p => p.parte_id === slot && p.nome_completo === fullName);
+                    if (externo) return externo.nome_chamado || fullName;
+                    const estudante = estudantes.find(pessoa => pessoa.nome_completo === fullName);
+                    if (estudante) return estudante.nome_chamado;
                     return publicadores.find(p => p.nome_completo === fullName)?.nome_chamado?.trim() || fullName;
                   };
                   const bibleReader = schedule ? (readingIndex >= 0 ? displayName(`tesouro_${readingIndex}`) : '') : stats?.leitorBiblia;

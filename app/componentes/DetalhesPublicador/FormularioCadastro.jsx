@@ -19,10 +19,11 @@ const LISTA_DESIGNACOES = [
   { id: 'missionario', label: 'Missionário em Campo' },
 ];
 
-export default function FormularioCadastro({ onSaveSuccess, onClose }) {
+export default function FormularioCadastro({ onSaveSuccess, onClose, estudante }) {
   const [gruposList, setGruposList] = useState([]);
   const [formData, setFormData] = useState({
-    contatos_emergencia: [], nome_completo: '', data_nascimento: '', data_batismo: '', nome_grupo: '',
+    contatos_emergencia: [], nome_completo: estudante?.nome_completo || '', nome_chamado: estudante?.nome_chamado || '',
+    data_nascimento: '', data_batismo: '', nome_grupo: '',
     sexo: '', esperanca: '',
     privilegios: [], designacoes: [],
     telefone: '', email: '', cep: '', logradouro: '',
@@ -115,12 +116,16 @@ export default function FormularioCadastro({ onSaveSuccess, onClose }) {
       const response = await fetch('/api/admin/criar-publicador', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formData)
+        body: JSON.stringify({ ...formData, ...(estudante && { estudante_id: estudante.id }) })
       });
 
       const data = await response.json();
 
       if (response.ok) {
+        if (estudante) {
+          onSaveSuccess({ message: data.message, isError: false });
+          return;
+        }
         setMessage('Publicador criado com sucesso!');
         setIsError(false);
         setTimeout(() => onSaveSuccess(), 3000);
@@ -168,7 +173,7 @@ export default function FormularioCadastro({ onSaveSuccess, onClose }) {
 
           {/* Título */}
           <div className="flex-1">
-            <h2 className="text-base font-bold text-gray-900">Novo Publicador</h2>
+            <h2 className="text-base font-bold text-gray-900">{estudante ? 'Converter em publicador' : 'Novo Publicador'}</h2>
             <p className="text-xs text-gray-500">Preencha os dados abaixo</p>
           </div>
 
@@ -206,6 +211,11 @@ export default function FormularioCadastro({ onSaveSuccess, onClose }) {
                     required 
                   />
                 </div>
+{estudante && <div className="min-w-0 sm:col-span-12">
+                  <label htmlFor="nome_chamado" className={labelClass}>Nome chamado</label>
+                  <input type="text" id="nome_chamado" name="nome_chamado" value={formData.nome_chamado}
+                    onChange={handleChange} className={baseInputClass} maxLength={255} required />
+                </div>}
 <div className="min-w-0 sm:col-span-4">
                   <label htmlFor="sexo" className={labelClass}>Sexo</label>
                   <select 
@@ -469,7 +479,7 @@ export default function FormularioCadastro({ onSaveSuccess, onClose }) {
                       <Loader2 className="h-4 w-4 animate-spin" />
                       Criando...
                     </div>
-                  ) : 'Criar Publicador'}
+                  ) : estudante ? 'Converter em publicador' : 'Criar Publicador'}
                 </button>
               </div>
             </div>

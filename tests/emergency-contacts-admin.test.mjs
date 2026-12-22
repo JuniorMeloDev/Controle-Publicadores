@@ -35,6 +35,31 @@ test('publisher creation rolls back if its audit fails', async () => {
   assert.equal(queries.at(-1), 'ROLLBACK');
   assert.equal(queries.includes('COMMIT'), false);
 });
+
+test('student conversion preserves the called name and commits the link with the publisher', async () => {
+  const queries = [];
+  const client = { async query(sql, params) {
+    queries.push({ sql, params });
+    if (sql.includes('FOR UPDATE')) return { rows: [{ nome_chamado: 'Pessoa Exemplo' }] };
+    if (sql.includes('SELECT id FROM grupos')) return { rows: [{ id: 10 }] };
+    if (sql.includes('INSERT INTO publicadores')) return { rows: [{ id: 28 }] };
+    return { rows: [] };
+  }, release() {} };
+  const route = loadRoute('../../app/api/admin/criar-publicador/route.js', {
+    ...dependencies(client), prepararCadastroDeEstudantes: async () => {},
+  });
+  assert.equal((await route.POST(request({ ...body, estudante_id: 14 }))).status, 201);
+  assert.equal(queries.find(q => q.sql.includes('INSERT INTO publicadores')).params[19], 'Pessoa Exemplo');
+  assert.deepEqual(Array.from(queries.find(q => q.sql.includes('UPDATE estudantes_vida_ministerio')).params), [14, 28]);
+  assert.equal(queries.at(-1).sql, 'COMMIT');
+  queries.length = 0;
+  const falhaNaAuditoria = loadRoute('../../app/api/admin/criar-publicador/route.js', {
+    ...dependencies(client), prepararCadastroDeEstudantes: async () => {}, registerAuditLog: async () => { throw new Error('Falha de auditoria'); },
+  });
+  assert.equal((await falhaNaAuditoria.POST(request({ ...body, estudante_id: 14 }))).status, 500);
+  assert.ok(queries.some(q => q.sql.includes('UPDATE estudantes_vida_ministerio')));
+  assert.equal(queries.at(-1).sql, 'ROLLBACK');
+});
 function updateRoute(client) {
   const source = readFileSync(new URL('../app/api/admin/update-publicador/[id]/route.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const context = vm.createContext({ ...dependencies(client), process: { env: {} }, console: { error() {} },

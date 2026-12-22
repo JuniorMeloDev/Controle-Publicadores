@@ -8,6 +8,9 @@ import {DashboardLayout} from '@/app/components/DashboardLayout';
 import FiltroELista from '@/app/componentes/FiltroELista';
 import DetalhesPublicador from '@/app/componentes/DetalhesPublicador/DetalhesPublicador';
 import FormularioCadastro from '@/app/componentes/DetalhesPublicador/FormularioCadastro';
+import { useUserSession } from '@/app/components/UserSessionProvider';
+import { isAllowed } from '@/app/lib/access-control';
+import EstudantesDialog from './EstudantesDialog';
 import { Loader2, X, Shuffle } from 'lucide-react'; 
 import {
   Sheet,
@@ -28,12 +31,15 @@ function getShortName(fullName) {
 }
 
 function GerenciarContent() {
+  const { user } = useUserSession();
   const [publicadores, setPublicadores] = useState([]);
   const [gruposList, setGruposList] = useState([]); 
   const [isLoadingList, setIsLoadingList] = useState(true);
   const [exporting, setExporting] = useState(false);
   const [selectedPublicadorId, setSelectedPublicadorId] = useState(null);
   const [modoNovo, setModoNovo] = useState(false);
+  const [mostrandoEstudantes, setMostrandoEstudantes] = useState(false);
+  const [estudanteParaConverter, setEstudanteParaConverter] = useState(null);
   
   const [successMessage, setSuccessMessage] = useState(null);
   const [errorMessage, setErrorMessage] = useState(null);
@@ -104,6 +110,12 @@ function GerenciarContent() {
     setIsTransferSheetOpen(false);
   };
 
+  const converterEstudante = estudante => {
+    setMostrandoEstudantes(false);
+    handleNovoPublicador();
+    setEstudanteParaConverter(estudante);
+  };
+
   // FUNÇÃO QUE É CHAMADA PELO BOTÃO DE TROCA
   const handleStartTransfer = () => {
     setSelectedPublicadorId(null); 
@@ -115,6 +127,7 @@ function GerenciarContent() {
     setSelectedPublicadorId(null); 
     setModoNovo(false); 
     setIsTransferSheetOpen(false);
+    setEstudanteParaConverter(null);
   };
 
   const handleSaveSuccess = ({ message, isError, keepOpen = false }) => { 
@@ -177,6 +190,7 @@ function GerenciarContent() {
                     selectedId={selectedPublicadorId}
                     onPublicadorSelect={handleSelect}
                     onNovoPublicador={handleNovoPublicador}
+                    onEstudantes={() => setMostrandoEstudantes(true)}
                     onStartTransfer={handleStartTransfer} 
                     onExport={handleExport}
                     exporting={exporting}
@@ -184,6 +198,9 @@ function GerenciarContent() {
             )}
           </div>
       </div>
+
+      {mostrandoEstudantes && <EstudantesDialog podeEditar={isAllowed(user?.permissions, 'publicadores_editar', 'actions')}
+        onClose={() => setMostrandoEstudantes(false)} onConverter={converterEstudante} />}
 
       <Sheet open={isSheetOpen} onOpenChange={(open) => !open && handleCloseDrawer()}>
         
@@ -197,7 +214,7 @@ function GerenciarContent() {
                 {/* CORREÇÃO DO ERRO DE ACESSIBILIDADE RADIX UI */}
                 <SheetHeader className="sr-only">
                     <SheetTitle>
-                        {modoNovo ? "Cadastrar Novo Publicador" : "Editar Publicador"}
+                        {estudanteParaConverter ? 'Converter estudante em publicador' : modoNovo ? 'Cadastrar Novo Publicador' : 'Editar Publicador'}
                     </SheetTitle>
                     <SheetDescription>
                         Formulário para gerenciamento de dados do publicador.
@@ -217,6 +234,7 @@ function GerenciarContent() {
                     )}
                     {modoNovo && (
                         <FormularioCadastro 
+                            estudante={estudanteParaConverter}
                             onSaveSuccess={(data) => handleSaveSuccess({ ...data, keepOpen: false })} 
                             onClose={handleCloseDrawer} 
                         />

@@ -4,7 +4,9 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { loadModule, loadRoute } from './helpers/load-source.mjs';
 
-const { getPartTitles } = await loadModule('../../app/lib/life-ministry-parts.js');
+const { getPartTitles, isStudentAssignmentSlot } = await loadModule('../../app/lib/life-ministry-parts.js');
+const { limparNomeDeEstudante } = await loadModule('../../app/lib/estudantes-vida-ministerio.js');
+const { canAccessRoute } = await loadModule('../../app/lib/route-access.js');
 
 // Names, dates and IDs below are fictitious. These tests never connect to a database.
 const guest = 'Estudante Fictício Ômega';
@@ -15,7 +17,34 @@ const schedule = {
     ministry: [{ title: 'Iniciando conversas (3 min)' }], living: []
 };
 
-function savingRoute(specialParticipants = []) {
+test('a student can be registered with two names and listed by assignment viewers', async () => {
+    const rota = '/api/admin/estudantes';
+    const acesso = { permissions: { pages: { designacoes: true }, actions: {} } };
+    assert.equal(canAccessRoute(acesso, rota, 'GET'), true);
+    assert.equal(canAccessRoute(acesso, rota, 'POST'), false);
+    assert.equal(canAccessRoute({ permissions: { pages: { publicadores: true }, actions: { publicadores_editar: true } } }, rota, 'POST'), true);
+
+    const calls = [];
+    const client = { async query(sql, params) {
+        calls.push(sql);
+        if (sql.includes('INSERT INTO estudantes_vida_ministerio')) {
+            assert.deepEqual(Array.from(params), [guest, 'Ômega']);
+            return { rows: [{ id: 34, nome_completo: guest, nome_chamado: 'Ômega' }] };
+        }
+        return { rows: [] };
+    }, release() {} };
+    const route = loadRoute('../../app/api/admin/estudantes/route.js', {
+        Pool: class { connect() { return client; } }, limparNomeDeEstudante,
+        prepararCadastroDeEstudantes: async () => {}, registerAuditLog: async () => {}, getUserIdFromRequest: () => 7,
+    });
+    const result = await route.POST({ json: async () => ({ nome_completo: ` ${guest} `, nome_chamado: ' Ômega ' }) });
+    assert.equal(result.status, 201);
+    assert.equal(result.body.nome_chamado, 'Ômega');
+    assert.equal(calls.at(-1), 'COMMIT');
+    assert.equal(calls.some(sql => sql.includes('INSERT INTO publicadores')), false);
+});
+
+function savingRoute(specialParticipants = [], estudantes = []) {
     const calls = [];
     const client = { query: async (sql, params) => {
         calls.push({ sql, params });
@@ -26,7 +55,8 @@ function savingRoute(specialParticipants = []) {
     const route = loadRoute('../../app/api/admin/salvar-designacoes/route.js', {
         Pool: class { connect() { return client; } },
         getUserIdFromRequest: () => 990001, getUserPermissions: async () => ({}),
-        isAllowed: () => true, registerAuditLog: async () => {}, getPartTitles,
+        isAllowed: () => true, registerAuditLog: async () => {}, getPartTitles, isStudentAssignmentSlot,
+        limparNomeDeEstudante, localizarEstudantesPorNome: async (_client, nomes) => estudantes.filter(pessoa => nomes.includes(pessoa.nome_completo.toLowerCase())),
         getSpecialParticipants: async () => specialParticipants
     });
     return { ...route, calls };
@@ -43,6 +73,30 @@ test('a student without a publisher record is saved in the program without creat
     assert.equal(program.participantes_externos[0].parte_id, 'tesouro_0');
     assert.equal(route.calls.filter(c => c.sql.includes('INSERT INTO designacoes_reuniao')).length, 1);
     assert.equal(route.calls.some(c => c.sql.includes('INSERT INTO publicadores')), false);
+});
+
+test('registered students can be selected as student or assistant without a publisher assignment record', async () => {
+    const estudante = { id: 34, nome_completo: guest, nome_chamado: 'Ômega' };
+    const parts = getPartTitles(schedule);
+    assert.equal(isStudentAssignmentSlot('tesouro_0', parts.tesouro_0), true);
+    assert.equal(isStudentAssignmentSlot('tesouro_1', 'Joias espirituais (10 min)'), false);
+    assert.equal(isStudentAssignmentSlot('tesouro_2', 'Leitura da Bíblia (4 min)'), true);
+    assert.equal(isStudentAssignmentSlot('ministerio_0_1', parts.ministerio_0_1), true);
+    assert.equal(isStudentAssignmentSlot('ministerio_0_2', parts.ministerio_0_2), true);
+    assert.equal(isStudentAssignmentSlot('ministerio_0_2', 'Consideração (5 min)'), false);
+    const route = savingRoute([], [estudante]);
+    const save = async slot => route.POST({ json: async () => ({
+        scheduleData: schedule, meetingDate: '2030-01-09', assignments: { [slot]: guest }
+    }) });
+    assert.equal((await save('oracao_final')).status, 400);
+    for (const slot of ['ministerio_0_1', 'ministerio_0_2']) {
+        assert.equal((await save(slot)).status, 201);
+        const saved = JSON.parse(route.calls.findLast(call => call.sql.includes('INSERT INTO reunioes_dados')).params[1]);
+        assert.deepEqual(saved.participantes_externos[0], {
+            parte_id: slot, nome_parte: parts[slot], nome_completo: guest, estudante_id: 34, nome_chamado: 'Ômega',
+        });
+    }
+    assert.equal(route.calls.some(call => call.sql.includes('INSERT INTO designacoes_reuniao')), false);
 });
 
 test('saving only an assistant records the explicit slot for the history', async () => {
