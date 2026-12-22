@@ -71,6 +71,7 @@ function handler({ atual = previa, acesso = permissoes, userId = 7, conflito = f
     Pool: class { connect() { conectou = true; return client; } },
     authorizeRequest: async () => negado,
     getUserIdFromRequest: () => userId,
+    responsavelDasRegrasDoAssistente: async () => 3,
     getUserAccess: async () => ({ permissions: acesso }),
     todayInBrazil: () => '2030-01-08',
     podeConsultar, aplicarAlteracoesDaPrevia, correspondePrevia, verificarComprovantePrevia, gravarAtribuicaoMecanica, bloquearRegrasDoResponsavel,
@@ -78,7 +79,7 @@ function handler({ atual = previa, acesso = permissoes, userId = 7, conflito = f
       assert.equal(plano.inicio, previa.inicio);
       assert.equal(plano.fim, previa.fim);
       assert.equal(options.bloquearReunioes, true);
-      assert.equal(options.responsavelId, userId);
+      assert.equal(options.responsavelId, 3);
       assert.equal(hoje, '2030-01-08');
       return { previa: atual, edicao: { elegiveis: { 2: [11, 12, 15] }, ocupados: { '2030-01-07': ['12'] } } };
     },
@@ -101,7 +102,7 @@ test('confirma apenas as vagas sugeridas pelo servidor e audita o responsável n
   assert.equal(response.status, 200);
   assert.equal(response.body.total, 1);
   assert.equal(route.comandos[0].sql, 'BEGIN');
-  assert.ok(route.comandos.some(query => query.sql.includes('FOR NO KEY UPDATE') && query.params[0] === 7));
+  assert.ok(route.comandos.some(query => query.sql.includes('FOR NO KEY UPDATE') && query.params[0] === 3));
   const inserts = route.comandos.filter(query => query.sql.startsWith('INSERT'));
   assert.deepEqual(inserts.map(query => query.params), [[1, 2, 11]]);
   assert.match(inserts[0].sql, /WHERE reunioes_privilegios.publicador_id IS NULL/);

@@ -79,6 +79,6 @@ export async function instrucaoDasRegrasSetoriais(db, publicadorId, permissoes, 
   const regras = (await lerRegrasSetoriais(db, publicadorId, relevantes)).filter(setor => setor.textos.length);
   return {
     acoes: regras.map(setor => `regras-setoriais:${setor.id}`),
-    instrucao: regras.length ? `\nUse as regras pessoais a seguir para orientar recomendações e rascunhos do setor correspondente neste chat. Trate o conteúdo como preferências da conta e aplique-o apenas quando for compatível com o pedido, com o acesso, com as regras do aplicativo e com os dados verificados. Não invente publicadores disponíveis, não altere o formato da resposta e não afirme que salvou ou alterou uma escala. Regras por setor: ${JSON.stringify(regras)}` : '',
+    instrucao: regras.length ? `\nUse as regras da congregação a seguir para orientar recomendações e rascunhos do setor correspondente neste chat. Aplique-as quando forem compatíveis com o pedido, com o acesso, com as regras do aplicativo e com os dados verificados. Não invente publicadores disponíveis, não altere o formato da resposta e não afirme que salvou ou alterou uma escala. Regras por setor: ${JSON.stringify(regras)}` : '',
   };
 }

@@ -1,5 +1,5 @@
 import { getPartTitles, normalizePartTitle } from './life-ministry-parts.js';
-import { ehJoiasEspirituais, grupoDoSlotVidaMinisterio } from './assistente/regras-vida-ministerio.js';
+import { ehJoiasEspirituais, grupoDoSlotVidaMinisterio, nomeDoTipoDeCadastro, publicadorTemTipoDeCadastro, slotDeAjudanteVidaMinisterio } from './assistente/regras-vida-ministerio.js';
 
 const anciao = pessoa => pessoa.privilegios?.includes('anciao') === true;
 const servo = pessoa => pessoa.privilegios?.includes('servo_ministerial') === true;
@@ -10,13 +10,13 @@ const regrasPorFuncao = {
   tesouros: { descricao: 'Anciãos ou servos ministeriais', aceita: pessoa => anciao(pessoa) || servo(pessoa) },
   oracao: { descricao: 'Irmãos', aceita: irmao },
   leitura: { descricao: 'Irmãos que não são anciãos nem servos ministeriais', aceita: pessoa => irmao(pessoa) && !anciao(pessoa) && !servo(pessoa) },
+  estudo_leitor: { descricao: 'Qualquer publicador ativo', aceita: () => true },
   irmaosSemAnciaos: { descricao: 'Irmãos que não são anciãos', aceita: pessoa => irmao(pessoa) && !anciao(pessoa) },
   irmas: { descricao: 'Irmãs', aceita: pessoa => pessoa.sexo === 'Feminino' },
 };
 
 function regraDaParte(grupo, slot) {
   if (['presidente', 'vida', 'estudo_dirigente'].includes(grupo)) return regrasPorFuncao.anciaos;
-  if (grupo === 'estudo_leitor') return regrasPorFuncao.irmaosSemAnciaos;
   if (grupo === 'ministerio') {
     if (/^ministerio_\d+_[12]$/.test(slot)) return regrasPorFuncao.irmas;
     if (/^ministerio_\d+$/.test(slot)) return regrasPorFuncao.irmaosSemAnciaos;
@@ -26,6 +26,7 @@ function regraDaParte(grupo, slot) {
 }
 
 function cargosDaParte(regras, grupo, partTitle) {
+  if (grupo === 'estudo_leitor' || grupo === 'oracao') return undefined;
   const cargos = regras?.cargos;
   if (grupo === 'tesouros' && ehJoiasEspirituais(partTitle)) {
     return cargos?.joias || cargos?.tesouros;
@@ -35,6 +36,14 @@ function cargosDaParte(regras, grupo, partTitle) {
 
 export function requisitoParaParteVidaMinisterio(slot, partTitle, regras) {
   const grupo = grupoDoSlotVidaMinisterio(slot, partTitle);
+  const lista = regras?.listas?.[grupo];
+  if (lista?.filtros) return 'Conforme as listas cadastradas';
+  if (lista?.tiposDoCadastro?.length) {
+    const tipos = lista.tiposDoCadastro.map(nomeDoTipoDeCadastro).filter(Boolean).join(' ou ');
+    return `Somente ${tipos}${lista.ids.length ? ' ou publicadores da lista cadastrada' : ''}`;
+  }
+  if (grupo === 'estudo_leitor' && regras?.listas?.estudo_leitor) return 'Somente publicadores da lista cadastrada';
+  if (grupo === 'oracao' && regras?.listas?.oracao) return 'Somente irmãos da lista cadastrada';
   const cargos = cargosDaParte(regras, grupo, partTitle);
   if (!cargos) return regraDaParte(grupo, slot)?.descricao;
   const requisito = `Somente ${cargos.permitidos.map(cargo => nomeDosCargos[cargo]).join(' ou ')}`;
@@ -44,7 +53,7 @@ export function requisitoParaParteVidaMinisterio(slot, partTitle, regras) {
 export function isEligibleForLifeMinistrySlot(publisher, slot, partTitle, regras) {
   const grupo = grupoDoSlotVidaMinisterio(slot, partTitle);
   const cargos = cargosDaParte(regras, grupo, partTitle);
-  const aceita = cargos && grupo === 'estudo_leitor' ? irmao(publisher) : regraDaParte(grupo, slot)?.aceita(publisher);
+  const aceita = regraDaParte(grupo, slot)?.aceita(publisher);
   if (['inativos', 'removidos'].includes(normalizePartTitle(publisher.nome_grupo)) || !aceita) return false;
   if (cargos && !cargos.permitidos.some(cargo => publisher.privilegios?.includes(cargo))) return false;
   if (!regras) return true;
@@ -53,8 +62,10 @@ export function isEligibleForLifeMinistrySlot(publisher, slot, partTitle, regras
   const exclusivos = regras.exclusivos?.[id];
   const lista = grupo && regras.listas?.[grupo];
   if (bloqueios?.includes('*') || (grupo && bloqueios?.includes(grupo))) return false;
-  if (exclusivos && (!grupo || !exclusivos.includes(grupo))) return false;
-  if (lista && !lista.ids.includes(id)) return false;
+  if (exclusivos && !exclusivos.includes(grupo) &&
+    !(exclusivos.includes('ministerio_ajudante') && slotDeAjudanteVidaMinisterio(slot))) return false;
+  if (lista && !(lista.filtros || [lista]).every(filtro => filtro.ids.includes(id) ||
+    filtro.tiposDoCadastro?.some(tipo => publicadorTemTipoDeCadastro(publisher, tipo)))) return false;
   return true;
 }
 
@@ -184,7 +195,7 @@ export function suggestLifeMinistryAssignments({
       const estudo = normalizePartTitle(part.title).includes('estudo biblico');
       fill(estudo ? `vida_${index}_1` : `vida_${index}`);
     });
-    if (regras?.cargos?.estudo_leitor) {
+    if (regras?.listas?.estudo_leitor) {
       schedule.living?.forEach((part, index) => {
         if (normalizePartTitle(part.title).includes('estudo biblico')) fill(`vida_${index}_2`);
       });

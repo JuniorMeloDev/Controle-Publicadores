@@ -30,8 +30,8 @@ export default function MinhasRegras({ regras, onClose }) {
   return <Dialog open onOpenChange={aberto => { if (!aberto) onClose(); }}>
     <DialogContent className="flex max-h-[85dvh] w-[calc(100%-2rem)] max-w-2xl flex-col overflow-hidden rounded-xl border-gray-200 bg-white p-4 text-gray-900 sm:p-6">
       <DialogHeader className="shrink-0 pr-8 text-left">
-        <DialogTitle>Minhas regras</DialogTitle>
-        <DialogDescription>Regras que o Assistente aplica às sugestões da sua conta.</DialogDescription>
+        <DialogTitle>Regras do Assistente</DialogTitle>
+        <DialogDescription>Estas regras valem para todas as contas com acesso ao Assistente, conforme a área permitida para cada conta.</DialogDescription>
       </DialogHeader>
       <Tabs value={guiaAtiva} onValueChange={setGuiaAtiva} className="flex min-h-0 flex-1 flex-col">
         <TabsList role="tablist" aria-label="Áreas das regras" onKeyDown={navegarGuias}
@@ -54,7 +54,10 @@ export default function MinhasRegras({ regras, onClose }) {
             <strong>Vida e Ministério</strong> · Prioriza quem tem mais partes registradas nos últimos {regras.substituicoes.mesesRecentes}
             {regras.substituicoes.mesesRecentes === 1 ? ' mês' : ' meses'}.
           </p>}
-          {!['exclusoes', 'substituicoes'].includes(guia.id) && <p className="border-t border-gray-200 pt-3 text-sm text-gray-600">
+          {guia.id === 'vida-ministerio' && <p className="border-t border-gray-200 pt-3 text-sm text-gray-600">
+            Envie cada regra pelo chat começando com “Adicione uma regra para Vida e Ministério”. Ela só será aplicada depois que o super admin aprovar a sugestão.
+          </p>}
+          {!['exclusoes', 'substituicoes', 'vida-ministerio'].includes(guia.id) && <p className="border-t border-gray-200 pt-3 text-sm text-gray-600">
             Para acrescentar regras, comece a mensagem com “Adicione uma regra para {guia.nome}”.
           </p>}
           {guia.id === 'servico_campo' && <p className="text-sm text-gray-600">

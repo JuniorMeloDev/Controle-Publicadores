@@ -6,7 +6,7 @@ import { registerAuditLog } from '@/app/lib/audit-log';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { executarPedidoDeCampo, prepararGravacaoDeCampo, verificarComprovanteDeCampo } from '@/app/lib/assistente/campo';
 import { podeConsultar } from '@/app/lib/assistente/politica';
-import { bloquearRegrasDoResponsavel } from '@/app/lib/assistente/regras';
+import { bloquearRegrasDoResponsavel, responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { mutateFieldService } from '@/app/lib/field-service-server';
 
 export const runtime = 'nodejs';
@@ -33,10 +33,11 @@ export async function POST(request) {
     transacao = true;
     const acesso = await getUserAccess(client, userId);
     if (!podeConsultar(acesso?.permissions, 'planejar-campo')) return retornar('Acesso negado para confirmar a programação.', 403);
-    await bloquearRegrasDoResponsavel(client, userId);
+    const regrasId = await responsavelDasRegrasDoAssistente(client);
+    if (regrasId) await bloquearRegrasDoResponsavel(client, regrasId);
     await client.query('SELECT pg_advisory_xact_lock(73428191)');
     await client.query('SELECT id FROM grupos ORDER BY id FOR SHARE');
-    const { previa } = await executarPedidoDeCampo(client, acesso.permissions, comprovante.pedido, userId, todayInBrazil());
+    const { previa } = await executarPedidoDeCampo(client, acesso.permissions, comprovante.pedido, regrasId, todayInBrazil());
     const { records, erro, status } = prepararGravacaoDeCampo(previa, comprovante, corpo.alteracoes);
     if (erro) return retornar(erro, status);
 

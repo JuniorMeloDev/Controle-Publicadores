@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { extrairEscalaPdf, normalizarEscala } from './escalaPdf.js';
-import { nomeDeTratamento } from './personalizacao.js';
+import { nomeDeExibicao } from './personalizacao.js';
 import { getCalendarContext, withCalendarState } from '../meeting-calendar-service.js';
 import { isEligibleForMechanicalType, isMechanicalTypeApplicable, listarPublicadoresMecanicos } from '../mechanical-assignments.js';
 import { colunasLegadas } from '../mechanical-assignment-save.js';
@@ -89,7 +89,7 @@ export function montarPreviaImportacao(escala, estado) {
   const reunioesPorDia = agrupar(reunioes, item => item.data);
   const tiposPorNome = agrupar(tipos, item => normalizarEscala(item.nome));
   const atribuidas = agrupar(atribuicoes, item => `${item.reuniao_id}:${item.tipo_id}`);
-  const nomes = new Map(pessoas.map(pessoa => [pessoa.id, nomeDeTratamento(pessoa) || `Publicador #${pessoa.id}`]));
+  const nomes = new Map(pessoas.map(pessoa => [pessoa.id, nomeDeExibicao(pessoa) || `Publicador #${pessoa.id}`]));
   const vagasRepetidas = agrupar(vagas, vaga => `${vaga.data}:${vaga.privilegio}`);
   const catalogo = {};
   const opcoesElegiveis = (candidatos, tipo) => candidatos.filter(pessoa =>

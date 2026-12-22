@@ -8,7 +8,7 @@ import { gravarAtribuicaoMecanica } from '@/app/lib/mechanical-assignment-save';
 import { executarConsultaAssistente } from '@/app/lib/assistente/consultas';
 import { aplicarAlteracoesDaPrevia, correspondePrevia, verificarComprovantePrevia } from '@/app/lib/assistente/confirmacao-privilegios';
 import { podeConsultar } from '@/app/lib/assistente/politica';
-import { bloquearRegrasDoResponsavel } from '@/app/lib/assistente/regras';
+import { bloquearRegrasDoResponsavel, responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 
 export const runtime = 'nodejs';
 const pool = new Pool({ connectionString: process.env.POSTGRES_URL });
@@ -38,10 +38,11 @@ export async function POST(request) {
     transacao = true;
     const acesso = await getUserAccess(client, userId);
     if (!podeConsultar(acesso?.permissions, 'privilegios')) return retornar('Acesso negado para confirmar a escala.', 403);
-    await bloquearRegrasDoResponsavel(client, userId);
+    const regrasId = await responsavelDasRegrasDoAssistente(client);
+    if (regrasId) await bloquearRegrasDoResponsavel(client, regrasId);
 
     const { previa, edicao } = await executarConsultaAssistente(client, acesso.permissions,
-      { acao: 'privilegios', inicio: comprovante.semana, fim: comprovante.fim }, todayInBrazil(), { bloquearReunioes: true, responsavelId: userId });
+      { acao: 'privilegios', inicio: comprovante.semana, fim: comprovante.fim }, todayInBrazil(), { bloquearReunioes: true, responsavelId: regrasId });
     if (!correspondePrevia(previa, comprovante)) return retornar(conflito, 409);
 
     const { vagas, erro } = aplicarAlteracoesDaPrevia(previa, edicao, alteracoes);

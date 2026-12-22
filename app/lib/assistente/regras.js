@@ -4,7 +4,7 @@ const excluir = /^(?:(?:n[aã]o|nunca(?: mais)?)\s+(?:considere|sugira|inclua|es
 const excluirInvertido = /^(?:coloque|adicione|inclua|registre|anote|salve)\s+(.+?)\s+para\s+n[aã]o\s+ser(?:em)?\s+(?:designad[oa]s?|escalad[oa]s?|sugerid[oa]s?)$/iu;
 const listarParaExcluir = /^(?:publicadores|pessoas) que n[aã]o (?:ser[aã]o|(?:devem|podem) ser) (?:designad[oa]s?|escalad[oa]s?|sugerid[oa]s?)\s*:\s*(.+)$/iu;
 const liberar = /^(?:(?:pode\s+)?volt[ea]r?\s+a\s+(?:considerar|sugerir|incluir|escalar|designar|indicar)|(?:considere|sugira|inclua|escale|designe) novamente|(?:retire|remova|esque[cç]a)\s+(?:a\s+)?(?:exclus[aã]o|regra de exclus[aã]o)\s+d[eo]|libere)\s+(.+)/iu;
-const listar = /^(?:quais (?:s[aã]o )?(?:as )?(?:minhas )?regras(?: voc[eê] (?:aprendeu|guardou|lembra))?|(?:mostre|liste|veja|ver) (?:as )?(?:minhas )?regras(?: salvas)?)$/iu;
+const listar = /^(?:quais (?:s[aã]o )?(?:as )?(?:minhas )?regras(?: do assistente| voc[eê] (?:aprendeu|guardou|lembra))?|(?:mostre|liste|veja|ver) (?:as )?(?:minhas )?regras(?: salvas| do assistente)?)$/iu;
 const sufixoDesignacao = /\s+(?:para|em|nas?|das?|de)\s+(?:(?:nenhum[ao]|qualquer|todas? as|mais|futuras?|pr[oó]ximas?)\s+)?(?:minhas\s+)?(?:designa[cç](?:[aã]o|[oõ]es)|sugest(?:[aã]o|[oõ]es)|escalas?|partes?|privil[eé]gios?)(?:\s+(?:(?:ou|e)\s+(?:nenhum[ao]\s+)?(?:partes?|privil[eé]gios?|designa[cç](?:[aã]o|[oõ]es))|mec[aâ]nicos|futuras?|pr[oó]ximas?))*$/iu;
 
 export function interpretarRegraPessoal(pergunta) {
@@ -59,6 +59,15 @@ export async function criarTabelaRegras(db) {
 async function regrasDisponiveis(db) {
   const { rows } = await db.query("SELECT to_regclass('assistente_pessoas_excluidas') AS tabela");
   return Boolean(rows[0]?.tabela);
+}
+
+export async function responsavelDasRegrasDoAssistente(db) {
+  const configurado = process.env.ASSISTENTE_REGRAS_RESPONSAVEL_ID?.trim() || null;
+  const { rows } = await db.query(`SELECT publicador_id FROM acessos_app
+    WHERE super_admin = TRUE AND ($1::integer IS NULL OR publicador_id = $1)
+    ORDER BY publicador_id LIMIT 1`, [configurado]);
+  if (configurado && !rows.length) throw new Error('O responsável configurado pelas regras precisa ser super admin.');
+  return rows[0]?.publicador_id ?? null;
 }
 
 export async function bloquearRegrasDoResponsavel(db, responsavelId) {

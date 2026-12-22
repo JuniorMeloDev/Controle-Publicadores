@@ -48,6 +48,12 @@ Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/bui
 2. Configure no servidor ao menos uma chave de API. O Assistente tenta os provedores configurados na ordem Gemini, Groq, Mistral, OpenRouter, NVIDIA e Cerebras. Use `GEMINI_MODEL` para trocar o modelo Gemini e `GEMINI_TIMEOUT_MS` para definir o tempo de espera em milissegundos, dentro do limite total de 50 segundos da chamada de chat. A NVIDIA usa `NVIDIA_API_KEY` e o modelo `nvidia/nemotron-3.5-lightning-30b-a3b` por padrão. `NVIDIA_MODEL` é opcional.
 3. Em **Gestão de Acessos → Telas**, marque **Assistente** para os publicadores escolhidos. O link aparece na seção **Congregação**.
 
+As sugestões de regras de **Vida e Ministério** ficam pendentes até o super admin revisá-las no botão **Aprovar regras**. Cada linha é aprovada ou rejeitada individualmente; regras aprovadas são compartilhadas com a congregação.
+
+Ao cadastrar uma regra pelo chat, o Assistente pede a área ou os detalhes que faltarem e mostra o que entendeu. Responda **Sim** para prosseguir, **Não** para cancelar ou escreva uma correção.
+
+O painel **Regras do Assistente** reúne a configuração compartilhada por quem usa o chat, respeitando o acesso de cada conta às áreas. O super admin gerencia as regras compartilhadas. As regras anteriores são lidas do cadastro do super admin com menor ID. Em um ambiente com vários super admins, configure `ASSISTENTE_REGRAS_RESPONSAVEL_ID` com o ID do super admin que cadastrou as regras que devem valer para todos.
+
 Antes de exibir a resposta, o chat dá até 8 segundos para cada provedor começar a enviar texto. Se a tentativa falhar, o chat passa ao próximo provedor disponível. O histórico pertence à conta do publicador e fica fora da exportação de backup pela interface.
 
 Com acesso a **Designações**, o Assistente consulta a escala pelo **Nome chamado** do publicador. Se houver mais de uma pessoa com o mesmo apelido, acrescente o sobrenome. O nome completo também pode ser usado na busca. **Gerenciar confirmações e receber recusas** habilita consultas de confirmações. **Editar Privilégios Mecânicos** habilita prévias da semana e sugestões de substitutos com as regras da escala. O servidor apresenta os resultados da consulta diretamente no chat, e o histórico exige a mesma permissão para reabri-los. O provedor interpreta as perguntas a partir do texto da conversa e recebe um resumo neutro no lugar dos resultados de consultas anteriores.

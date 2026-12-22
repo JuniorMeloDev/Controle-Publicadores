@@ -12,7 +12,7 @@ import { alterarExclusao, listarExclusoes } from './regras.js';
 import { compilarRegrasMecanicas, lerRegrasMecanicas, renomearTituloRegraMecanica, salvarRegrasMecanicas } from './regras-mecanicas.js';
 import { getPartTitles, isChairmanshipPart, matchLifeMinistrySlots } from '../life-ministry-parts.js';
 import { isEligibleForLifeMinistrySlot, rankLifeMinistryCandidates, requisitoParaParteVidaMinisterio, suggestLifeMinistryAssignments } from '../life-ministry-suggestions.js';
-import { compilarRegrasVidaMinisterio, lerRegrasVidaMinisterio, renomearTituloRegraVidaMinisterio, salvarRegrasVidaMinisterio } from './regras-vida-ministerio.js';
+import { atualizarTituloRegraVidaMinisterio, campoDoTipoDeCadastro, compilarRegrasVidaMinisterio, lerRegrasVidaMinisterio, lerRegrasVidaMinisterioLegadas, nomeDoTipoDeCadastro, publicadorTemTipoDeCadastro, salvarRegrasVidaMinisterio } from './regras-vida-ministerio.js';
 import { guardarRegrasSetoriais, setoresPermitidosParaRegras } from './regras-setoriais.js';
 import { lerRegraDeSubstituicao, ordenarCandidatosDeSubstituicao, periodoRecenteDeSubstituicao, prepararRegraDeSubstituicao, salvarRegraDeSubstituicao } from './regras-substituicao.js';
 
@@ -196,7 +196,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
   }
 
   const [publicadores, gravadas, historico, excluidos] = await Promise.all([
-    client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.privilegios, g.nome_grupo
+    client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.privilegios, p.designacoes, g.nome_grupo
       FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
       WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id`),
     client.query(`SELECT d.id, d.data_reuniao, d.nome_parte, p.id AS publicador_id, p.nome_completo, p.nome_chamado
@@ -338,7 +338,7 @@ function responderSubstituicao({ candidatos, vaga, pedido, cabecalho, link, exce
     return {
       texto: cabecalho + aviso + '\n\n' + tabela(['Candidato', 'Última designação registrada'],
         alternativas.map(item => [item.nome, item.ultima_designacao ? formatDateBR(item.ultima_designacao) : 'Sem registro anterior'])) +
-        '\n\nDigite o nome do publicador que você quer escolher.' + rodape,
+        '\n\nDigite o nome de um candidato. O primeiro nome basta se identificar uma só pessoa.' + rodape,
       alternativas: alternativas.map(item => item.nome),
       candidatosExibidos: alternativas.map(item => item.id),
     };
@@ -397,7 +397,7 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
   }
 
   const [publicadores, gravadas, historico, excluidos, regraDeSubstituicao] = await Promise.all([
-    client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.privilegios, g.nome_grupo
+    client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.privilegios, p.designacoes, g.nome_grupo
       FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
       WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id`),
     client.query(`SELECT d.id, d.data_reuniao, d.nome_parte, d.reuniao_id, p.id AS publicador_id, p.nome_completo, p.nome_chamado
@@ -645,7 +645,7 @@ async function consultarPrivilegios(client, plano, hoje, permissoes, { bloquearR
   });
   const texto = `### Prévia dos Privilégios Mecânicos\n\n${periodo(inicio, fim)}\n\n` + secoes.join('\n\n') +
     (regras && vagas.some(vaga => vaga.situacao === 'Sem candidato')
-      ? '\n\nAs vagas marcadas como “Sem candidato” ficaram abertas após aplicar a elegibilidade, a disponibilidade e suas regras.' : '') +
+      ? '\n\nAs vagas marcadas como “Sem candidato” ficaram abertas após aplicar a elegibilidade, a disponibilidade e as regras do Assistente.' : '') +
     (sugestoes.length ? '\n\nAs novas sugestões precisam de confirmação para entrar na escala.' : '\n\nNenhuma atribuição nova foi sugerida.') + link;
   if (!sugestoes.length) return { texto, previa: null };
 
@@ -700,6 +700,25 @@ export function planoDaSubstituicao(designacao) {
 export async function executarConsultaAssistente(client, permissoes, plano, hoje, opcoes = {}) {
   const acao = plano.acao === 'substitutos' && plano.categoria === 'vida_ministerio' ? 'vida_ministerio' : plano.acao;
   if (!podeConsultar(permissoes, acao)) return { texto: consultaNaoPermitida, acao: null };
+  if (acao === 'grupos-publicadores') {
+    const tipos = [...new Set(plano.tipos || [])].filter(tipo => campoDoTipoDeCadastro(tipo));
+    const privilegios = tipos.filter(tipo => campoDoTipoDeCadastro(tipo) === 'privilegios');
+    const designacoes = tipos.filter(tipo => campoDoTipoDeCadastro(tipo) === 'designacoes');
+    if (!tipos.length) return { texto: 'Qual privilégio ou designação do cadastro você quer consultar?', acao };
+    const { rows } = await client.query(`SELECT p.nome_completo, p.privilegios, p.designacoes
+      FROM publicadores p LEFT JOIN grupos g ON g.id = p.grupo_id
+      WHERE (g.id IS NULL OR g.ativo = TRUE)
+        AND LOWER(TRIM(COALESCE(g.nome_grupo, ''))) NOT IN ('inativos', 'removidos')
+        AND (p.privilegios::text[] && $1::text[] OR p.designacoes::text[] && $2::text[])
+      ORDER BY p.nome_completo, p.id`, [privilegios, designacoes]);
+    const grupos = tipos.map(tipo => {
+      const nome = nomeDoTipoDeCadastro(tipo);
+      const pessoas = rows.filter(pessoa => publicadorTemTipoDeCadastro(pessoa, tipo));
+      const lista = pessoas.map(pessoa => '- ' + textoSeguro(pessoa.nome_completo)).join('\n');
+      return `### ${nome[0].toUpperCase() + nome.slice(1)} (${pessoas.length})\n\n${lista || 'Nenhum publicador ativo com esse registro.'}`;
+    });
+    return { texto: grupos.join('\n\n'), acao };
+  }
   if (acao === 'dados-publicador' || acao === 'cartao-publicador') {
     const tela = acao === 'dados-publicador' || isAllowed(permissoes, 'publicadores')
       ? '[Publicadores](/admin/gerenciar)' : '[Relatórios](/admin/relatorios)';
@@ -858,6 +877,56 @@ function resolverNomesDoBloco(comando, publicadores, operacao, rotuloVazio) {
   return { encontrados };
 }
 
+export async function prepararSugestoesRegrasVidaMinisterio(client, permissoes, comando, nome = '') {
+  const acao = 'regras-vida-ministerio';
+  if (!isAllowed(permissoes, 'designacoes_salvar', 'actions')) {
+    return { texto: 'Sua conta precisa da permissão Salvar Designações para sugerir regras de Vida e Ministério.', acao: null };
+  }
+  if (comando.cancelarCaptura) {
+    return { acao, texto: 'Tudo bem. Não criei nem enviei nenhuma sugestão de regra.' };
+  }
+  if (comando.solicitarNomes) {
+    const tratamento = nome ? `Claro, ${nome}. ` : 'Claro! ';
+    const repeticao = comando.pedirRepeticao ? 'Não consegui identificar os nomes. ' : '';
+    return {
+      acao,
+      texto: `${repeticao}${tratamento}Quais publicadores você quer excluir das designações de Vida e Ministério? Pode informar os nomes chamados separados por vírgula.`,
+      confirmacao: { operacao: acao, etapa: 'nomes-exclusao' },
+    };
+  }
+  if (comando.substituir) {
+    return {
+      acao,
+      texto: 'A substituição completa ainda não pode ser enviada para aprovação regra por regra. Envie as novas regras começando com “Adicione uma regra para Vida e Ministério”.',
+    };
+  }
+  const { rows: publicadores } = await client.query(`
+    SELECT p.id, p.nome_completo, p.nome_chamado
+    FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
+    WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id
+  `);
+  const resolucao = resolverNomesDoBloco(
+    comando,
+    publicadores,
+    acao,
+    'Escreva uma ou mais regras de Vida e Ministério após os dois-pontos.',
+  );
+  if (resolucao.resposta) return resolucao.resposta;
+
+  const sugestoes = comando.linhas.map(({ texto, regra }) => ({
+    texto,
+    regra,
+    publicadores: Object.fromEntries((regra.nomes || []).map(nome => [nome, resolucao.encontrados.get(nome)])),
+  }));
+  const continuaExclusao = sugestoes.some(({ regra }) => regra.tipo === 'bloqueio' && regra.grupos?.includes('*'));
+  return {
+    acao,
+    sugestoes,
+    texto: `Enviei ${sugestoes.length} ${sugestoes.length === 1 ? 'regra' : 'regras'} de Vida e Ministério para aprovação do super admin. Elas ainda não estão ativas; cada linha será revisada separadamente.`,
+    ...(continuaExclusao && { confirmacao: { operacao: acao, etapa: 'adicionar-exclusao' } }),
+  };
+}
+
 async function executarRegraDeSubstituicao(client, permissoes, responsavelId, comando) {
   const acao = 'regras-substituicao';
   const exemploHistorico = 'Priorize nas substituições quem mais fez partes nos últimos 3 meses';
@@ -874,24 +943,24 @@ async function executarRegraDeSubstituicao(client, permissoes, responsavelId, co
     const mesesRecentes = comando.mesesRecentes;
     if (mesesRecentes) await prepararRegraDeSubstituicao(client);
     const atual = await lerRegraDeSubstituicao(client, responsavelId);
-    if (!mesesRecentes && !atual?.mesesRecentes) return { acao, texto: 'Sua conta ainda não tem uma prioridade por histórico.' };
+    if (!mesesRecentes && !atual?.mesesRecentes) return { acao, texto: 'O Assistente ainda não tem uma prioridade por histórico.' };
     const ids = atual?.ids || [];
     await salvarRegraDeSubstituicao(client, responsavelId, mesesRecentes || ids.length
       ? { exclusiva: atual?.exclusiva ?? false, ids, mesesRecentes } : null);
     const periodo = mesesRecentes === 1 ? '1 mês' : `${mesesRecentes} meses`;
     return { acao, texto: mesesRecentes
-      ? `Salvei a regra. Nas substituições de Vida e Ministério, vou dar preferência a quem tem mais partes registradas no histórico dos últimos ${periodo}. A prioridade segue a elegibilidade, a disponibilidade e a sua lista de nomes, quando configurada.`
+      ? `Salvei a regra. Nas substituições de Vida e Ministério, vou dar preferência a quem tem mais partes registradas no histórico dos últimos ${periodo}. A prioridade segue a elegibilidade, a disponibilidade e a lista de nomes, quando configurada.`
       : 'Removi a prioridade por histórico nas substituições.' };
   }
   if (comando.modo === 'limpar') {
     const atual = await lerRegraDeSubstituicao(client, responsavelId);
     await salvarRegraDeSubstituicao(client, responsavelId, atual?.mesesRecentes
       ? { exclusiva: false, ids: [], mesesRecentes: atual.mesesRecentes } : null);
-    return { acao, texto: 'Removi a lista de substituições da sua conta.' };
+    return { acao, texto: 'Removi a lista compartilhada de substituições.' };
   }
   if (comando.modo === 'listar') {
     const atual = await lerRegraDeSubstituicao(client, responsavelId);
-    if (!atual) return { acao, texto: 'Sua conta ainda não tem regras de substituição.' };
+    if (!atual) return { acao, texto: 'O Assistente ainda não tem regras de substituição.' };
     const modo = atual.exclusiva ? 'Lista exclusiva de substituições' : 'Ordem de prioridade nas substituições';
     const nomes = atual.ids.length ? `### ${modo}\n\n${atual.nomes.map(nome => '- ' + textoSeguro(nome)).join('\n') || 'Nenhum dos publicadores da lista está no cadastro.'}` : '';
     const historico = atual.mesesRecentes ? `**Vida e Ministério:** prioridade para quem tem mais partes registradas nos últimos ${atual.mesesRecentes} ${atual.mesesRecentes === 1 ? 'mês' : 'meses'}.` : '';
@@ -910,12 +979,12 @@ async function executarRegraDeSubstituicao(client, permissoes, responsavelId, co
   const atual = await lerRegraDeSubstituicao(client, responsavelId);
   await salvarRegraDeSubstituicao(client, responsavelId, { exclusiva, ids: selecionados.map(pessoa => pessoa.id),
     mesesRecentes: atual?.mesesRecentes ?? null });
-  return { acao, texto: (exclusiva ? 'Salvei sua lista exclusiva de substituições.' : 'Salvei a ordem de prioridade para substituições.') +
+  return { acao, texto: (exclusiva ? 'Salvei a lista exclusiva de substituições.' : 'Salvei a ordem de prioridade para substituições.') +
     '\n\n' + selecionados.map(pessoa => '- ' + textoSeguro(nomeParaExibir(pessoa))).join('\n') +
     '\n\nA lista vale para candidatos elegíveis e livres para a designação.' };
 }
 
-export async function executarRegraPessoal(client, permissoes, responsavelId, comando) {
+export async function executarRegraPessoal(client, permissoes, responsavelId, comando, autorId = responsavelId) {
   if (comando.operacao === 'regras-substituicao') return executarRegraDeSubstituicao(client, permissoes, responsavelId, comando);
   if (comando.operacao === 'orientar-regras-setoriais') {
     return { texto: 'Envie uma mensagem para cada setor. Comece com “Adicione uma regra para” e o nome do setor.', acao: null };
@@ -949,10 +1018,8 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
     if (!isAllowed(permissoes, 'designacoes_salvar', 'actions')) {
       return { texto: 'Sua conta precisa da permissão Salvar Designações para alterar regras de Vida e Ministério.', acao: null };
     }
-    const atual = await lerRegrasVidaMinisterio(client, responsavelId);
-    const alteracao = renomearTituloRegraVidaMinisterio(atual, comando.de, comando.para);
+    const alteracao = await atualizarTituloRegraVidaMinisterio(client, responsavelId, autorId, comando.de, comando.para);
     if (alteracao.erro) return { acao: 'regras-vida-ministerio', texto: alteracao.erro };
-    await salvarRegrasVidaMinisterio(client, responsavelId, alteracao.politica);
     return { acao: 'regras-vida-ministerio', texto: `Atualizei o título para **${textoSeguro(comando.para)}** nas regras de Vida e Ministério. A lista de publicadores foi preservada.` };
   }
 
@@ -970,7 +1037,7 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
     if (resolucao.resposta) return resolucao.resposta;
     const atual = comando.substituir ? null : await lerRegrasMecanicas(client, responsavelId);
     await salvarRegrasMecanicas(client, responsavelId, compilarRegrasMecanicas(comando.linhas, nome => resolucao.encontrados.get(nome), atual));
-    return { acao: 'regras-mecanicas', texto: `Salvei ${comando.linhas.length} regras de Privilégios Mecânicos na sua conta. Elas ficam ativas para as próximas sugestões e substituições.` };
+    return { acao: 'regras-mecanicas', texto: `Salvei ${comando.linhas.length} regras de Privilégios Mecânicos. Elas valem para as sugestões e substituições de quem tem acesso à área no Assistente.` };
   }
 
   if (comando.operacao === 'regras-vida-ministerio') {
@@ -989,11 +1056,11 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
       'Cole o bloco de regras de Vida e Ministério no chat. Ele pode vir em uma ou várias linhas.',
     );
     if (resolucao.resposta) return resolucao.resposta;
-    const atual = comando.substituir ? null : await lerRegrasVidaMinisterio(client, responsavelId);
+    const atual = comando.substituir ? null : await lerRegrasVidaMinisterioLegadas(client, responsavelId);
     const politica = compilarRegrasVidaMinisterio(comando.linhas, nome => resolucao.encontrados.get(nome), atual);
     if (politica.erro) return { acao: 'regras-vida-ministerio', texto: politica.erro };
     await salvarRegrasVidaMinisterio(client, responsavelId, politica);
-    return { acao: 'regras-vida-ministerio', texto: `Salvei ${comando.linhas.length} regras de Vida e Ministério na sua conta. Elas ficam ativas para as próximas sugestões e substituições.` };
+    return { acao: 'regras-vida-ministerio', texto: `Salvei ${comando.linhas.length} regras de Vida e Ministério. Elas ficam ativas para as próximas sugestões e substituições.` };
   }
 
   if (comando.operacao === 'listar') {
@@ -1008,15 +1075,15 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
       : podeVerMecanicas ? 'regras-mecanicas'
         : podeVerVidaMinisterio ? 'regras-vida-ministerio' : 'regras-setoriais';
     const texto = regras.length
-      ? '### Minhas regras de designação\n\n' + regras.map(pessoa => '- Não sugerir **' +
+      ? '### Regras de designação\n\n' + regras.map(pessoa => '- Não sugerir **' +
         textoSeguro(nomeParaExibir(pessoa)) + '**.').join('\n') +
-        '\n\nPara retirar uma regra, diga “Volte a considerar” seguido do apelido.'
-      : podeGerenciar ? 'Você ainda não tem regras de exclusão. Diga “Não considere [apelido] para nenhuma designação” para salvar uma.' : '';
+        '\n\nO super admin pode retirar uma exclusão com “Volte a considerar” seguido do apelido.'
+      : podeGerenciar ? 'O Assistente ainda não tem regras de exclusão.' : '';
     return {
       texto: texto +
         (mecanicas?.textos.length ? '\n\n### Privilégios Mecânicos\n\n' + mecanicas.textos.map(linha => '- ' + textoSeguro(linha)).join('\n') : '') +
         (vidaMinisterio?.textos.length ? '\n\n### Vida e Ministério\n\n' + vidaMinisterio.textos.map(linha => '- ' + textoSeguro(linha)).join('\n') : '') +
-        (somenteSetoriais ? '\n\nO painel **Minhas regras** está disponível para o super admin.' : ''),
+        (somenteSetoriais ? '\n\nO painel **Regras do Assistente** está disponível para o super admin.' : ''),
       acao,
     };
   }
@@ -1065,7 +1132,7 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
   const opcoes = [...palpites.values()].filter(opcao => !registrados.has(opcao.id));
   const pedido = opcoes.length === 1 ? '\n\nVocê quis dizer **' + textoSeguro(opcoes[0].nome) + '**? Responda **Sim** para confirmar.'
     : opcoes.length ? '\n\nResponda com o nome exato que você quer confirmar.' : '';
-  const resumo = registrados.size && !liberacao ? '\n\nEssas exclusões valem nas suas sugestões de Vida e Ministério, Privilégios Mecânicos e substitutos.' : '';
+  const resumo = registrados.size && !liberacao ? '\n\nEssas exclusões valem para todas as contas nas sugestões de Vida e Ministério, Privilégios Mecânicos e substitutos.' : '';
   return {
     texto: linhas.join('\n\n') + resumo + pedido, acao: 'regras-exclusoes',
     ...(opcoes.length && { confirmacao: { operacao: comando.operacao, opcoes } }),

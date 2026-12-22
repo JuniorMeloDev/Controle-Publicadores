@@ -76,6 +76,8 @@ test('envia arquivos sem texto e reutiliza os mesmos anexos em uma pergunta post
     authorizeRequest: async () => null,
     getUserIdFromRequest: () => 42,
     getUserAccess: async () => ({ permissions: { pages: { assistente: true } } }),
+    responsavelDasRegrasDoAssistente: async () => 3,
+    conversarSobreRegra: (_mensagem, comando) => comando,
     nomeDeTratamento: () => '',
     pedidoDeImportacao,
     pedidoParaEditarPrivilegios,

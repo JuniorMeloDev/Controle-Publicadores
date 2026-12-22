@@ -7,6 +7,7 @@ import { DashboardLayout } from '@/app/components/DashboardLayout';
 import { useUserSession } from '@/app/components/UserSessionProvider';
 import { Button } from '@/app/components/ui/button';
 import { ConfirmationDialog } from '@/app/components/ui/confirmation-dialog';
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/app/components/ui/dialog';
 import { consultaNaoPermitida, podeConsultar } from '@/app/lib/assistente/politica';
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { ajudaAnexos, formatosAnexo, validarAnexos } from '@/app/lib/assistente/anexos';
@@ -16,6 +17,7 @@ import RevisarVidaMinisterio from './RevisarVidaMinisterio';
 import RevisarImportacao from './RevisarImportacao';
 import RevisarCampo from './RevisarCampo';
 import MinhasRegras from './MinhasRegras';
+import RevisarSugestoesRegras from './RevisarSugestoesRegras';
 import EditarEscalaPrivilegios from './EditarEscalaPrivilegios';
 
 const api = '/api/admin/assistente';
@@ -79,6 +81,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
   const [importacao, setImportacao] = useState(null);
   const [edicaoPrivilegios, setEdicaoPrivilegios] = useState(null);
   const [regrasVisiveis, setRegrasVisiveis] = useState(null);
+  const [revisarRegras, setRevisarRegras] = useState(false);
   const [confirmacao, setConfirmacao] = useState('');
   const [erro, setErro] = useState('');
   const [semAcesso, setSemAcesso] = useState(false);
@@ -354,14 +357,39 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
 
   return (
     <section className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-gray-200 px-4 py-3 sm:px-6">
-        <h1 className="flex items-center gap-2 text-base font-semibold text-gray-900 sm:text-lg">
-          <Bot className="size-5 text-purple-700" aria-hidden="true" /> Assistente
-        </h1>
-        <div className="flex items-center gap-1">
+      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-3 sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <h1 className="flex items-center gap-2 text-base font-semibold text-gray-900 sm:text-lg">
+            <Bot className="size-5 text-purple-700" aria-hidden="true" /> Assistente
+          </h1>
+          {!semAcesso && (isSuperAdmin || podeConsultar(permissoes, 'regras-vida-ministerio')) && <Dialog>
+            <DialogTrigger asChild>
+              <button type="button" className="text-xs text-gray-600 underline decoration-dotted underline-offset-4 hover:text-purple-700">
+                Como adicionar uma regra
+              </button>
+            </DialogTrigger>
+            <DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-xl border-gray-200 bg-white text-gray-900">
+              <DialogHeader className="pr-6 text-left">
+                <DialogTitle>Adicionar uma regra</DialogTitle>
+                <DialogDescription>No chat, informe a área e escreva o que o Assistente deve seguir.</DialogDescription>
+              </DialogHeader>
+              <p className="rounded-md bg-gray-100 p-3 text-sm">Adicione uma regra para [área]: [descreva a regra]</p>
+              <div className="space-y-1 text-sm">
+                <p className="font-medium">Exemplo</p>
+                <p className="text-gray-600">Adicione uma regra para Vida e Ministério: Não repita publicadores em semanas seguidas.</p>
+              </div>
+              <p className="text-sm text-gray-600">O Assistente confirma o que entendeu antes de prosseguir. O envio depende das permissões da sua conta, e algumas regras precisam da aprovação do super admin.</p>
+            </DialogContent>
+          </Dialog>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1">
+          {isSuperAdmin && <Button type="button" size="sm" variant="outline"
+            aria-label="Aprovar regras pendentes" disabled={ocupado || semAcesso} onClick={() => setRevisarRegras(true)}>
+            <ListChecks aria-hidden="true" /> <span className="hidden sm:inline">Aprovar regras</span>
+          </Button>}
           {isSuperAdmin && <Button type="button" size="sm" variant="outline"
             disabled={ocupado || semAcesso} onClick={abrirRegras}>
-            <ListChecks aria-hidden="true" /> Minhas regras
+            <ListChecks aria-hidden="true" /> Regras do Assistente
           </Button>}
           <Button size="sm" variant="outline" aria-label="Histórico" aria-expanded={mostrandoHistorico} aria-controls="historico-assistente"
             className="md:hidden" disabled={semAcesso} onClick={() => setMostrandoHistorico(valor => !valor)}>
@@ -511,6 +539,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
       {importacao && <RevisarImportacao previa={importacao} onClose={() => setImportacao(null)} onConfirm={confirmarImportacao} />}
       {edicaoPrivilegios && <EditarEscalaPrivilegios {...edicaoPrivilegios} onClose={() => setEdicaoPrivilegios(null)} />}
       {isSuperAdmin && regrasVisiveis && <MinhasRegras regras={regrasVisiveis} onClose={() => setRegrasVisiveis(null)} />}
+      {isSuperAdmin && revisarRegras && <RevisarSugestoesRegras onClose={() => setRevisarRegras(false)} />}
     </section>
   );
 }

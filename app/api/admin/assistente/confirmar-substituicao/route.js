@@ -10,7 +10,7 @@ import { gravarAtribuicoesVidaMinisterio } from '@/app/lib/life-ministry-save';
 import { registerAuditLog } from '@/app/lib/audit-log';
 import { executarConsultaAssistente, planoDaSubstituicao } from '@/app/lib/assistente/consultas';
 import { lerConversa } from '@/app/lib/assistente/conversas';
-import { bloquearRegrasDoResponsavel } from '@/app/lib/assistente/regras';
+import { bloquearRegrasDoResponsavel, responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { acaoParaSubstituirRecusa, marcarSubstituicaoConfirmada, ofertaDeSubstituicao, podeConfirmarSubstituicao } from '@/app/lib/assistente/politica';
 
 export const runtime = 'nodejs';
@@ -47,7 +47,8 @@ export async function POST(request) {
     if (oferta.confirmada) return retornar('Substituição confirmada na escala.', 200);
     if (oferta.excecao && autorizarExcecao !== true) return retornar('Confirme também a exceção ao intervalo entre semanas.', 400);
 
-    await bloquearRegrasDoResponsavel(client, userId);
+    const regrasId = await responsavelDasRegrasDoAssistente(client);
+    if (regrasId) await bloquearRegrasDoResponsavel(client, regrasId);
     const semana = calendarWeekStart(oferta.data);
     await client.query('SELECT id FROM reunioes_registro WHERE data BETWEEN $1::date AND $2::date ORDER BY id FOR UPDATE',
       [addCalendarDays(semana, -7), addCalendarDays(semana, 13)]);
@@ -61,7 +62,7 @@ export async function POST(request) {
     const atual = await getUserAccess(client, userId);
     if (!podeConfirmarSubstituicao(atual?.permissions, oferta.acao)) return retornar('Acesso negado para confirmar a troca.', 403);
     const { substituicao } = await executarConsultaAssistente(client, atual.permissions, plano, hoje,
-      { responsavelId: userId, designacaoRecusada: recusada, pedidoSubstituicao: { publicadorId: oferta.publicadorId } });
+      { responsavelId: regrasId, designacaoRecusada: recusada, pedidoSubstituicao: { publicadorId: oferta.publicadorId } });
     if (!substituicao || ['reuniaoId', 'tipoId', 'slot', 'publicadorId', 'excecao'].some(campo => substituicao[campo] !== oferta[campo])) {
       return retornar(conflito, 409);
     }

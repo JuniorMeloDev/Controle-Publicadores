@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { loadModule, loadRoute } from './helpers/load-source.mjs';
-import { ordenarCandidatosDeSubstituicao, periodoRecenteDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
+import { interpretarRegraDeSubstituicao, ordenarCandidatosDeSubstituicao, periodoRecenteDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
+import { conversarSobreRegra } from '../app/lib/assistente/conversa-de-regras.js';
+import { interpretarRegrasSetoriais } from '../app/lib/assistente/regras-setoriais.js';
 
 const politica = await loadModule('../../app/lib/assistente/politica.js');
 const planejamento = await loadModule('../../app/lib/assistente/planejamento.js');
@@ -48,9 +50,181 @@ function consultas(dependencias = {}, funcao = 'consultar') {
     periodoRecenteDeSubstituicao,
     ...dependencias,
   });
-  vm.runInContext(source + '\nglobalThis.consultar = executarConsultaAssistente; globalThis.regra = executarRegraPessoal;', context);
+  vm.runInContext(source + '\nglobalThis.consultar = executarConsultaAssistente; globalThis.regra = executarRegraPessoal; globalThis.prepararSugestoes = prepararSugestoesRegrasVidaMinisterio;', context);
   return context[funcao];
 }
+
+test('regras de Vida e Ministério são preparadas como sugestões individuais, sem ativação direta', async () => {
+  const preparar = consultas({}, 'prepararSugestoes');
+  const comando = regrasVidaMinisterio.interpretarRegrasVidaMinisterio(
+    'Adicione uma regra para Vida e Ministério:\nPresidente: João\nNão repita publicadores em semanas seguidas'
+  );
+  const resultado = await preparar({
+    query: async () => ({ rows: [{ id: 1, nome_completo: 'João Silva', nome_chamado: 'João' }] }),
+  }, permissoes, comando);
+
+  assert.equal(resultado.sugestoes.length, 2);
+  assert.equal(JSON.stringify(resultado.sugestoes[0].publicadores), JSON.stringify({ João: 1 }));
+  assert.equal(JSON.stringify(resultado.sugestoes[1].publicadores), JSON.stringify({}));
+  assert.match(resultado.texto, /ainda não estão ativas/);
+});
+
+test('o chat encaminha uma lista restrita de leitores escrita em linguagem natural para aprovação', async () => {
+  const conversaId = '00000000-0000-4000-8000-000000000001';
+  const pessoas = ['Nilo Exemplo', 'Tomás Exemplo', 'Bento Exemplo', 'Davi Exemplo'];
+  const sugestoes = [];
+  const transacoes = [];
+  const mensagens = [{ role: 'assistant', content: politica.codificarResposta(
+    'Sugestão de substituto', 'substitutos', undefined, undefined, { recusaId: 'recusa:10', alternativas: [pessoas[0]] }) }];
+  const client = {
+    async query(sql) {
+      if (sql.includes('FROM publicadores')) return { rows: pessoas.map((nome_completo, indice) => ({ id: indice + 1, nome_completo })) };
+      transacoes.push(sql);
+      return { rows: [] };
+    },
+    release() {},
+  };
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    ...politica, ...regras, ...regrasMecanicas, ...regrasVidaMinisterio,
+    Pool: class { connect() { return client; } }, Response, ReadableStream, AbortController, AbortSignal, TextEncoder,
+    interpretarRegraDeSubstituicao, interpretarRegrasSetoriais,
+    conversarSobreRegra,
+    nomeDeTratamento: () => '',
+    getUserIdFromRequest: () => 7,
+    getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ versao: 1, mensagens }),
+    pedidoDeDadosDoPublicador: planejamento.pedidoDeDadosDoPublicador,
+    prepararSugestoesRegrasVidaMinisterio: consultas({}, 'prepararSugestoes'),
+    salvarInteracao: async (_db, _usuario, _id, _versao, pergunta, content) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content });
+      return { id: conversaId };
+    },
+    criarSugestoesRegrasVidaMinisterio: async (_db, _usuario, _id, pendentes) => { sugestoes.push(...pendentes); },
+  });
+
+  const enviar = async mensagem => (await rota.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+    body: JSON.stringify({ conversaId, mensagem }),
+  }))).text();
+  assert.match(await enviar('Quero inserir uma regra para vida e ministerio: Para leitor do estudo biblbico coloque apenas: Nilo Exemplo,Tomás Exemplo,\nBento Exemplo e Davi Exemplo'), /Posso enviar para aprovação/);
+  assert.match(await enviar('Não'), /Cancelei/);
+  assert.equal(sugestoes.length, 0);
+  assert.match(await enviar('Queria adicionar uma regra'), /Para qual área/);
+  assert.match(await enviar('Vida e Ministério'), /Qual regra/);
+  assert.match(await enviar('Para leitor do estudo bíblico coloque apenas:\nNilo Exemplo, Tomás Exemplo\nBento Exemplo e Davi Exemplo'), /Posso enviar para aprovação/);
+  assert.equal(sugestoes.length, 0);
+  assert.match(await enviar('Isso mesmo'), /Enviei 1 regra.*para aprovação/);
+  assert.equal(transacoes.at(-1), 'COMMIT');
+  assert.equal(sugestoes.length, 1);
+  for (const sugestao of sugestoes) {
+    assert.deepEqual(sugestao.regra.nomes, pessoas);
+    assert.deepEqual(sugestao.regra.grupos, ['estudo_leitor']);
+    const regrasAnteriores = { textos: [], listas: { estudo_leitor: { ids: ['99'] }, presidente: { ids: ['99'] } } };
+    const aprovada = regrasVidaMinisterio.compilarRegrasVidaMinisterio([sugestao], nome => sugestao.publicadores[nome], regrasAnteriores);
+    assert.deepEqual(aprovada.listas.estudo_leitor.ids, ['1', '2', '3', '4']);
+    assert.deepEqual(aprovada.listas.presidente.ids, ['99']);
+  }
+  assert.match(await enviar('Use Nilo Exemplo, Tomás Exemplo e Bento Exemplo somente como ajudantes'), /Você quer adicionar esta regra/);
+  assert.equal(sugestoes.length, 1);
+  assert.match(await enviar('Não'), /Cancelei/);
+  assert.equal(sugestoes.length, 1);
+  assert.match(await enviar('Insira Nilo Exemplo apenas como ajudante'), /somente como ajudantes/);
+  assert.match(await enviar('Sim'), /Enviei 1 regra.*para aprovação/);
+  const somenteAjudante = sugestoes[1];
+  assert.deepEqual(somenteAjudante.regra.nomes, ['Nilo Exemplo']);
+  assert.deepEqual(somenteAjudante.regra.grupos, ['ministerio_ajudante']);
+  const comRegra = regrasVidaMinisterio.compilarRegrasVidaMinisterio([somenteAjudante], nome => somenteAjudante.publicadores[nome]);
+  const pessoa = { id: 1, sexo: 'Feminino' };
+  assert.equal(sugestoesVida.isEligibleForLifeMinistrySlot(pessoa, 'ministerio_0_2', 'Iniciando Conversas', comRegra), true);
+  assert.equal(sugestoesVida.isEligibleForLifeMinistrySlot(pessoa, 'ministerio_0_1', 'Iniciando Conversas', comRegra), false);
+  assert.match(await enviar('Nilo Exemplo e Bento Exemplo não participam de partes.'), /Excluir Nilo Exemplo, Bento Exemplo das sugestões/);
+  assert.equal(sugestoes.length, 2);
+});
+
+test('a conversa pede nomes ausentes e transforma a resposta em sugestão para aprovação', async () => {
+  const preparar = consultas({}, 'prepararSugestoes');
+  const pedido = regrasVidaMinisterio.interpretarRegrasVidaMinisterio(
+    'quero excluir publicadores para ele não fazerem designados em vida e ministerio'
+  );
+  assert.equal(pedido.solicitarNomes, true);
+
+  const pergunta = await preparar({ query: async () => ({ rows: [] }) }, permissoes, pedido, 'Pessoa');
+  assert.match(pergunta.texto, /^Claro, Pessoa\. Quais publicadores/);
+  const mensagem = { role: 'assistant', content: politica.codificarResposta(pergunta.texto, pergunta.acao, pergunta.confirmacao) };
+  const pendente = politica.confirmacaoRegraPendente(mensagem);
+  assert.equal(pendente.etapa, 'nomes-exclusao');
+
+  const comando = regrasVidaMinisterio.responderRegrasVidaMinisterio('Pessoa A e Pessoa B', pendente);
+  assert.equal(comando.linhas[0].regra.tipo, 'bloqueio');
+  assert.deepEqual(comando.linhas[0].regra.nomes, ['Pessoa A', 'Pessoa B']);
+  const sugestao = await preparar({
+    query: async () => ({ rows: [
+      { id: 1, nome_completo: 'Pessoa A', nome_chamado: 'Pessoa A' },
+      { id: 2, nome_completo: 'Pessoa B', nome_chamado: 'Pessoa B' },
+    ] }),
+  }, permissoes, comando, 'Pessoa');
+  assert.equal(sugestao.sugestoes.length, 1);
+  assert.deepEqual(JSON.parse(JSON.stringify(sugestao.sugestoes[0].publicadores)), {
+    'Pessoa A': 1, 'Pessoa B': 2,
+  });
+  assert.match(sugestao.texto, /aprovação do super admin/);
+
+  const estado = politica.confirmacaoRegraPendente({
+    role: 'assistant',
+    content: politica.codificarResposta(sugestao.texto, sugestao.acao, sugestao.confirmacao),
+  });
+  assert.equal(estado.etapa, 'adicionar-exclusao');
+  assert.equal(regrasVidaMinisterio.responderRegrasVidaMinisterio('Obrigado', estado), null);
+  const complemento = regrasVidaMinisterio.responderRegrasVidaMinisterio(
+    'coloque Pessoa C também como excluída',
+    estado
+  );
+  assert.deepEqual(complemento.linhas[0].regra.nomes, ['Pessoa C']);
+  const novaSugestao = await preparar({
+    query: async () => ({ rows: [{ id: 3, nome_completo: 'Pessoa C', nome_chamado: 'Pessoa C' }] }),
+  }, permissoes, complemento, 'Pessoa');
+  assert.deepEqual(JSON.parse(JSON.stringify(novaSugestao.sugestoes[0].publicadores)), { 'Pessoa C': 3 });
+  assert.equal(novaSugestao.confirmacao.etapa, 'adicionar-exclusao');
+});
+
+test('preparação de sugestões recusa substituição integral e exige permissão para sugerir', async () => {
+  const preparar = consultas({}, 'prepararSugestoes');
+  const comando = regrasVidaMinisterio.interpretarRegrasVidaMinisterio(
+    'Substitua as regras de Vida e Ministério:\nPresidente: João'
+  );
+  const substituicao = await preparar({ query: async () => ({ rows: [] }) }, permissoes, comando);
+  assert.match(substituicao.texto, /substituição completa ainda não pode/);
+
+  const semPermissao = await preparar({ query: async () => ({ rows: [] }) }, semSalvar,
+    regrasVidaMinisterio.interpretarRegrasVidaMinisterio('Adicione uma regra para Vida e Ministério:\nNão repita publicadores em semanas seguidas'));
+  assert.equal(semPermissao.sugestoes, undefined);
+  assert.match(semPermissao.texto, /precisa da permissão Salvar Designações/);
+});
+
+test('regras aprovadas da congregação são combinadas com restrições pessoais sem alterar o conjunto compartilhado', () => {
+  const congregacao = {
+    textos: ['Presidente: João'],
+    intervalo: true,
+    listas: { presidente: { ids: ['1'], sequencial: false } },
+    cargos: { presidente: { permitidos: ['anciao', 'servo_ministerial'], preferido: 'anciao' } },
+    bloqueios: { 2: ['oracao'] },
+    exclusivos: { 5: ['oracao'] },
+  };
+  const pessoal = {
+    textos: ['Não repita publicadores em semanas seguidas'],
+    intervalo: false,
+    listas: { presidente: { ids: ['1', '3'], sequencial: true } },
+    cargos: { presidente: { permitidos: ['anciao'], preferido: 'anciao' } },
+    bloqueios: { 4: ['*'] },
+    exclusivos: { 5: ['presidente'] },
+  };
+
+  const combinada = regrasVidaMinisterio.combinarPoliticasVidaMinisterio(congregacao, pessoal);
+  assert.deepEqual(combinada.listas.presidente, { ids: ['1'], sequencial: true });
+  assert.deepEqual(combinada.cargos.presidente, { permitidos: ['anciao'], preferido: 'anciao' });
+  assert.deepEqual(combinada.bloqueios, { 2: ['oracao'], 4: ['*'] });
+  assert.deepEqual(combinada.exclusivos, { 5: [] });
+  assert.deepEqual(congregacao.listas.presidente.ids, ['1']);
+});
 
 test('pedidoDeVidaMinisterio resolve período mensal e intervalo de meses', () => {
   const mensal = planejamento.pedidoDeVidaMinisterio('Monte a escala de Vida e Ministério de março', '2030-01-07');
@@ -58,6 +232,14 @@ test('pedidoDeVidaMinisterio resolve período mensal e intervalo de meses', () =
 
   const intervalo = planejamento.pedidoDeVidaMinisterio('Simule Vida e Ministério de janeiro a fevereiro', '2029-12-10');
   assert.deepEqual(intervalo, { simulacao: true, inicio: '2030-01-01', fim: '2030-02-28' });
+});
+
+test('a instrução usa o nome de tratamento com naturalidade ao pedir esclarecimentos', () => {
+  const personalizada = planejamento.instrucaoDoAssistente('2030-01-07', 'Bia');
+  assert.match(personalizada, /nome de tratamento da pessoa logada é "Bia"/);
+  assert.match(personalizada, /Claro, \[nome\]\. Qual tipo de regra/);
+  assert.match(personalizada, /Não repita o nome em esclarecimentos consecutivos/);
+  assert.match(planejamento.instrucaoDoAssistente('2030-01-07'), /use um tratamento neutro/);
 });
 
 test('a prévia reserva anciãos para as partes restritas e mantém a regra nas trocas e na confirmação', async () => {
@@ -92,6 +274,104 @@ test('a prévia reserva anciãos para as partes restritas e mantém a regra nas 
   assert.match(aplicarAlteracoesVidaMinisterio(previa, edicao, [{ reuniaoId: 10, slot: 'vida_0', publicadorId: 4 }]).erro, /indisponível/);
   const edicaoMudou = { ...edicao, elegiveis: { ...edicao.elegiveis, '10:vida_0': [] } };
   assert.match(aplicarAlteracoesVidaMinisterio(previa, edicaoMudou, []).erro, /indisponível/);
+});
+
+test('o leitor do Estudo Bíblico segue a lista cadastrada sem exigir cargo', async () => {
+  const titulo = 'Estudo bíblico de congregação (30 min)';
+  const publicadores = [
+    { id: 1, nome_completo: 'Ancião A', sexo: 'Masculino', privilegios: ['anciao'] },
+    { id: 2, nome_completo: 'Ancião B', sexo: 'Masculino', privilegios: ['anciao'] },
+    { id: 3, nome_completo: 'Publicadora C', sexo: 'Feminino', privilegios: [] },
+    { id: 4, nome_completo: 'Publicador D', sexo: 'Masculino', privilegios: [] },
+    { id: 5, nome_completo: 'Publicador E', sexo: 'Masculino', nome_grupo: 'Inativos' },
+  ];
+  const regras = {
+    cargos: { estudo_leitor: { permitidos: ['anciao'], preferido: 'anciao' } },
+    listas: { estudo_leitor: { ids: ['3', '5'] } },
+  };
+  const { isEligibleForLifeMinistrySlot: elegivel, requisitoParaParteVidaMinisterio: requisito } = sugestoesVida;
+  assert.ok(publicadores.slice(0, 4).every(pessoa => elegivel(pessoa, 'vida_0_2', titulo)));
+  assert.equal(requisito('vida_0_2', titulo), 'Qualquer publicador ativo');
+  assert.equal(elegivel(publicadores[0], 'vida_0_2', titulo, regras), false);
+  assert.equal(elegivel(publicadores[3], 'vida_0_2', titulo, regras), false);
+  assert.equal(elegivel(publicadores[4], 'vida_0_2', titulo, regras), false);
+
+  const db = { async query(sql) {
+    if (sql.includes('FROM reunioes_registro r')) {
+      return { rows: [{ id: 10, data: '2030-01-09', tipo: 'Meio de Semana', dados_json: { living: [{ title: titulo }] } }] };
+    }
+    if (sql.includes('FROM publicadores p')) return { rows: publicadores };
+    if (sql.includes('FROM designacoes_reuniao d')) return { rows: [] };
+    assert.fail(sql);
+  } };
+  const consultar = consultas({ lerRegrasVidaMinisterio: async () => regras });
+  const { previa, edicao } = await consultar(db, permissoes, { acao: 'vida_ministerio', inicio: '2030-01-09' }, '2030-01-07');
+  const leitor = previa.vagas.find(vaga => vaga.slot === 'vida_0_2');
+  assert.equal(leitor.publicadorId, 3);
+  assert.equal(leitor.requisito, 'Somente publicadores da lista cadastrada');
+  assert.deepEqual(Array.from(edicao.elegiveis['10:vida_0_2']), [3]);
+  assert.equal(previa.vagas.find(vaga => vaga.slot === 'vida_0_1').requisito, 'Somente anciãos');
+  assert.match(aplicarAlteracoesVidaMinisterio(previa, edicao, [{ reuniaoId: 10, slot: 'vida_0_2', publicadorId: 4 }]).erro, /indisponível/);
+});
+
+test('as duas orações aceitam irmãos sem cargo e respeitam a lista aprovada', () => {
+  const publicadores = [
+    { id: 1, nome_completo: 'Nilo Exemplo', sexo: 'Masculino', privilegios: [] },
+    { id: 2, nome_completo: 'Outro Irmão', sexo: 'Masculino', privilegios: ['anciao'] },
+    { id: 3, nome_completo: 'Irmã Exemplo', sexo: 'Feminino', privilegios: [] },
+  ];
+  const anteriores = {
+    textos: [], listas: {},
+    cargos: { oracao: { permitidos: ['anciao', 'servo_ministerial'], preferido: 'anciao' } },
+  };
+  const comando = regrasVidaMinisterio.interpretarRegrasVidaMinisterio(
+    'Adicione uma regra para Vida e Ministério: Para oração, use apenas: Nilo Exemplo',
+  );
+  const comLista = regrasVidaMinisterio.compilarRegrasVidaMinisterio(comando.linhas, () => 1, anteriores);
+  const { rankLifeMinistryCandidates: ranquear, requisitoParaParteVidaMinisterio: requisito } = sugestoesVida;
+  for (const [slot, partTitle] of [['oracao_inicial', 'Oração Inicial'], ['oracao_final', 'Oração Final']]) {
+    assert.deepEqual(ranquear({ slot, partTitle, publishers: publicadores, regras: anteriores }).map(pessoa => pessoa.id), [1, 2]);
+    assert.equal(requisito(slot, partTitle, anteriores), 'Irmãos');
+    assert.deepEqual(ranquear({ slot, partTitle, publishers: publicadores, regras: comLista }).map(pessoa => pessoa.id), [1]);
+    assert.equal(requisito(slot, partTitle, comLista), 'Somente irmãos da lista cadastrada');
+  }
+});
+
+test('regras de oração reconhecem grupos do cadastro e nomes adicionais na mesma frase', async () => {
+  const mensagem = 'Crie uma regra para oração final e inicial em vida e ministerio: Pode todos os anciãos e servos e também o Nilo Exemplo, Tomás Exemplo e Bento Exemplo';
+  const comando = regrasVidaMinisterio.interpretarRegrasVidaMinisterio(mensagem);
+  const conversa = conversarSobreRegra(mensagem, comando);
+  assert.match(conversa.texto, /Grupos do cadastro: anciãos e servos ministeriais/);
+  assert.match(conversa.texto, /Nomes adicionais do cadastro: Nilo Exemplo, Tomás Exemplo, Bento Exemplo/);
+  const confirmado = conversarSobreRegra('Sim', null, conversa.confirmacao);
+  const preparar = consultas({}, 'prepararSugestoes');
+  const resultado = await preparar({ query: async () => ({ rows: [
+    { id: 1, nome_completo: 'Nilo Exemplo' }, { id: 2, nome_completo: 'Tomás Exemplo' }, { id: 3, nome_completo: 'Bento Exemplo' },
+  ] }) }, permissoes, confirmado);
+  assert.equal(resultado.sugestoes.length, 1);
+  const [sugestao] = resultado.sugestoes;
+  assert.deepEqual(sugestao.regra.tiposDoCadastro, ['anciao', 'servo_ministerial']);
+  assert.deepEqual(JSON.parse(JSON.stringify(sugestao.publicadores)), { 'Nilo Exemplo': 1, 'Tomás Exemplo': 2, 'Bento Exemplo': 3 });
+  const atual = { textos: [], listas: { oracao: { ids: ['99'] } } };
+  const regras = regrasVidaMinisterio.compilarRegrasVidaMinisterio([sugestao], nome => sugestao.publicadores[nome], atual);
+  const { isEligibleForLifeMinistrySlot: elegivel } = sugestoesVida;
+  const selecionado = (id, privilegios = []) => elegivel({ id, sexo: 'Masculino', privilegios }, 'oracao_final', 'Oração Final', regras);
+  assert.equal(selecionado(1), true);
+  assert.equal(selecionado(8, ['anciao']), true);
+  assert.equal(selecionado(9, ['servo_ministerial']), true);
+  assert.equal(selecionado(9), false);
+  assert.equal(selecionado(99), false);
+  const combinadas = regrasVidaMinisterio.combinarPoliticasVidaMinisterio(regras, { listas: { oracao: { ids: ['8'] } } });
+  assert.equal(elegivel({ id: 8, sexo: 'Masculino', privilegios: ['anciao'] }, 'oracao_final', 'Oração Final', combinadas), true);
+  assert.equal(elegivel({ id: 1, sexo: 'Masculino' }, 'oracao_final', 'Oração Final', combinadas), false);
+
+  const pioneiros = regrasVidaMinisterio.interpretarRegrasVidaMinisterio(
+    'Adicione uma regra para Vida e Ministério: Para oração: pode todos os pioneiros regulares',
+  );
+  const regraDePioneiros = regrasVidaMinisterio.compilarRegrasVidaMinisterio(pioneiros.linhas, () => assert.fail('Não há nomes explícitos'));
+  const cadastrado = campo => elegivel({ id: 9, sexo: 'Masculino', [campo]: ['pioneiro_regular'] }, 'oracao_inicial', 'Oração Inicial', regraDePioneiros);
+  assert.equal(cadastrado('designacoes'), true);
+  assert.equal(cadastrado('privilegios'), false);
 });
 
 test('prévia multi-semana de Vida e Ministério aplica regras, evita repetição consecutiva e gera edicao', async () => {
@@ -304,11 +584,43 @@ test('regras de Vida e Ministério salva bloco, pede desambiguação e renomeia 
   assert.equal(renomeado.politica.textos[1], 'Presidente da Reunião: João, Pedro');
 });
 
+test('renomear uma regra aprovada mantém separadas as condições da regra legada', async () => {
+  const texto = 'Presidente: João';
+  const aprovada = { textos: [texto], listas: { presidente: { ids: ['1'] } } };
+  const legada = { textos: ['Presidente: João, Pedro'], listas: { presidente: { ids: ['1', '2'] } } };
+  let salva;
+  const db = {
+    async query(sql, params) {
+      if (['CREATE', 'INSERT'].includes(sql.trim().split(/\s+/)[0])) return { rows: [] };
+      if (sql.includes("to_regclass('assistente_regras_vida_ministerio')")) return { rows: [{ tabela: true }] };
+      if (sql.includes('FROM assistente_regras_vida_ministerio')) {
+        assert.deepEqual(params, [9]);
+        return { rows: [{ politica: legada }] };
+      }
+      if (sql.includes('FROM assistente_regras_vm_congregacao')) return { rows: [{ politica: aprovada }] };
+      assert.fail(sql);
+    },
+  };
+  const ambiguo = await regrasVidaMinisterio.atualizarTituloRegraVidaMinisterio(db, 9, 42, 'Presidente', 'Presidente da Reunião');
+  assert.match(ambiguo.erro, /mais de uma linha/);
+
+  legada.textos = ['Presidente da Reunião: João, Pedro'];
+  const consultar = db.query;
+  db.query = async (sql, params) => {
+    if (!sql.includes('UPDATE assistente_regras_vm_congregacao')) return consultar(sql, params);
+    assert.equal(params[1], 42);
+    salva = JSON.parse(params[0]);
+    return { rows: [] };
+  };
+  const resultado = await regrasVidaMinisterio.atualizarTituloRegraVidaMinisterio(db, 9, 42, 'Presidente', 'Presidente da Reunião');
+  assert.equal(resultado.erro, undefined);
+  assert.deepEqual(salva, { ...aprovada, textos: ['Presidente da Reunião: João'] });
+});
+
 test('aceita as regras de cargos, preferência e exclusões escritas em linguagem natural', async () => {
   const comando = regrasVidaMinisterio.interpretarRegrasVidaMinisterio(`inclua essas regras em vida e ministerio:
 - em Joias espirituais (10 min) use apenas Anciãos e Servos (de preferência Servos)
 - Não use os publicadores João Silva, Ana Costa e Marcos Lima para nenhuma parte
-- Para oração só use Anciãos e Servos.
 - Estudos bíblico de congregação so use Anciãos`);
   assert.ok(comando.linhas.every(linha => linha.regra));
 
@@ -323,16 +635,16 @@ test('aceita as regras de cargos, preferência e exclusões escritas em linguage
   let salva;
   const executar = consultas({ salvarRegrasVidaMinisterio: async (_db, _id, politica) => { salva = politica; } }, 'regra');
   const resultado = await executar({ query: async () => ({ rows: pessoas }) }, permissoes, 9, comando);
-  assert.match(resultado.texto, /Salvei 4 regras/);
+  assert.match(resultado.texto, /Salvei 3 regras/);
   assert.deepEqual(salva.bloqueios, { 3: ['*'], 4: ['*'], 5: ['*'] });
   assert.deepEqual(salva.cargos.joias, { permitidos: ['anciao', 'servo_ministerial'], preferido: 'servo_ministerial' });
   assert.deepEqual(salva.cargos.estudo_dirigente.permitidos, ['anciao']);
-  assert.deepEqual(salva.cargos.estudo_leitor.permitidos, ['anciao']);
+  assert.equal(salva.cargos.estudo_leitor, undefined);
 
   const { isEligibleForLifeMinistrySlot: elegivel, rankLifeMinistryCandidates: ranquear } = sugestoesVida;
-  assert.equal(elegivel(pessoas[5], 'oracao_final', 'Oração Final', salva), false);
+  assert.equal(elegivel(pessoas[5], 'oracao_final', 'Oração Final', salva), true);
   assert.equal(elegivel(pessoas[0], 'vida_0_2', 'Estudo Bíblico de Congregação', salva), true);
-  assert.equal(elegivel(pessoas[5], 'vida_0_2', 'Estudo Bíblico de Congregação', salva), false);
+  assert.equal(elegivel(pessoas[5], 'vida_0_2', 'Estudo Bíblico de Congregação', salva), true);
   assert.equal(elegivel(pessoas[2], 'oracao_inicial', 'Oração Inicial', salva), false);
   assert.equal(elegivel(pessoas[3], 'ministerio_0_1', 'Iniciando Conversas', salva), false);
   assert.deepEqual(ranquear({ slot: 'tesouro_1', partTitle: 'Joias espirituais', publishers: pessoas, regras: salva }).map(p => p.id), [2, 1]);
@@ -374,19 +686,19 @@ test('novas regras de Vida e Ministério preservam as anteriores até uma substi
   const db = { query: async () => ({ rows: pessoas }) };
   let salva;
   const executar = consultas({
-    lerRegrasVidaMinisterio: async () => salva,
+    lerRegrasVidaMinisterioLegadas: async () => salva,
     salvarRegrasVidaMinisterio: async (_db, _id, regras) => { salva = regras; },
   }, 'regra');
   const enviar = texto => executar(db, permissoes, 9, regrasVidaMinisterio.interpretarRegrasVidaMinisterio(texto));
-  await enviar('Inclua regras de Vida e Ministério:\nPresidente: João\nPara oração só use Anciãos e Servos.');
+  await enviar('Inclua regras de Vida e Ministério:\nPresidente: João\nPara Joias Espirituais só use Anciãos e Servos.');
   await enviar('Adicione uma regra para Vida e Ministério: Presidente: Pedro');
   assert.deepEqual(salva.listas.presidente.ids, ['1', '2']);
-  assert.deepEqual(salva.cargos.oracao.permitidos, ['anciao', 'servo_ministerial']);
-  await enviar('Adicione uma regra para Vida e Ministério: Para oração só use Anciãos.');
-  assert.deepEqual(salva.cargos.oracao.permitidos, ['anciao']);
-  const conflito = await enviar('Adicione uma regra para Vida e Ministério: Para oração só use Servos.');
+  assert.deepEqual(salva.cargos.joias.permitidos, ['anciao', 'servo_ministerial']);
+  await enviar('Adicione uma regra para Vida e Ministério: Para Joias Espirituais só use Anciãos.');
+  assert.deepEqual(salva.cargos.joias.permitidos, ['anciao']);
+  const conflito = await enviar('Adicione uma regra para Vida e Ministério: Para Joias Espirituais só use Servos.');
   assert.match(conflito.texto, /conflita/);
-  assert.deepEqual(salva.cargos.oracao.permitidos, ['anciao']);
+  assert.deepEqual(salva.cargos.joias.permitidos, ['anciao']);
   await enviar('Substitua as regras de Vida e Ministério: Presidente: Pedro');
   assert.deepEqual(salva.listas.presidente.ids, ['2']);
   assert.equal(salva.cargos, undefined);

@@ -38,12 +38,13 @@ function cenario({ vida = false, excecao = !vida, candidatoMudou = false, recusa
     ...politica, addCalendarDays, calendarWeekStart,
     Pool: class { connect() { return client; } },
     getUserIdFromRequest: () => 10,
+    responsavelDasRegrasDoAssistente: async () => 3,
     getUserAccess: async () => ({ permissions: permissoes }),
     lerConversa: async (_client, userId, id) => {
       assert.equal(userId, 10);
       return id === conversaId ? { mensagens: [{ content: resposta, role: 'assistant' }] } : null;
     },
-    bloquearRegrasDoResponsavel: async () => {},
+    bloquearRegrasDoResponsavel: async (_client, id) => assert.equal(id, 3),
     getRefusedAssignment: async (_client, userId, id) => {
       assert.equal(userId, 10);
       assert.equal(id, '33');
@@ -52,6 +53,7 @@ function cenario({ vida = false, excecao = !vida, candidatoMudou = false, recusa
     },
     planoDaSubstituicao: () => ({ inicio: recusada.data_reuniao }),
     executarConsultaAssistente: async (_client, _permissoes, _plano, _hoje, opcoes) => {
+      assert.equal(opcoes.responsavelId, 3);
       assert.equal(opcoes.pedidoSubstituicao.publicadorId, 19);
       return { substituicao: candidatoMudou ? undefined : substituicao };
     },

@@ -7,7 +7,7 @@ import { excluirConversa, lerAnexosRecentes, lerContexto, lerConversa, listarCon
 import { criarStreamAnexos, criarStreamTextoProvedor } from '@/app/lib/assistente/textoProvedor';
 import { provedoresConfigurados } from '@/app/lib/assistente/provedores';
 import { lerFormularioComAnexos, prepararAnexos, prepararLeituraAnexos } from '@/app/lib/assistente/lerAnexos';
-import { executarConsultaAssistente, executarRegraPessoal, planoDaSubstituicao } from '@/app/lib/assistente/consultas';
+import { executarConsultaAssistente, executarRegraPessoal, planoDaSubstituicao, prepararSugestoesRegrasVidaMinisterio } from '@/app/lib/assistente/consultas';
 import { listarPublicadoresMecanicos } from '@/app/lib/mechanical-assignments';
 import { criarComprovantePrevia } from '@/app/lib/assistente/confirmacao-privilegios';
 import { criarComprovanteVidaMinisterio } from '@/app/lib/assistente/confirmacao-vida-ministerio';
@@ -18,14 +18,16 @@ import { formatDateBR } from '@/app/lib/date-format';
 import { acaoParaSubstituirRecusa, codificarResposta, confirmacaoRegraPendente, consultaNaoPermitida, exibirOfertaDeSubstituicao, ofertaDeSubstituicao, pedidoDeSubstituicaoEmConversa, podeConfirmarSubstituicao, podeConsultar, textoDaResposta } from '@/app/lib/assistente/politica';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusedAssignment } from '@/app/lib/assignment-refusals';
-import { bloquearRegrasDoResponsavel, interpretarConfirmacaoRegra, interpretarRegraPessoal, listarExclusoes } from '@/app/lib/assistente/regras';
+import { bloquearRegrasDoResponsavel, interpretarConfirmacaoRegra, interpretarRegraPessoal, listarExclusoes, responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { interpretarEdicaoRegraMecanica, interpretarRegrasMecanicas, lerRegrasMecanicas, responderRegrasMecanicas } from '@/app/lib/assistente/regras-mecanicas';
-import { interpretarEdicaoRegraVidaMinisterio, interpretarRegrasVidaMinisterio, lerRegrasVidaMinisterio, responderRegrasVidaMinisterio } from '@/app/lib/assistente/regras-vida-ministerio';
+import { compilarRegrasVidaMinisterio, interpretarEdicaoRegraVidaMinisterio, interpretarRegrasVidaMinisterio, lerRegrasVidaMinisterio, nomeDoTipoDeCadastro, responderRegrasVidaMinisterio } from '@/app/lib/assistente/regras-vida-ministerio';
+import { bloquearSugestaoRegraVidaMinisterio, criarSugestoesRegrasVidaMinisterio, lerPoliticaVidaMinisterioCongregacao, listarSugestoesRegrasVidaMinisterio, marcarSugestaoRegraVidaMinisterio, salvarPoliticaVidaMinisterioCongregacao } from '@/app/lib/assistente/sugestoes-regras-vida-ministerio';
 import { interpretarRegrasSetoriais, instrucaoDasRegrasSetoriais, lerRegrasSetoriais, setoresPermitidosParaRegras } from '@/app/lib/assistente/regras-setoriais';
 import { interpretarRegraDeSubstituicao, lerRegraDeSubstituicao } from '@/app/lib/assistente/regras-substituicao';
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { comprovanteImportacao, pedidoDeImportacao, prepararImportacao } from '@/app/lib/assistente/importacao-privilegios';
 import { comprovanteDeCampo, executarPedidoDeCampo, pedidoDeCampo } from '@/app/lib/assistente/campo';
+import { conversarSobreRegra } from '@/app/lib/assistente/conversa-de-regras';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -56,23 +58,99 @@ async function salvarRegraNaConversa({ publicadorId, id, versao, pergunta, coman
     transacao = true;
     const acesso = await getUserAccess(client, publicadorId);
     if (!acesso?.permissions?.pages?.assistente) return { erro: 'Acesso negado.', status: 403 };
-    if (['excluir', 'liberar', 'regras-mecanicas', 'editar-titulo-regra-mecanica', 'regras-vida-ministerio', 'editar-titulo-regra-vida-ministerio'].includes(comando.operacao) &&
-      podeConsultar(acesso.permissions, 'regras-exclusoes')) {
-      await bloquearRegrasDoResponsavel(client, publicadorId);
-    }
-    if ((comando.operacao === 'regras-setoriais' && podeConsultar(acesso.permissions, `regras-setoriais:${comando.setor}`)) ||
-        (comando.operacao === 'regras-substituicao' && ['priorizar', 'reservar', 'historico', 'limpar'].includes(comando.modo) &&
-          podeConsultar(acesso.permissions, 'regras-substituicao'))) {
-      await bloquearRegrasDoResponsavel(client, publicadorId);
+    const conversarRegra = comando.operacao === 'conversar-regra';
+    const sugerirVidaMinisterio = comando.operacao === 'regras-vida-ministerio';
+    const alteraRegras = ['excluir', 'liberar', 'regras-mecanicas', 'editar-titulo-regra-mecanica',
+      'editar-titulo-regra-vida-ministerio', 'regras-setoriais'].includes(comando.operacao) ||
+      (comando.operacao === 'regras-substituicao' && ['priorizar', 'reservar', 'historico', 'limpar'].includes(comando.modo));
+    const semPermissaoParaAlterar = alteraRegras && !acesso.isSuperAdmin;
+    const regrasId = sugerirVidaMinisterio || conversarRegra || semPermissaoParaAlterar ? null : await responsavelDasRegrasDoAssistente(client);
+    if (alteraRegras && !semPermissaoParaAlterar) {
+      if (!regrasId) return { erro: 'A conta responsável pelas regras do Assistente não está configurada.', status: 503 };
+      await bloquearRegrasDoResponsavel(client, regrasId);
     }
     signal.throwIfAborted();
-    const { acao, texto, confirmacao } = await executarRegraPessoal(client, acesso.permissions, publicadorId, comando);
+    let resultado;
+    if (conversarRegra) resultado = { ...comando, acao: 'conversar-regra' };
+    else if (semPermissaoParaAlterar) resultado = { texto: 'Só o super admin pode alterar as regras desta área. Você pode passar a regra que descreveu para ele.' };
+    else if (sugerirVidaMinisterio) resultado = await prepararSugestoesRegrasVidaMinisterio(client, acesso.permissions, comando, nomeDeTratamento(acesso.user));
+    else resultado = await executarRegraPessoal(client, acesso.permissions, regrasId, comando, publicadorId);
+    const { acao, texto, confirmacao } = resultado;
     const conversa = await salvarInteracao(client, publicadorId, id, versao, pergunta, codificarResposta(texto, acao, confirmacao));
     if (!conversa) return { erro: 'A conversa mudou em outro dispositivo. Abra o histórico e tente novamente.' };
+    if (resultado.sugestoes?.length) {
+      await criarSugestoesRegrasVidaMinisterio(client, publicadorId, conversa.id, resultado.sugestoes);
+    }
     signal.throwIfAborted();
     await client.query('COMMIT');
     transacao = false;
     return { conversa, texto };
+  } finally {
+    if (transacao) await client.query('ROLLBACK').catch(() => {});
+    client.release();
+  }
+}
+
+async function revisarSugestaoDeRegra(request, revisao) {
+  if (!revisao || typeof revisao !== 'object' || !uuid.test(revisao.id || '') ||
+      !['aprovar', 'rejeitar'].includes(revisao.decisao)) {
+    return erro('A revisão da regra é inválida.', 400);
+  }
+  const responsavelId = getUserIdFromRequest(request);
+  const client = await pool.connect();
+  let transacao = false;
+  try {
+    await client.query('BEGIN');
+    transacao = true;
+    const acesso = await getUserAccess(client, responsavelId);
+    if (acesso?.isSuperAdmin !== true) return erro('Só o super admin pode revisar sugestões de regras.', 403);
+    if (revisao.decisao === 'aprovar') {
+      const regrasId = await responsavelDasRegrasDoAssistente(client);
+      if (regrasId) await bloquearRegrasDoResponsavel(client, regrasId);
+    }
+    const sugestao = await bloquearSugestaoRegraVidaMinisterio(client, revisao.id);
+    if (!sugestao) return erro('A sugestão não existe mais ou já foi revisada.', 409);
+
+    if (revisao.decisao === 'aprovar') {
+      const regra = sugestao.regra;
+      const publicadores = sugestao.publicadores;
+      const tiposValidos = ['intervalo', 'cargos', 'bloqueio', 'exclusivo', 'lista'];
+      const nomes = regra?.nomes ?? [];
+      if (!sugestao.texto || !regra || typeof regra !== 'object' || Array.isArray(regra) ||
+          !tiposValidos.includes(regra.tipo) || !Array.isArray(nomes) || nomes.some(nome => typeof nome !== 'string') ||
+          (regra.tipo !== 'intervalo' && (!Array.isArray(regra.grupos) || regra.grupos.some(grupo => typeof grupo !== 'string'))) ||
+          (regra.tiposDoCadastro !== undefined && (regra.tipo !== 'lista' || !Array.isArray(regra.tiposDoCadastro) ||
+            !regra.tiposDoCadastro.length || regra.tiposDoCadastro.some(tipo => !nomeDoTipoDeCadastro(tipo)))) ||
+          !publicadores ||
+          typeof publicadores !== 'object' || Array.isArray(publicadores) ||
+          nomes.some(nome => !Number.isSafeInteger(Number(publicadores[nome])) ||
+            Number(publicadores[nome]) < 1 || Number(publicadores[nome]) > 2_147_483_647)) {
+        return erro('A sugestão não contém uma regra válida para aprovação.', 409);
+      }
+      const ids = [...new Set(nomes.map(nome => Number(publicadores[nome])))];
+      if (ids.length) {
+        const { rows } = await client.query('SELECT id FROM publicadores WHERE id = ANY($1::int[])', [ids]);
+        if (rows.length !== ids.length) return erro('Um publicador da sugestão não está mais no cadastro. Rejeite a regra ou peça o reenvio corrigido.', 409);
+      }
+      const atual = await lerPoliticaVidaMinisterioCongregacao(client, { bloquear: true });
+      const politica = compilarRegrasVidaMinisterio(
+        [{ texto: sugestao.texto, regra }],
+        nome => Number(publicadores[nome]),
+        atual
+      );
+      if (politica.erro) return erro(politica.erro, 409);
+      await salvarPoliticaVidaMinisterioCongregacao(client, politica, responsavelId);
+    }
+
+    const status = revisao.decisao === 'aprovar' ? 'aprovada' : 'rejeitada';
+    const atualizada = await marcarSugestaoRegraVidaMinisterio(client, revisao.id, status, responsavelId);
+    if (!atualizada) return erro('A sugestão já foi revisada por outro administrador.', 409);
+    await client.query('COMMIT');
+    transacao = false;
+    return NextResponse.json({ message: status === 'aprovada' ? 'Regra aprovada e compartilhada com a congregação.' : 'Sugestão rejeitada.' },
+      { headers: privateHeaders });
+  } catch (error) {
+    return indisponivel(error);
   } finally {
     if (transacao) await client.query('ROLLBACK').catch(() => {});
     client.release();
@@ -88,6 +166,12 @@ export async function GET(request) {
   if (id !== null && !uuid.test(id)) return naoEncontrada();
 
   try {
+    if (request.nextUrl.searchParams.get('sugestoesRegras') === '1') {
+      const acesso = await getUserAccess(pool, publicadorId);
+      if (acesso?.isSuperAdmin !== true) return erro('Só o super admin pode revisar sugestões de regras.', 403);
+      const sugestoes = await listarSugestoesRegrasVidaMinisterio(pool);
+      return NextResponse.json({ sugestoes }, { headers: privateHeaders });
+    }
     if (request.nextUrl.searchParams.get('editarPrivilegios') === '1') {
       const acesso = await getUserAccess(pool, publicadorId);
       if (!podeConsultar(acesso?.permissions, 'privilegios')) return erro('Acesso negado para editar privilégios.', 403);
@@ -117,17 +201,18 @@ export async function GET(request) {
     }
     if (request.nextUrl.searchParams.get('regras') === '1') {
       const acesso = await getUserAccess(pool, publicadorId);
-      if (acesso?.isSuperAdmin !== true) return erro('Só o super admin pode abrir Minhas regras.', 403);
+      if (acesso?.isSuperAdmin !== true) return erro('Só o super admin pode abrir as regras do Assistente.', 403);
       const podeVerRegras = podeConsultar(acesso?.permissions, 'regras');
       const podeVerSetoriais = podeConsultar(acesso?.permissions, 'regras-setoriais');
       const podeVerSubstituicoes = podeConsultar(acesso?.permissions, 'regras-substituicao');
       if (!podeVerRegras && !podeVerSetoriais && !podeVerSubstituicoes) return erro('Acesso negado para consultar as regras.', 403);
+      const regrasId = await responsavelDasRegrasDoAssistente(pool);
       const [exclusoes, mecanicas, vidaMinisterio, setoriais, substituicoes] = await Promise.all([
-        podeVerRegras ? listarExclusoes(pool, publicadorId) : [],
-        podeVerRegras ? lerRegrasMecanicas(pool, publicadorId) : null,
-        podeVerRegras ? lerRegrasVidaMinisterio(pool, publicadorId) : null,
-        podeVerSetoriais ? lerRegrasSetoriais(pool, publicadorId, setoresPermitidosParaRegras(acesso.permissions)) : [],
-        podeVerSubstituicoes ? lerRegraDeSubstituicao(pool, publicadorId) : null,
+        podeVerRegras ? listarExclusoes(pool, regrasId) : [],
+        podeVerRegras ? lerRegrasMecanicas(pool, regrasId) : null,
+        podeVerRegras ? lerRegrasVidaMinisterio(pool, regrasId) : null,
+        podeVerSetoriais ? lerRegrasSetoriais(pool, regrasId, setoresPermitidosParaRegras(acesso.permissions)) : [],
+        podeVerSubstituicoes ? lerRegraDeSubstituicao(pool, regrasId) : null,
       ]);
       const regras = exclusoes.map(pessoa => ({
         id: pessoa.id, nome: pessoa.nome_chamado?.trim() || pessoa.nome_completo,
@@ -192,8 +277,9 @@ async function sugerirSubstitutoDaRecusa(request, recusaId, conversaAtual = null
     const pedido = `Sugira um substituto para ${nome}, que recusou a designação “${designacaoRecusada.nome_parte}” de ${formatDateBR(plano.inicio)} (${categoria}).`;
     pergunta = conversaAtual?.pergunta || pedido;
     const pedidoSubstituicao = conversaAtual?.pedidoSubstituicao;
+    const regrasId = await responsavelDasRegrasDoAssistente(pool);
     const { texto, substituicao, alternativas, candidatosExibidos } = await executarConsultaAssistente(pool, acesso.permissions, plano, hoje,
-      { responsavelId: publicadorId, designacaoRecusada, pedidoSubstituicao });
+      { responsavelId: regrasId, designacaoRecusada, pedidoSubstituicao });
     const atual = await getUserAccess(pool, publicadorId);
     if (!podeConsultar(atual?.permissions, acao)) return erro(consultaNaoPermitida, 403);
     request.signal.throwIfAborted();
@@ -223,6 +309,7 @@ export async function POST(request) {
   if (!formulario && Number(request.headers.get('content-length')) > 32_768) return erro('Mensagem muito longa.', 413);
   const corpo = formulario ? await lerFormularioComAnexos(request) : await request.json().catch(() => null);
   if (formulario && corpo.erro) return erro(corpo.erro, corpo.status);
+  if (!formulario && corpo?.revisarSugestao) return revisarSugestaoDeRegra(request, corpo.revisarSugestao);
   if (!formulario && corpo?.recusaId !== undefined) return sugerirSubstitutoDaRecusa(request, corpo.recusaId);
   const arquivos = formulario ? corpo.arquivos : [];
   const nomesAnexos = arquivos.map(arquivo => arquivo.name);
@@ -244,25 +331,29 @@ export async function POST(request) {
     return indisponivel(error);
   }
 
-  if (id && !temAnexos) {
-    const pedidoSubstituicao = pedidoDeSubstituicaoEmConversa(contexto.mensagens, pergunta);
-    if (pedidoSubstituicao) return sugerirSubstitutoDaRecusa(request, pedidoSubstituicao.recusaId,
-      { id, versao: contexto.versao, pergunta, pedidoSubstituicao });
-  }
-
   const pendente = confirmacaoRegraPendente(contexto.mensagens.at(-1));
   const retomar = !temAnexos && /^retomar (?:(?:o )?cadastro (?:das|de) )?regras (?:de privil[eé]gios )?mec[aâ]nicas?[.!]?$/iu.test(pergunta);
   const anterior = retomar && contexto.mensagens.findLast(msg => msg.role === 'user'
     ? !msg.anexos?.length && interpretarRegrasMecanicas(msg.content)?.linhas.length
     : confirmacaoRegraPendente(msg)?.operacao === 'regras-mecanicas');
-  const comando = !temAnexos && (interpretarRegraDeSubstituicao(pergunta) || interpretarEdicaoRegraMecanica(pergunta) || interpretarEdicaoRegraVidaMinisterio(pergunta) ||
-    interpretarRegrasMecanicas(pergunta) || interpretarRegrasVidaMinisterio(pergunta) || interpretarRegrasSetoriais(pergunta) || interpretarRegraPessoal(pergunta) ||
+  const comandoDireto = !temAnexos && (interpretarRegraDeSubstituicao(pergunta) || interpretarEdicaoRegraMecanica(pergunta) || interpretarEdicaoRegraVidaMinisterio(pergunta) ||
+    interpretarRegrasMecanicas(pergunta) || interpretarRegrasVidaMinisterio(pergunta) || interpretarRegrasSetoriais(pergunta) || interpretarRegraPessoal(pergunta));
+  const pedidoCadastral = comandoDireto ? null : pedidoDeDadosDoPublicador(pergunta);
+  const consultandoGrupos = pedidoCadastral?.acao === 'grupos-publicadores';
+  const comandoInterpretado = comandoDireto || (!temAnexos && !consultandoGrupos && (
     (pendente?.operacao === 'regras-mecanicas' ? responderRegrasMecanicas(pergunta, pendente)
       : pendente?.operacao === 'regras-vida-ministerio' ? responderRegrasVidaMinisterio(pergunta, pendente)
-        : interpretarConfirmacaoRegra(pergunta, pendente)) ||
+        : pendente?.opcoes ? interpretarConfirmacaoRegra(pergunta, pendente) : null) ||
     (retomar ? confirmacaoRegraPendente(anterior) || interpretarRegrasMecanicas(anterior?.content || '') ||
-      { operacao: 'regras-mecanicas', linhas: [] } : null));
-  const pedidoDados = comando ? null : pedidoDeDadosDoPublicador(pergunta);
+      { operacao: 'regras-mecanicas', linhas: [] } : null)));
+  const comando = !temAnexos && !consultandoGrupos && conversarSobreRegra(pergunta, comandoInterpretado, pendente);
+  const confirmandoIntencao = comando?.confirmacao?.etapa === 'confirmar-intencao';
+  if ((!comando || confirmandoIntencao) && !consultandoGrupos && id && !temAnexos) {
+    const pedidoSubstituicao = pedidoDeSubstituicaoEmConversa(contexto.mensagens, pergunta, { somenteCandidatosExibidos: confirmandoIntencao });
+    if (pedidoSubstituicao) return sugerirSubstitutoDaRecusa(request, pedidoSubstituicao.recusaId,
+      { id, versao: contexto.versao, pergunta, pedidoSubstituicao });
+  }
+  const pedidoDados = comando ? null : pedidoCadastral;
   const hoje = comando ? null : todayInBrazil();
   const campo = !pedidoDados && !comando && !temAnexos ? pedidoDeCampo(pergunta, hoje, contexto.mensagens) : null;
   const reutilizarAnexos = !pedidoDados && corpo.usarAnexos !== false && !comando && !campo && contexto.mensagemComAnexos?.anexosReutilizaveis;
@@ -307,11 +398,12 @@ export async function POST(request) {
           return;
         }
         const nome = nomeDeTratamento(perfil.user);
+        const regrasId = consultandoGrupos ? null : await responsavelDasRegrasDoAssistente(pool);
         const mensagens = contexto.mensagens.map(msg => msg.role === 'assistant'
           ? { ...msg, content: textoDaResposta(msg.content, perfil.permissions, true) }
           : msg.anexos?.length ? { role: msg.role, content: `${msg.content}\n[Anexos enviados nesta mensagem: ${JSON.stringify(msg.anexos)}]` } : msg);
         if (campo) {
-          resultadoConsulta = await executarPedidoDeCampo(pool, perfil.permissions, campo, publicadorId, hoje);
+          resultadoConsulta = await executarPedidoDeCampo(pool, perfil.permissions, campo, regrasId, hoje);
         } else if (pedidoEdicao) {
           if (podeConsultar(perfil.permissions, 'privilegios')) {
             edicaoPrivilegios = pedidoEdicao;
@@ -343,7 +435,7 @@ export async function POST(request) {
             }
           } else {
             const leitura = await prepararLeituraAnexos(entrada, pergunta, signal);
-            const regras = await instrucaoDasRegrasSetoriais(pool, publicadorId, perfil.permissions, pergunta, contexto.mensagens);
+            const regras = await instrucaoDasRegrasSetoriais(pool, regrasId, perfil.permissions, pergunta, contexto.mensagens);
             acoesDasRegras = regras.acoes;
             if (leitura.some(parte => parte.type !== 'text') && !provedores.some(provedor => provedor.id === 'gemini')) {
               enviar({ erro: 'A leitura visual e de arquivos do Office precisa do Gemini configurado.', status: 503 });
@@ -369,7 +461,7 @@ export async function POST(request) {
             ? '\nSe o usuário pedir para reler um anexo, explique que o conteúdo desse arquivo não está disponível neste envio. Se precisar do original, peça para anexá-lo novamente ou ativar o uso dos anexos da conversa. Nunca diga que o chat é incapaz de ler PDFs ou planilhas.'
             : '';
           const regras = planoDireto ? { acoes: [], instrucao: '' }
-            : await instrucaoDasRegrasSetoriais(pool, publicadorId, perfil.permissions, pergunta, contexto.mensagens);
+            : await instrucaoDasRegrasSetoriais(pool, regrasId, perfil.permissions, pergunta, contexto.mensagens);
           acoesDasRegras = regras.acoes;
           const eventos = planoDireto ? [{ plano: planoDireto }] : interpretarResposta(criarStreamTextoProvedor({
             systemInstruction: instrucaoDoAssistente(hoje, nome) + instrucaoArquivos + regras.instrucao,
@@ -383,8 +475,8 @@ export async function POST(request) {
               const acesso = await getUserAccess(pool, publicadorId);
               pedidoConsultado = plano;
               resultadoConsulta = plano.acao.endsWith('-campo')
-                ? await executarPedidoDeCampo(pool, acesso?.permissions, plano, publicadorId, hoje)
-                : await executarConsultaAssistente(pool, acesso?.permissions, plano, hoje, { responsavelId: publicadorId });
+                ? await executarPedidoDeCampo(pool, acesso?.permissions, plano, regrasId, hoje)
+                : await executarConsultaAssistente(pool, acesso?.permissions, plano, hoje, { responsavelId: regrasId });
             } else {
               resposta += texto;
               if (!acoesDasRegras.length) enviar({ trecho: texto });
@@ -420,7 +512,8 @@ export async function POST(request) {
         else if (previa?.tipo === 'vida_ministerio') comprovante = criarComprovanteVidaMinisterio(previa, publicadorId);
         else if (previa) comprovante = criarComprovantePrevia(previa, publicadorId);
         const salva = codificarResposta(resposta, acaoProtegida,
-          undefined, resultadoConsulta?.periodoPrivilegios, resultadoConsulta?.acao === pedidoConsultado?.acao ? pedidoConsultado : undefined);
+          acaoProtegida === 'grupos-publicadores' ? pendente : undefined,
+          resultadoConsulta?.periodoPrivilegios, resultadoConsulta?.acao === pedidoConsultado?.acao ? pedidoConsultado : undefined);
         const conversa = await salvarInteracao(pool, publicadorId, id, contexto.versao, pergunta, salva, nomesAnexos, entradaNova);
         if (!conversa) {
           enviar({ erro: 'A conversa mudou em outro dispositivo. Abra o histórico e tente novamente.' });

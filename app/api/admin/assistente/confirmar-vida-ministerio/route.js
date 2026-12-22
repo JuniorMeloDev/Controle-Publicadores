@@ -9,7 +9,7 @@ import { gravarAtribuicoesVidaMinisterio } from '@/app/lib/life-ministry-save';
 import { executarConsultaAssistente } from '@/app/lib/assistente/consultas';
 import { aplicarAlteracoesVidaMinisterio, correspondePreviaVidaMinisterio, verificarComprovanteVidaMinisterio } from '@/app/lib/assistente/confirmacao-vida-ministerio';
 import { podeConsultar } from '@/app/lib/assistente/politica';
-import { bloquearRegrasDoResponsavel } from '@/app/lib/assistente/regras';
+import { bloquearRegrasDoResponsavel, responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 
 export const runtime = 'nodejs';
 const pool = new Pool({ connectionString: process.env.POSTGRES_URL });
@@ -41,14 +41,15 @@ export async function POST(request) {
     if (!podeConsultar(acesso?.permissions, 'vida_ministerio') || !isAllowed(acesso?.permissions, 'designacoes_salvar', 'actions')) {
       return retornar('Acesso negado para confirmar designações de Vida e Ministério.', 403);
     }
-    await bloquearRegrasDoResponsavel(client, userId);
+    const regrasId = await responsavelDasRegrasDoAssistente(client);
+    if (regrasId) await bloquearRegrasDoResponsavel(client, regrasId);
 
     const { previa, edicao } = await executarConsultaAssistente(
       client,
       acesso.permissions,
       { acao: 'vida_ministerio', inicio: comprovante.semana, fim: comprovante.fim },
       todayInBrazil(),
-      { bloquearReunioes: true, responsavelId: userId },
+      { bloquearReunioes: true, responsavelId: regrasId },
     );
     if (!correspondePreviaVidaMinisterio(previa, comprovante)) return retornar(conflito, 409);
 
