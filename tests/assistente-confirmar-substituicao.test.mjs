@@ -124,7 +124,7 @@ test('a troca de Vida e Ministério preserva o vínculo da parte ao gerar a nova
     chamadas.push({ sql, params });
     if (sql.startsWith('DELETE')) return { rowCount: 1 };
     if (sql.includes('FROM reunioes_registro')) return { rows: [{ id: 7, data: '2030-01-09', tipo: 'Meio de Semana' }] };
-    if (sql.includes('FROM reunioes_dados')) return { rows: [{ id: 3, dados_json: schedule }] };
+    if (sql.includes('FROM reunioes_dados')) return { rows: [{ dados_json: schedule }] };
     if (sql.includes('FROM designacoes_reuniao')) return { rows: [{ id: 22, publicador_id: 13, nome_parte: 'Leitura da Bíblia', descricao_semana: 'Semana original' }] };
     if (sql.startsWith('INSERT')) return { rows: [{ id: 23 }] };
     return { rows: [], rowCount: 1 };

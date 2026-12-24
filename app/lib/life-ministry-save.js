@@ -10,13 +10,12 @@ export async function gravarAtribuicoesVidaMinisterio(client, vagas) {
 
   for (const [reuniaoId, itens] of porReuniao) {
     const meeting = await lockAssignmentMeeting(client, reuniaoId, 'Meio de Semana');
-    const { rows: dadosRows } = await client.query(
-      `SELECT id, dados_json FROM reunioes_dados
+    const { rows: [registro] } = await client.query(
+      `SELECT dados_json FROM reunioes_dados
        WHERE data_reuniao = $1 AND (reuniao_id IS NULL OR reuniao_id = $2)
-       ORDER BY (reuniao_id = $2) DESC, id LIMIT 1 FOR UPDATE`,
+       FOR UPDATE`,
       [meeting.data, reuniaoId],
     );
-    const registro = dadosRows[0];
     const schedule = registro?.dados_json;
     if (!schedule) return false;
 
@@ -54,8 +53,8 @@ export async function gravarAtribuicoesVidaMinisterio(client, vagas) {
     await client.query(
       `UPDATE reunioes_dados
        SET dados_json = $1::jsonb, reuniao_id = COALESCE(reuniao_id, $2)
-       WHERE id = $3`,
-      [JSON.stringify({ ...schedule, designacoes_slots: slots }), reuniaoId, registro.id],
+       WHERE data_reuniao = $3`,
+      [JSON.stringify({ ...schedule, designacoes_slots: slots }), reuniaoId, meeting.data],
     );
   }
   return true;
