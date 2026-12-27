@@ -33,6 +33,8 @@ const exemplos = [
   { acao: 'privilegios', rotulo: 'Preparar a escala', pergunta: 'Monte a prévia dos privilégios da próxima semana.' },
   { acao: 'substitutos', rotulo: 'Encontrar substitutos', pergunta: 'Quem pode substituir no privilégio de ' },
   { acao: 'agenda-campo', rotulo: 'Consultar agenda de campo', pergunta: 'Consulte a agenda de campo deste mês.' },
+  { acao: 'metricas-campo', rotulo: 'Cobertura dos territórios', pergunta: 'Como está a cobertura dos territórios nos últimos quatro meses?' },
+  { acao: 'metricas-campo', rotulo: 'Alertas de campo', pergunta: 'Mostre os alertas de campo.' },
   { acao: 'planejar-campo', rotulo: 'Planejar serviço de campo', pergunta: 'Monte a programação de campo do próximo mês.' },
 ];
 
@@ -496,7 +498,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
                   {exemplosVisiveis.length ? 'Consulte a escala da congregação e prepare sugestões conforme o seu acesso.' : 'Faça uma pergunta ou peça ajuda para escrever, resumir ou organizar suas ideias.'}
                 </p>
                 {exemplosVisiveis.length > 0 && <div className="mt-4 flex flex-wrap justify-center gap-2">
-                  {exemplosVisiveis.map(exemplo => <Button key={exemplo.acao} type="button" size="sm" variant="outline"
+                  {exemplosVisiveis.map(exemplo => <Button key={exemplo.rotulo} type="button" size="sm" variant="outline"
                     disabled={ocupado} onClick={() => { setRascunho(exemplo.pergunta); campo.current?.focus(); }}>
                     {exemplo.rotulo}
                   </Button>)}

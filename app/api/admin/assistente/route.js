@@ -623,6 +623,30 @@ export async function POST(request) {
         }
         if (resultadoConsulta || importar || pedidoEdicao || acoesDasRegras.length) enviar({ trecho: resposta });
         const sugestoes = [];
+        if (resultadoConsulta?.acao === 'metricas-campo') {
+          if (resultadoConsulta.mais) sugestoes.push('Ver mais');
+          if (!pedidoConsultado.explicar && (pedidoConsultado.modo === 'detalhe' ||
+            (pedidoConsultado.grupos?.length === 1 && pedidoConsultado.periodos?.length === 1))) {
+            sugestoes.push('O que significa a situação atual?');
+          }
+          if (pedidoConsultado.modo === 'detalhe') {
+            sugestoes.push('E antes disso?', 'Quantas vezes no ano passado?');
+          } else if (pedidoConsultado.modo === 'previsao') {
+            sugestoes.push('E em 6 semanas?', 'Quais ficaram sem conclusão?', 'Ver alertas de campo');
+          } else if (pedidoConsultado.modo === 'alertas') {
+            sugestoes.push('Quais ficaram sem conclusão?', 'Quais territórios estão em andamento?', 'Quanto tempo falta para completar a cobertura?');
+          } else if (['cobertura', 'evolucao'].includes(pedidoConsultado.modo)) {
+            if (pedidoConsultado.modo === 'cobertura' || (pedidoConsultado.grupos?.length === 1 &&
+              pedidoConsultado.periodos?.length === 1 && !pedidoConsultado.filtro)) sugestoes.push('Quais ficaram sem conclusão?');
+            if (!pedidoConsultado.porGrupo) sugestoes.push('E por grupo?');
+            if (pedidoConsultado.modo === 'cobertura') sugestoes.push('Previsão de cobertura', 'Ver alertas de campo');
+            sugestoes.push('Compare os últimos 3 meses', 'Compare este ano com o ano passado');
+          } else {
+            if (pedidoConsultado.modo !== 'faltam') sugestoes.push('Quais ficaram sem conclusão?');
+            if (pedidoConsultado.modo !== 'prioridade') sugestoes.push('Quais territórios precisam de atenção?');
+            if (pedidoConsultado.modo !== 'cobertura') sugestoes.push('Como está a cobertura?');
+          }
+        }
         if (resultadoConsulta?.acao === 'rodizio') {
           if (!pedidoConsultado.semParte) sugestoes.push('Só quem ficou sem parte');
           if (!pedidoConsultado.semProxima) sugestoes.push('Oculte quem já tem uma próxima parte');

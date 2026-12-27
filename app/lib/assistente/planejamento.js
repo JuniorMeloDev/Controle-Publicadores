@@ -4,8 +4,8 @@ import { tiposParaConsultaDeCadastro } from './regras-vida-ministerio.js';
 
 const acoes = ['responder', 'dados-publicador', 'cartao-publicador', 'designacoes', 'distribuicao', 'rodizio', 'confirmacoes', 'privilegios', 'substitutos', 'vida_ministerio', 'historico-campo', 'agenda-campo', 'planejar-campo'];
 const estados = ['pendentes', 'recusadas', 'confirmadas', 'todas'];
-const falha = 'Não consegui interpretar o pedido com segurança. Informe o nome, o período ou o privilégio que deseja consultar.';
-const meses = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+export const falhaDeInterpretacao = 'Não consegui interpretar o pedido com segurança. Informe o nome, o período ou o privilégio que deseja consultar.';
+export const meses = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
 const mesesComAcento = meses.join('|').replace('marco', 'mar[cç]o');
 const inicioDoPeriodo = `(?:${mesesComAcento}|ano|m[eê]s|semana|pr[oó]xim[oa]|este|esta|todo|toda|congrega[çc][ãa]o|20\\d{2}|\\d{1,2}/\\d{1,2}/20\\d{2})\\b`;
 
@@ -541,7 +541,7 @@ export async function* interpretarResposta(trechos) {
     if (texto) yield { texto };
   }
   if (respondendo) return;
-  yield { texto: falha };
+  yield { texto: falhaDeInterpretacao };
 }
 
 export async function* aplicarPedidoDeVidaMinisterio(eventos, pedido) {

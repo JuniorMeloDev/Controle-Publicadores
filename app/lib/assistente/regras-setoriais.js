@@ -7,8 +7,15 @@ export const setoresComRegras = [
 ];
 
 export function chaveDaRegraDeCampo(linha) {
-  return /^(intervalo minimo|terca|quarta|quinta|sexta|sabado)(?:-feira)?\s*:/.exec(
+  return /^(prioridade dos territorios|intervalo minimo|terca|quarta|quinta|sexta|sabado)(?:-feira)?\s*:/.exec(
     linha.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase())?.[1];
+}
+
+export function limitesDePrioridade(linha) {
+  if (!linha) return [30, 60, 90];
+  const valores = linha.split(':').slice(1).join(':').trim().split(/\s*[,|]\s*/);
+  const dias = valores.map(Number);
+  return valores.length === 3 && valores.every((v, i) => /^\d{1,4}$/.test(v) && dias[i] > (dias[i - 1] || 0)) ? dias : null;
 }
 
 export function setoresPermitidosParaRegras(permissoes) {

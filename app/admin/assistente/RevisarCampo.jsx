@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { FieldBatchDialog, BatchField, fieldControl } from '@/app/components/designacoes/FieldBatchDialog';
 import { FIELD_MODES, fieldOutingTerritorySummary } from '@/app/lib/field-service';
+import { formatDateBR } from '@/app/lib/date-format';
 
 export default function RevisarCampo({ previa, onClose, onConfirm }) {
   const [dirigentes, setDirigentes] = useState(() => previa.rows.map(row => row.dirigente_publicador_id));
@@ -14,6 +15,25 @@ export default function RevisarCampo({ previa, onClose, onConfirm }) {
     description={`Escolha as saídas e confira seus dirigentes. O intervalo entre usos de um território é de ${previa.intervalo} dias.`}
     onClose={onClose} onSave={() => onConfirm(selecao)} saveLabel="Salvar na agenda"
     disabled={!selecao.length || selecao.some(item => !item.dirigente)}>
+    {previa.territorios.length > 0 && previa.inicioCobertura && <details className="rounded-lg border p-3 text-sm">
+      <summary className="cursor-pointer font-medium">Critérios e histórico dos territórios sugeridos ({previa.territorios.length})</summary>
+      <p className="mt-2">
+        Entre os territórios permitidos, têm preferência os que têm menos reservas de hoje até o fim da programação.
+        A seguir vêm os sem histórico, urgentes, prioritários, em atenção e recentes.
+      </p>
+      <p className="mt-2">
+        Na mesma faixa, têm preferência os que tiveram menos conclusões de {formatDateBR(previa.inicioCobertura)} a {formatDateBR(previa.fimCobertura)}.
+        Em caso de empate, o assistente considera um registro de “Não trabalhado” após a última conclusão e depois a conclusão mais antiga.
+      </p>
+      <ul className="mt-3 divide-y">
+        {previa.territorios.map(t => <li key={t.id} className="py-2">
+          <strong>Território {t.numero} · {t.faixa}</strong>
+          <p>{t.total === 1 ? '1 conclusão' : `${t.total} conclusões`} no período
+            {t.ultima && ` · Última em ${formatDateBR(t.ultima)}`}
+            {t.semTrabalho && ` · Não trabalhado em ${formatDateBR(t.semTrabalho)}`}</p>
+        </li>)}
+      </ul>
+    </details>}
     {semTerritorio > 0 && <p className="text-sm">
       {semTerritorio === 1 ? 'Uma saída ficou' : `${semTerritorio} saídas ficaram`} sem sugestão de território. A disponibilidade considera as pendências, as reservas e o intervalo entre usos.
     </p>}

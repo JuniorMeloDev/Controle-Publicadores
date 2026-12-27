@@ -62,6 +62,7 @@ export default function MinhasRegras({ regras, onClose }) {
           </p>}
           {guia.id === 'servico_campo' && <p className="text-sm text-gray-600">
             Use uma linha por configuração, como “Terça: 09:00 | Paulo César | 1”, “Sábado: 08:30”, “Sexta: inativa” ou “Intervalo mínimo: 10”.
+            {' '}A regra “Prioridade dos territórios: 30, 60, 90” define após quantos dias sem conclusão os relatórios indicam atenção, prioridade e urgência. Essas faixas também orientam as novas sugestões de territórios do assistente.
           </p>}
           {guia.id === 'substituicoes' && <div className="space-y-2 border-t border-gray-200 pt-3 text-sm text-gray-600">
             <p>Digite a regra no chat. Para listas de nomes, use o nome chamado do publicador.</p>

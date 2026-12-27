@@ -13,7 +13,7 @@ import { compilarRegrasMecanicas, lerRegrasMecanicas, renomearTituloRegraMecanic
 import { getPartTitles, isChairmanshipPart, matchLifeMinistrySlots } from '../life-ministry-parts.js';
 import { isEligibleForLifeMinistrySlot, rankLifeMinistryCandidates, requisitoParaParteVidaMinisterio, suggestLifeMinistryAssignments } from '../life-ministry-suggestions.js';
 import { atualizarTituloRegraVidaMinisterio, campoDoTipoDeCadastro, compilarRegrasVidaMinisterio, lerRegrasVidaMinisterio, lerRegrasVidaMinisterioLegadas, nomeDoTipoDeCadastro, publicadorTemTipoDeCadastro, salvarRegrasVidaMinisterio } from './regras-vida-ministerio.js';
-import { guardarRegrasSetoriais, setoresPermitidosParaRegras } from './regras-setoriais.js';
+import { chaveDaRegraDeCampo, guardarRegrasSetoriais, limitesDePrioridade, setoresPermitidosParaRegras } from './regras-setoriais.js';
 import { lerRegraDeSubstituicao, ordenarCandidatosDeSubstituicao, periodoRecenteDeSubstituicao, prepararRegraDeSubstituicao, salvarRegraDeSubstituicao } from './regras-substituicao.js';
 
 const origem = '\n\n[Ver em Designações](/admin/designacoes)';
@@ -1245,6 +1245,10 @@ export async function executarRegraPessoal(client, permissoes, responsavelId, co
     if (!podeConsultar(permissoes, acao)) return { texto: 'Sua conta não tem permissão para cadastrar regras nesse setor.', acao: null };
     const setor = setoresPermitidosParaRegras(permissoes).find(item => item.id === comando.setor);
     if (!comando.textos.length) return { texto: `Escreva a regra de ${setor.nome} após os dois-pontos.`, acao };
+    if (setor.id === 'servico_campo' && comando.textos.some(linha =>
+      chaveDaRegraDeCampo(linha) === 'prioridade dos territorios' && !limitesDePrioridade(linha))) {
+      return { texto: 'Informe três limites em dias, em ordem crescente. Exemplo de regra “Prioridade dos territórios: 30, 60, 90”. Nenhuma alteração foi salva.', acao };
+    }
     await guardarRegrasSetoriais(client, responsavelId, setor, comando.textos, comando.substituir);
     return { texto: `Salvei as regras de **${setor.nome}**. Já estão ativas nas orientações e recomendações do Assistente para esse setor.`, acao };
   }

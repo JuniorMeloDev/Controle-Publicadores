@@ -6,8 +6,9 @@ import { FIELD_MODES, fieldOutingTerritorySummary } from '../field-service.js';
 import { generateFieldSchedule } from '../field-planner.js';
 import { readFieldService } from '../field-service-server.js';
 import { extrairPeriodoMensal } from './planejamento.js';
-import { chaveDaRegraDeCampo, lerRegrasSetoriais, setoresComRegras } from './regras-setoriais.js';
+import { chaveDaRegraDeCampo, lerRegrasSetoriais, limitesDePrioridade, setoresComRegras } from './regras-setoriais.js';
 import { consultaNaoPermitida, podeConsultar } from './politica.js';
+import { consultarMetricas, inicioDaCobertura, pedidoDeMetricas, situacaoDoTerritorio } from './metricas-campo.js';
 
 const setor = setoresComRegras.find(item => item.id === 'servico_campo');
 const audience = 'assistente:confirmar-campo';
@@ -72,7 +73,9 @@ function pedidoDeHistorico(texto, anterior = null) {
 
 export function pedidoDeCampo(pergunta, hoje, mensagens = []) {
   const texto = normalizar(pergunta);
-  if (mudancaDeCampo.test(texto)) return null;
+  if (mudancaDeCampo.test(texto) || /\bprevisao do tempo\b/.test(texto)) return null;
+  const metricas = pedidoDeMetricas(texto, hoje, mensagens);
+  if (metricas) return metricas;
   const consultaHistorico = pedidoDeHistorico(texto);
   if (consultaHistorico) return consultaHistorico;
   if (continuacaoDeHistorico.test(texto)) {
@@ -166,9 +169,53 @@ function regrasDoPeriodo(pedido, config, dados, inicio) {
   return { regras, avisos, superintendentes };
 }
 
+async function prioridadeDosTerritorios(db, dados, hoje, fim, limites) {
+  const inicio = inicioDaCobertura(hoje);
+  const historico = new Map(dados.territorios.map(t => [t.id, { ultima: null, total: 0 }]));
+  for (const { territorio_id, data_conclusao } of dados.designacoes) {
+    const item = historico.get(territorio_id);
+    if (!item || !data_conclusao || data_conclusao > hoje) continue;
+    if (!item.ultima || item.ultima < data_conclusao) item.ultima = data_conclusao;
+    if (data_conclusao >= inicio) item.total++;
+  }
+  const { rows } = await db.query(`SELECT territorio_id, max(data)::text AS data
+    FROM campo_saida_resultados WHERE resultado = 'nao_trabalhado' AND data BETWEEN $1::date AND $2::date
+    GROUP BY territorio_id`, [inicio, hoje]);
+  for (const { territorio_id, data } of rows) {
+    const item = historico.get(territorio_id);
+    if (item && (!item.ultima || data > item.ultima)) item.semTrabalho = data;
+  }
+  const faixas = ['Sem histórico', 'Urgente', 'Prioritário', 'Atenção', 'Recente'];
+  const indicadores = new Map();
+  for (const [id, item] of historico) {
+    const { faixa } = situacaoDoTerritorio(item, hoje, limites);
+    indicadores.set(id, { ...item, faixa });
+  }
+  // A ordem das datas pode variar na distribuição mensal. Conte também as
+  // reservas posteriores já feitas na prévia, sem tratá-las como conclusões.
+  function ordenarTerritorios(candidatos, agenda) {
+    const reservas = new Map();
+    for (const saida of agenda) {
+      if (saida.data < hoje || saida.data > fim) continue;
+      for (const id of saida.territorios) reservas.set(id, (reservas.get(id) || 0) + 1);
+    }
+    candidatos.sort((a, b) => {
+      const x = indicadores.get(a.id), y = indicadores.get(b.id);
+      return (reservas.get(a.id) || 0) - (reservas.get(b.id) || 0)
+        || faixas.indexOf(x.faixa) - faixas.indexOf(y.faixa)
+        || x.total - y.total
+        || Number(Boolean(y.semTrabalho)) - Number(Boolean(x.semTrabalho))
+        || (x.ultima || '').localeCompare(y.ultima || '')
+        || a.numero - b.numero;
+    });
+  }
+  return { ordenarTerritorios, indicadores, inicio };
+}
+
 export async function executarPedidoDeCampo(db, permissoes, pedido, publicadorId, hoje) {
   if (!podeConsultar(permissoes, pedido.acao)) return aviso(consultaNaoPermitida);
   const { inicio, fim, acao } = pedido;
+  if (acao === 'metricas-campo') return consultarMetricas(db, pedido, publicadorId, hoje);
   if (acao === 'historico-campo') {
     const { numero } = pedido;
     if (!Number.isInteger(numero) || numero < 1) return aviso('Informe o número do território. Por exemplo, “Quando o território 21 foi trabalhado pela última vez?”.');
@@ -208,21 +255,28 @@ export async function executarPedidoDeCampo(db, permissoes, pedido, publicadorId
   const parametros = regrasDoPeriodo(pedido, config, dados, aPartir);
   if (parametros.erro) return aviso(parametros.erro);
   if (!parametros.regras.length) return aviso(parametros.avisos[0] || 'Nenhum dia está ativo no período escolhido.');
-  const configuracao = { inicio: aPartir, fim, intervalo,
+  const limites = limitesDePrioridade(salvas?.textos.find(l => chaveDaRegraDeCampo(l) === 'prioridade dos territorios'));
+  if (!limites) return aviso('Confira a regra de prioridade dos territórios. Use três limites crescentes em dias.');
+  const prioridade = await prioridadeDosTerritorios(db, dados, hoje, fim, limites);
+  const configuracao = { inicio: aPartir, fim, intervalo, ordenarTerritorios: prioridade.ordenarTerritorios,
     regras: parametros.regras,
     aceitarSemSugestoes: true, numeroSolicitado: pedido.numero };
   const cronologica = generateFieldSchedule(dados, configuracao);
   const distribuida = aPartir === fim ? cronologica : generateFieldSchedule(dados, { ...configuracao, distribuirNoMes: true });
   const totalSugerido = previa => previa.rows.reduce((total, row) => total + row.territorios.length, 0);
-  const { rows, warnings } = totalSugerido(distribuida) >= totalSugerido(cronologica) ? distribuida : cronologica;
+  const distintos = previa => new Set(previa.rows.flatMap(row => row.territorios)).size;
+  const ganho = totalSugerido(distribuida) - totalSugerido(cronologica);
+  const { rows, warnings } = ganho > 0 || (ganho === 0 && distintos(distribuida) >= distintos(cronologica)) ? distribuida : cronologica;
   if (!rows.length) return { acao, texto: ['A agenda já tem saída nos horários solicitados.', ...warnings].join('\n\n') };
   if (pedido.numero && !rows.some(row => row.territorios.length)) return aviso(`O território ${pedido.numero} está indisponível para essa data ou grupo.`);
   return {
     acao, texto: `Preparei ${rows.length} saída(s) de ${formatDateBR(aPartir)} a ${formatDateBR(fim)}. Confira as datas, os territórios e os dirigentes antes de salvar.`,
     previa: { tipo: 'campo', intervalo, rows, avisos: [...parametros.avisos, ...warnings],
+      inicioCobertura: prioridade.inicio, fimCobertura: hoje, limites,
       publicadores: dados.publicadores, superintendentes: [...parametros.superintendentes].sort((a, b) => a - b),
       grupos: dados.grupos.filter(grupo => grupo.ativo).map(({ id, nome }) => ({ id, nome })),
-      territorios: dados.territorios.filter(t => rows.some(row => row.territorios.includes(t.id))).map(({ id, numero }) => ({ id, numero })) },
+      territorios: dados.territorios.filter(t => rows.some(row => row.territorios.includes(t.id)))
+        .map(({ id, numero }) => ({ id, numero, ...prioridade.indicadores.get(id) })) },
   };
 }
 

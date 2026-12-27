@@ -63,7 +63,10 @@ export function generateFieldSchedule(snapshot, config) {
         if ((period === 'semana' && weekend) || (period === 'fim_semana' && !weekend)) return false;
         return !usage(t.id).some(d => conflictsWithFieldUse(date, d, interval))
           && !(t.ultima_conclusao && conflictsWithFieldUse(date, t.ultima_conclusao, interval));
-      }).sort((a, b) => {
+      });
+      // A estratégia recebe apenas territórios que passaram por todas as restrições.
+      if (config.ordenarTerritorios) config.ordenarTerritorios(candidates, planned);
+      else candidates.sort((a, b) => {
         const last = t => [...(t.ultima_conclusao ? [t.ultima_conclusao] : []), ...usage(t.id).filter(d => d <= date)].sort().at(-1) || '';
         return last(a).localeCompare(last(b)) || a.numero - b.numero;
       });

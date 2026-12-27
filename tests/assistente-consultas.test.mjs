@@ -1921,6 +1921,68 @@ test('o chat envia a prévia confirmável depois de salvar a conversa, sem guard
   assert.equal(eventos.at(-1).conversa.id, 'conversa-ficticia');
 });
 
+test('uma prioridade inválida não altera as regras dos territórios', async () => {
+  const salvar = consultas({ guardarRegrasSetoriais: async () => assert.fail('regra inválida gravada') }, 'executarRegraPessoal');
+  const comando = regrasSetoriais.interpretarRegrasSetoriais('Adicione uma regra para Serviço de Campo: Prioridade dos territórios: 30, 30, 60');
+  const resposta = await salvar({}, permissoes, 7, comando);
+  assert.match(resposta.texto, /ordem crescente/);
+});
+
+test('o chat mostra cobertura e filtra os territórios no mesmo período sem provedor ou prévia', async () => {
+  const id = '00000000-0000-4000-8000-000000000001';
+  const mensagens = [];
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {
+      async query(sql, parametros) {
+        if (sql.includes('to_regclass')) return { rows: [] };
+        if (sql.includes('WITH periodos AS')) {
+          assert.deepEqual(parametros, [['2029-12-01'], ['2029-12-31'], true]);
+          return { rows: [{ indice: 1, nome: 'Grupo 1', grupo: 1, ativos: 4, cobertos: 3, total: 6 }] };
+        }
+        if (sql.includes('FROM campo_saidas s')) return { rows: [] };
+        if (sql.startsWith('SELECT id, nome_grupo')) return { rows: [{ id: 17, nome_grupo: 'Opala' }] };
+        assert.match(sql, /WITH historico AS/);
+        assert.deepEqual(parametros.slice(0, 2), mensagens.length >= 6 ? ['2029-09-08', hoje] : ['2029-12-01', '2029-12-31']);
+        if (parametros[4] === 17) return { rows: [{ numero: 11, total: 2, ultima: '2029-11-30', aberto: false }] };
+        return { rows: [{ numero: 3, total: 0, aberto: false, ultima: null, ciclos: 0, dias: 0, parciais: 0, sem_trabalho: 0 }] };
+      }
+    },
+    Response, AbortSignal, AbortController, ReadableStream, TextEncoder, ...politica, ...planejamento, ...regras, ...personalizacao,
+    todayInBrazil: () => hoje, getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    responsavelDasRegrasDoAssistente: async () => 7, lerContexto: async () => ({ mensagens }),
+    provedoresConfigurados: () => assert.fail('consulta enviada ao provedor'),
+    salvarInteracao: async (_db, _autor, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+  });
+  async function enviar(mensagem) {
+    const post = await rota.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+      body: JSON.stringify({ conversaId: id, mensagem }) }));
+    const eventos = (await post.text()).trim().split('\n').map(JSON.parse);
+    assert.equal(eventos.at(-1).previa, undefined);
+    return { texto: eventos[0].trecho, sugestoes: eventos.at(-1).sugestoes };
+  }
+  const cobertura = await enviar('Como está a cobertura dos territórios no mês passado?');
+  assert.match(cobertura.texto, /0%/);
+  assert.equal(cobertura.sugestoes[0], 'Quais ficaram sem conclusão?');
+  assert.match((await enviar(cobertura.sugestoes[0])).texto, /3 \| — \| — \| Sem histórico/);
+  assert.equal(cobertura.sugestoes[1], 'E por grupo?');
+  assert.match((await enviar(cobertura.sugestoes[1])).texto, /Grupo 1 \| 3\/4 \| 75% \| 6/);
+  assert.ok(cobertura.sugestoes.includes('Previsão de cobertura'));
+  assert.ok(cobertura.sugestoes.includes('Ver alertas de campo'));
+  const previsao = await enviar('Previsão de cobertura');
+  assert.match(previsao.texto, /não há base para estimar/);
+  assert.match(previsao.texto, /Meta semanal/);
+  assert.match((await enviar(previsao.sugestoes[0])).texto, /18\/02\/2030/);
+  assert.match((await enviar('Ver alertas de campo')).texto, /Sem histórico e sem entrega aberta \| 1 · 3/);
+  const opala = await enviar('me fale dos territorios do grupo opala?');
+  assert.ok(opala.sugestoes.includes('O que significa a situação atual?'));
+  const explicacao = await enviar('o que significa a situação atual como "Atenção"?');
+  assert.match(explicacao.texto, /31 a 60 dias/);
+  assert.match(explicacao.texto, /Território 11.*38 dias/);
+});
+
 test('o chat entrega a prévia de campo para um pedido contextual sem recorrer ao provedor', async () => {
   const id = '00000000-0000-4000-8000-000000000001';
   const route = loadRoute('../../app/api/admin/assistente/route.js', {
