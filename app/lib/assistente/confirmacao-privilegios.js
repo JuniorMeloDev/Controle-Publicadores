@@ -31,7 +31,11 @@ export function correspondePrevia(previa, comprovante) {
 export function aplicarAlteracoesDaPrevia(previa, edicao, alteracoes) {
   const chaveDaVaga = vaga => `${vaga.reuniaoId}:${vaga.tipoId}`;
   const sugestoes = previa.vagas.filter(vaga => vaga.situacao === 'Sugestão');
-  if (!alteracoes.length) return { vagas: sugestoes };
+  if (!alteracoes.length) {
+    const inelegivel = sugestoes.find(vaga => !edicao?.elegiveis?.[vaga.tipoId]?.includes(vaga.publicadorId));
+    if (inelegivel) return { erro: 'Uma sugestão não atende mais às regras. Peça uma nova prévia.' };
+    return { vagas: sugestoes };
+  }
   if (!edicao || alteracoes.length > sugestoes.length) return { erro: 'As alterações da prévia são inválidas.' };
 
   const editaveis = new Map(sugestoes.map(vaga => [chaveDaVaga(vaga), vaga]));
@@ -59,6 +63,9 @@ export function aplicarAlteracoesDaPrevia(previa, edicao, alteracoes) {
     const chave = chaveDaVaga(vaga);
     const publicadorId = editadas.has(chave) ? editadas.get(chave) : vaga.publicadorId;
     if (publicadorId === null) continue;
+    if (!edicao.elegiveis[vaga.tipoId]?.includes(publicadorId)) {
+      return { erro: 'Uma sugestão não atende mais às regras. Peça uma nova prévia.' };
+    }
     const semana = calendarWeekStart(vaga.data);
     const usados = ocupados.get(semana);
     if (usados.has(String(publicadorId))) {

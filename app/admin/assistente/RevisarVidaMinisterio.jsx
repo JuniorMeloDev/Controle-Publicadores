@@ -8,6 +8,14 @@ import { addCalendarDays, calendarWeekStart } from '@/app/lib/meeting-calendar';
 
 const chaveDaVaga = vaga => `${vaga.reuniaoId}:${vaga.slot}`;
 
+function explicarEscolha({ quantidadeElegivel, preferenciaAplicada, sequencial, alternativas }) {
+  if (quantidadeElegivel === 1) return 'Ao preencher esta parte, só uma pessoa atendia aos critérios e estava livre na simulação.';
+  const motivo = preferenciaAplicada ? 'A preferência de cargo reduziu a lista de candidatos. ' : '';
+  if (!alternativas.length) return motivo + 'Uma pessoa ficou na lista prioritária.';
+  return motivo + (sequencial ? 'Segui a ordem de revezamento cadastrada para esta função.'
+    : 'Dei prioridade a quem não tinha registro ou tinha a designação mais antiga entre as opções disponíveis na simulação.');
+}
+
 export default function RevisarVidaMinisterio({ previa, onClose, onConfirm }) {
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState(null);
@@ -19,7 +27,7 @@ export default function RevisarVidaMinisterio({ previa, onClose, onConfirm }) {
   const sugestoes = previa.vagas.filter(vaga => vaga.situacao === 'Sugestão');
   const escolhaAtual = vaga => Object.hasOwn(alteracoes, chaveDaVaga(vaga)) ? alteracoes[chaveDaVaga(vaga)] : vaga.publicadorId;
   const novas = sugestoes.filter(vaga => escolhaAtual(vaga) !== null).length;
-  const publicadores = previa.edicao?.publicadores || [];
+  const publicadores = (previa.edicao?.publicadores || []).filter(pessoa => !pessoa.excluido);
   const nomes = new Map(publicadores.map(pessoa => [pessoa.id, pessoa.nome]));
   const linhas = [...previa.vagas, ...(previa.cancelamentos || [])]
     .sort((a, b) => a.data.localeCompare(b.data));
@@ -120,6 +128,10 @@ export default function RevisarVidaMinisterio({ previa, onClose, onConfirm }) {
               const nome = mudada ? (nomes.get(id) || '—') : vaga.nome;
               const rotulo = `${vaga.parte} em ${formatDateBR(vaga.data)}`;
               const historico = previa.edicao?.historicoPorPublicador?.[id] || [];
+              const criterio = editavel && !mudada && previa.edicao.motivos?.[chave];
+              const opcoes = editavel && editando === chave ? opcoesDeTroca(vaga) : [];
+              const disponiveis = new Map(opcoes.filter(opcao => !opcao.bloqueado && !opcao.outra).map(opcao => [opcao.id, opcao]));
+              const alternativa = criterio && criterio.alternativas.map(id => disponiveis.get(id)).find(Boolean);
               return (
                 <li key={chave} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2.5">
                   <div className="min-w-0">
@@ -138,13 +150,22 @@ export default function RevisarVidaMinisterio({ previa, onClose, onConfirm }) {
                       Trocar
                     </Button>}
                   </div>
+                  {criterio && <details className="mt-1 w-full text-xs text-gray-600">
+                    <summary className="cursor-pointer py-1 font-medium text-purple-700">Por que essa sugestão?</summary>
+                    <p>{explicarEscolha(criterio)}</p>
+                  </details>}
+                  {alternativa && <div className="mt-2 w-full rounded-lg bg-purple-50 p-2 text-xs text-purple-950">
+                    <p>Outra opção pelo rodízio · <strong>{alternativa.nome}</strong></p>
+                    <Button type="button" size="sm" variant="outline" className="mt-2" disabled={salvando || erro?.status === 409}
+                      onClick={() => mudarEscolha(vaga, String(alternativa.id))}>Usar na prévia</Button>
+                  </div>}
                   {editavel && editando === chave && <label className="mt-1 block w-full text-xs text-gray-700">
                     Publicador
                     <select value={id ?? ''} onChange={event => mudarEscolha(vaga, event.target.value)}
                       aria-label={`Escolher publicador de ${rotulo}`} disabled={salvando || erro?.status === 409}
                       className="mt-1 w-full rounded-md border border-gray-300 bg-white px-2 py-2 text-sm text-gray-900">
                       <option value="">Deixar vaga em aberto</option>
-                      {opcoesDeTroca(vaga).map(pessoa => (
+                      {opcoes.map(pessoa => (
                         <option key={pessoa.id} value={pessoa.id} disabled={pessoa.bloqueado}>
                           {pessoa.nome}{pessoa.detalhe ? ` — ${pessoa.detalhe}` : ''}
                         </option>

@@ -1,7 +1,16 @@
-/**
- * Analisa markdown simples das respostas do assistente
- * suportando tabelas, listas, títulos, citações e parágrafos.
- */
+export function linkDeDesignacoes(href) {
+  return /^\/admin\/designacoes(?:\?(?:highlight=\d+|aba=privilegios-mecanicos))?$/.test(href);
+}
+
+export function textoParaCopiar(conteudo, origem) {
+  return conteudo.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, rotulo, href) => {
+    if (linkDeDesignacoes(href)) {
+      return rotulo + ' — ' + new URL(href, origem).href;
+    }
+    return /^https?:\/\//i.test(href) ? rotulo + ' — ' + href : rotulo;
+  }).replace(/^#{1,6}\s+/gm, '').replace(/\*\*([^*]+)\*\*/g, '$1');
+}
+
 export function parsearMarkdown(texto) {
   if (!texto || typeof texto !== 'string') return [];
 

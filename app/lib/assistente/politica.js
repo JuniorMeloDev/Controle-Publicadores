@@ -25,7 +25,7 @@ export function podeConsultar(permissoes, acao) {
       (isAllowed(permissoes, 'publicadores') || isAllowed(permissoes, 'relatorios'));
   }
   const designacoes = isAllowed(permissoes, 'designacoes');
-  if (['designacoes', 'vida_ministerio', 'historico-campo'].includes(acao)) return designacoes;
+  if (['designacoes', 'comparar-pessoas', 'distribuicao', 'rodizio', 'vida_ministerio', 'historico-campo'].includes(acao)) return designacoes;
   if (acao === 'agenda-campo' || acao === 'planejar-campo') {
     return designacoes && (acao === 'agenda-campo' || isAllowed(permissoes, 'servico_campo_editar', 'actions'));
   }
@@ -59,6 +59,32 @@ export function codificarResposta(texto, acao, confirmacao, periodoPrivilegios, 
   return acao || texto.startsWith(prefixoConsulta)
     ? prefixoConsulta + JSON.stringify({ acao, texto, confirmacao, periodoPrivilegios, pedido })
     : texto;
+}
+
+export function ultimaConsulta(mensagem) {
+  if (mensagem?.role !== 'assistant') return null;
+  const resposta = lerRespostaProtegida(mensagem.content);
+  if (!resposta?.pedido || resposta.pedido.acao !== resposta.acao) return null;
+  const pedido = resposta.pedido;
+  // Consultas antigas podiam ter um intervalo padrão só no texto gerado pelo servidor.
+  if (['designacoes', 'confirmacoes'].includes(pedido.acao) && !pedido.inicio && !pedido.fim) {
+    const datas = /(?:\*\*\d+ designaç(?:ão|ões)\*\* · |no período de |^### (?:Confirmações de designações|Designações[^\n]*)\n\n)(\d{2}\/\d{2}\/\d{4}) a (\d{2}\/\d{2}\/\d{4})/m.exec(resposta.texto);
+    if (datas) {
+      const inicio = datas[1].split('/').reverse().join('-');
+      const fim = datas[2].split('/').reverse().join('-');
+      if (isCalendarDate(inicio) && isCalendarDate(fim) && inicio <= fim) return { ...pedido, inicio, fim };
+    }
+  }
+  return pedido;
+}
+
+export function agendaParaConferencia(content, permissoes) {
+  if (!content || !podeConsultar(permissoes, 'designacoes')) return null;
+  const pedido = ultimaConsulta({ role: 'assistant', content });
+  if (pedido?.acao !== 'designacoes' || pedido.corrigirPessoa ||
+    !isCalendarDate(pedido.inicio) || !isCalendarDate(pedido.fim) || pedido.inicio > pedido.fim) return null;
+  const { inicio, fim, pessoa, parte, categoria } = pedido;
+  return { acao: 'designacoes', inicio, fim, pessoa, parte, categoria };
 }
 
 export function periodoDaConsultaDePrivilegios(mensagem) {
@@ -177,6 +203,12 @@ export function confirmacaoRegraPendente(mensagem) {
   if (!['excluir', 'liberar'].includes(confirmacao?.operacao)
     || !Array.isArray(confirmacao.opcoes) || !confirmacao.opcoes.length) return null;
   return confirmacao;
+}
+
+export function podeCompartilharResposta(content, permissoes) {
+  if (!content.startsWith(prefixoConsulta)) return true;
+  const resposta = lerRespostaProtegida(content);
+  return typeof resposta?.texto === 'string' && (resposta.acao === null || podeConsultar(permissoes, resposta.acao));
 }
 
 export function textoDaResposta(content, permissoes, paraModelo = false) {

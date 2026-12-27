@@ -64,6 +64,9 @@ export function aplicarAlteracoesVidaMinisterio(previa, edicao, alteracoes) {
     const chave = chaveDaVaga(vaga);
     const publicadorId = editadas.has(chave) ? editadas.get(chave) : vaga.publicadorId;
     if (publicadorId === null) continue;
+    if (!edicao.elegiveis[chave]?.includes(publicadorId)) {
+      return { erro: `O publicador escolhido está indisponível para ${vaga.parte} nesta prévia.` };
+    }
     const semana = calendarWeekStart(vaga.data);
     const usados = ocupados.get(semana) || new Set();
     if (usados.has(String(publicadorId))) {

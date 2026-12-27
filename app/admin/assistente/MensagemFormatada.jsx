@@ -1,7 +1,8 @@
 'use client';
 
 import { useMemo } from 'react';
-import { parsearMarkdown } from '@/app/lib/assistente/markdownParser';
+import { CalendarDays, ExternalLink } from 'lucide-react';
+import { linkDeDesignacoes, parsearMarkdown } from '@/app/lib/assistente/markdownParser';
 
 /**
  * Renderiza trechos inline com negrito (**...**), código (`...`), e destaque de valores monetários.
@@ -17,17 +18,22 @@ function renderizarTextoInline(texto) {
     if (matchLink) {
       const rotulo = matchLink[1];
       const href = matchLink[2];
-      const interno = /^\/admin\/designacoes(?:\?(?:highlight=\d+|aba=privilegios-mecanicos))?$/.test(href);
+      const interno = linkDeDesignacoes(href);
       if (!interno && !/^https?:\/\//i.test(href)) return <span key={`link-${sIdx}`}>{rotulo}</span>;
       return (
         <a
           key={`link-${sIdx}`}
           href={href}
-          target={interno ? undefined : '_blank'}
-          rel={interno ? undefined : 'noopener noreferrer'}
-          className="inline-flex items-center gap-1 font-semibold text-sky-700 underline decoration-sky-300 underline-offset-2 hover:text-sky-900 hover:decoration-sky-600 transition"
+          target="_blank"
+          rel="noopener noreferrer"
+          className={interno
+            ? 'inline-flex items-center gap-2 rounded-lg border border-purple-200 bg-purple-50 px-3 py-2 text-sm font-semibold text-purple-800 hover:underline'
+            : 'inline-flex items-center gap-1 font-semibold text-blue-700 underline underline-offset-2'}
         >
+          {interno && <CalendarDays aria-hidden="true" className="size-4" />}
           {rotulo}
+          <ExternalLink aria-hidden="true" className="size-3.5" />
+          <span className="sr-only"> (abre em nova aba)</span>
         </a>
       );
     }
@@ -92,7 +98,7 @@ export default function MensagemFormatada({ conteudo, className = '' }) {
             return (
               <div key={idx} className="my-2.5 overflow-x-auto rounded-xl border border-slate-200 bg-white shadow-xs">
                 <table className="min-w-full text-left text-xs">
-                  <thead className="bg-sky-50/80 border-b border-sky-100 font-semibold text-sky-900">
+                  <thead className="border-b border-gray-200 bg-purple-50 font-semibold text-purple-900">
                     <tr>
                       {bloco.headers.map((cabecalho, cIdx) => (
                         <th key={cIdx} className="px-3.5 py-2.5">
@@ -103,7 +109,7 @@ export default function MensagemFormatada({ conteudo, className = '' }) {
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
                     {bloco.rows.map((linha, rIdx) => (
-                      <tr key={rIdx} className={rIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50/60'}>
+                      <tr key={rIdx} className={rIdx % 2 === 0 ? 'bg-white' : 'bg-slate-50'}>
                         {linha.map((celula, cIdx) => (
                           <td key={cIdx} className="px-3.5 py-2 whitespace-nowrap">
                             {renderizarTextoInline(celula)}

@@ -69,13 +69,14 @@ export function isEligibleForLifeMinistrySlot(publisher, slot, partTitle, regras
   return true;
 }
 
-function buildLastAssignedMap(history) {
+function lastAssignmentLookup(history) {
   const lastAssigned = new Map();
-  for (const { nome_completo: nome, data_reuniao: data } of history) {
+  for (const { publicador_id: id, nome_completo: nome, data_reuniao: data } of history) {
     const time = new Date(data).getTime();
-    if (nome && Number.isFinite(time) && time > (lastAssigned.get(nome) || 0)) lastAssigned.set(nome, time);
+    const chave = id == null ? nome : 'id:' + id;
+    if (chave && Number.isFinite(time) && time > (lastAssigned.get(chave) || 0)) lastAssigned.set(chave, time);
   }
-  return lastAssigned;
+  return pessoa => Math.max(lastAssigned.get('id:' + pessoa.id) || 0, lastAssigned.get(pessoa.nome_completo) || 0);
 }
 
 function sequentialOrder(regras, slot, partTitle, history) {
@@ -107,7 +108,7 @@ export function rankLifeMinistryCandidates({
   adjacentUsed = null,
 }) {
   const used = new Set(Object.values(existing).filter(Boolean));
-  const lastAssigned = buildLastAssignedMap(history);
+  const lastAssigned = lastAssignmentLookup(history);
   const ordem = sequentialOrder(regras, slot, partTitle, history);
   const preferido = cargosDaParte(regras, grupoDoSlotVidaMinisterio(slot, partTitle), partTitle)?.preferido;
   const candidates = publishers.filter(p =>
@@ -118,15 +119,15 @@ export function rankLifeMinistryCandidates({
   candidates.sort((a, b) =>
     (preferido ? Number(b.privilegios?.includes(preferido) === true) - Number(a.privilegios?.includes(preferido) === true) : 0) ||
     ordem.indexOf(String(a.id)) - ordem.indexOf(String(b.id)) ||
-    (lastAssigned.get(a.nome_completo) || 0) - (lastAssigned.get(b.nome_completo) || 0) ||
+    lastAssigned(a) - lastAssigned(b) ||
     a.nome_completo.localeCompare(b.nome_completo, 'pt-BR') || Number(a.id) - Number(b.id)
   );
   return candidates.map(p => ({
     id: p.id,
     nome: p.nome_chamado?.trim() || p.nome_completo,
     nome_completo: p.nome_completo,
-    ultima_designacao: lastAssigned.get(p.nome_completo)
-      ? new Date(lastAssigned.get(p.nome_completo)).toISOString().slice(0, 10)
+    ultima_designacao: lastAssigned(p)
+      ? new Date(lastAssigned(p)).toISOString().slice(0, 10)
       : null,
   }));
 }
@@ -140,10 +141,11 @@ export function suggestLifeMinistryAssignments({
   regras = null,
   adjacentUsed = null,
   priorizarPartesRestritas = false,
+  aoSugerir,
 }) {
   const assignments = { ...existing };
   const used = new Set(Object.values(existing).filter(Boolean));
-  const lastAssigned = buildLastAssignedMap(history);
+  const lastAssigned = lastAssignmentLookup(history);
   const titulos = getPartTitles(schedule);
   const eligible = publishers.filter(p => !['inativos', 'removidos'].includes(normalizePartTitle(p.nome_grupo)));
   const threshold = Date.now() - 14 * 24 * 60 * 60 * 1000;
@@ -158,24 +160,35 @@ export function suggestLifeMinistryAssignments({
       (!regras?.intervalo || !adjacentUsed?.has(String(p.id)))
     );
     const preferido = cargosDaParte(regras, grupoDoSlotVidaMinisterio(slot, partTitle), partTitle)?.preferido;
+    const quantidadeElegivel = available.length;
     if (preferido) {
       const prioritarios = available.filter(pessoa => pessoa.privilegios?.includes(preferido));
       if (prioritarios.length) available = prioritarios;
     }
     available.sort((a, b) =>
       ordem.indexOf(String(a.id)) - ordem.indexOf(String(b.id)) ||
-      (lastAssigned.get(a.nome_completo) || 0) - (lastAssigned.get(b.nome_completo) || 0)
+      lastAssigned(a) - lastAssigned(b)
     );
-    let chosen = '';
+    let escolhido;
     if (ordem.length) {
-      chosen = available[0]?.nome_completo || '';
+      escolhido = available[0];
     } else {
       // The editor varies the choice among the three least recently assigned candidates.
-      const lessRecent = available.filter(p => (lastAssigned.get(p.nome_completo) || 0) < threshold);
+      const lessRecent = available.filter(p => lastAssigned(p) < threshold);
       const pool = lessRecent.length ? lessRecent : available;
-      chosen = pool[Math.floor(random() * Math.min(3, pool.length))]?.nome_completo || '';
+      escolhido = pool[Math.floor(random() * Math.min(3, pool.length))];
     }
+    const chosen = escolhido?.nome_completo || '';
     assignments[slot] = chosen;
+    if (chosen && aoSugerir) {
+      aoSugerir(slot, {
+        publicadorId: escolhido.id,
+        quantidadeElegivel,
+        preferenciaAplicada: available.length < quantidadeElegivel,
+        sequencial: ordem.length > 0,
+        alternativas: available.filter(p => p.nome_completo !== chosen).map(p => p.id),
+      });
+    }
     if (chosen) used.add(chosen);
   }
 

@@ -2,7 +2,7 @@
 
 import { Suspense, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Bot, History, ListChecks, LoaderCircle, MessageSquare, Paperclip, Plus, Send, Trash2, X } from 'lucide-react';
+import { Bot, Copy, History, ListChecks, LoaderCircle, MessageSquare, Paperclip, Pencil, Plus, Send, Square, ThumbsDown, ThumbsUp, Trash2, X } from 'lucide-react';
 import { DashboardLayout } from '@/app/components/DashboardLayout';
 import { useUserSession } from '@/app/components/UserSessionProvider';
 import { Button } from '@/app/components/ui/button';
@@ -11,11 +11,13 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { consultaNaoPermitida, podeConsultar } from '@/app/lib/assistente/politica';
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { ajudaAnexos, formatosAnexo, validarAnexos } from '@/app/lib/assistente/anexos';
+import { textoParaCopiar } from '@/app/lib/assistente/markdownParser';
 import MensagemFormatada from './MensagemFormatada';
 import RevisarPrivilegios from './RevisarPrivilegios';
 import RevisarVidaMinisterio from './RevisarVidaMinisterio';
 import RevisarImportacao from './RevisarImportacao';
 import RevisarCampo from './RevisarCampo';
+import { AvaliarResposta, PainelAvaliacoes } from './Avaliacoes';
 import MinhasRegras from './MinhasRegras';
 import RevisarSugestoesRegras from './RevisarSugestoesRegras';
 import EditarEscalaPrivilegios from './EditarEscalaPrivilegios';
@@ -25,6 +27,8 @@ const aceitarAnexos = Object.keys(formatosAnexo).map(extensao => `.${extensao}`)
 const exemplos = [
   { acao: 'designacoes', rotulo: 'Consultar designações', pergunta: 'Quais são as próximas designações de ' },
   { acao: 'vida_ministerio', rotulo: 'Simular Vida e Ministério', pergunta: 'Simule as designações de Vida e Ministério da próxima semana.' },
+  { acao: 'rodizio', rotulo: 'Revisar rodízio', pergunta: 'Quem está há mais tempo sem receber uma parte de Vida e Ministério?' },
+  { acao: 'distribuicao', rotulo: 'Analisar distribuição', pergunta: 'Analise a distribuição de designações deste mês.' },
   { acao: 'confirmacoes', rotulo: 'Ver confirmações pendentes', pergunta: 'Quem ainda não respondeu esta semana?' },
   { acao: 'privilegios', rotulo: 'Preparar a escala', pergunta: 'Monte a prévia dos privilégios da próxima semana.' },
   { acao: 'substitutos', rotulo: 'Encontrar substitutos', pergunta: 'Quem pode substituir no privilégio de ' },
@@ -65,8 +69,13 @@ async function lerResposta(response, mostrarTrecho) {
   return resultado;
 }
 
+function textoDeBusca(valor) {
+  return valor.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+}
+
 function Chat({ permissoes, nome, isSuperAdmin }) {
   const [historico, setHistorico] = useState([]);
+  const [busca, setBusca] = useState('');
   const [ativa, setAtiva] = useState(null);
   const [mensagens, setMensagens] = useState([]);
   const [rascunho, setRascunho] = useState('');
@@ -82,6 +91,8 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
   const [edicaoPrivilegios, setEdicaoPrivilegios] = useState(null);
   const [regrasVisiveis, setRegrasVisiveis] = useState(null);
   const [revisarRegras, setRevisarRegras] = useState(false);
+  const [avaliando, setAvaliando] = useState(null);
+  const [painelAberto, setPainelAberto] = useState(false);
   const [confirmacao, setConfirmacao] = useState('');
   const [erro, setErro] = useState('');
   const [semAcesso, setSemAcesso] = useState(false);
@@ -137,7 +148,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
 
   useEffect(() => {
     if (rolagem.current) rolagem.current.scrollTop = rolagem.current.scrollHeight;
-  }, [mensagens, pendente]);
+  }, [ativa, mensagens.length, pendente]);
 
   async function executar(acao, aoFalhar = mostrarErro) {
     if (operacao.current || semAcesso) return;
@@ -244,14 +255,14 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
       setArquivos([]);
       const response = await consultar(api, { ...opcoes, method: 'POST', signal });
       let resposta = '';
-      const { conversa, pergunta: perguntaRecebida, substituicao, previa: novaPrevia, importacao: novaImportacao, edicaoPrivilegios: novaEdicao } = await lerResposta(response, trecho => {
+      const { conversa, pergunta: perguntaRecebida, substituicao, sugestoes, previa: novaPrevia, importacao: novaImportacao, edicaoPrivilegios: novaEdicao } = await lerResposta(response, trecho => {
         resposta += trecho;
         if (!signal.aborted) setPendente({ pergunta, resposta, anexos });
       });
       if (signal.aborted) return;
       setAtiva(conversa.id);
       setHistorico(lista => [conversa, ...lista.filter(item => item.id !== conversa.id)]);
-      setMensagens(lista => [...lista, { role: 'user', content: perguntaRecebida || pergunta, anexos, anexosReutilizaveis: anexos.length > 0 }, { role: 'assistant', content: resposta, substituicao }]);
+      setMensagens(lista => [...lista, { role: 'user', content: perguntaRecebida || pergunta, anexos, anexosReutilizaveis: anexos.length > 0 }, { role: 'assistant', content: resposta, substituicao, sugestoes, mensagemId: conversa.mensagemId }]);
       if (anexos.length) setUsarAnexos(true);
       if (novaPrevia) setPrevia(novaPrevia);
       if (novaImportacao) setImportacao(novaImportacao);
@@ -353,7 +364,36 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
     }, error => setErro(error.message));
   }
 
+  function avaliar(mensagemId, avaliacao, detalhes = null) {
+    return executar(async signal => {
+      await consultar(api, { method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversaId: ativa, mensagemId, avaliacao, detalhes }) });
+      if (signal.aborted) return;
+      setMensagens(lista => lista.map(msg => msg.mensagemId === mensagemId ? { ...msg, util: avaliacao, detalhes } : msg));
+      setAvaliando(null);
+      setConfirmacao(avaliacao === null ? 'Avaliação removida.' : 'Avaliação registrada.');
+    });
+  }
+
+  function editarPergunta(texto) {
+    setRecusaParaReenviar(null);
+    setRascunho(texto);
+    campo.current?.focus();
+  }
+
+  function interromperResposta() {
+    if (!pendente || !operacao.current) return;
+    operacao.current.abort();
+    operacao.current = null;
+    setPendente(null);
+    setOcupado(false);
+    setRascunho(pendente.pergunta);
+    setConfirmacao('Resposta interrompida. Confira o histórico antes de reenviar.');
+  }
+
   const conversaAtual = historico.find(conversa => conversa.id === ativa);
+  const termo = textoDeBusca(busca);
+  const conversasVisiveis = termo ? historico.filter(item => textoDeBusca(item.titulo).includes(termo)) : historico;
 
   return (
     <section className="mx-auto flex min-h-0 w-full max-w-7xl flex-1 flex-col overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
@@ -383,6 +423,10 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
           </Dialog>}
         </div>
         <div className="flex flex-wrap items-center gap-1">
+          {isSuperAdmin && <Button type="button" size="sm" variant="outline" aria-label="Avaliações do assistente"
+            disabled={ocupado || semAcesso} onClick={() => setPainelAberto(true)}>
+            <ThumbsUp aria-hidden="true" /> <span className="hidden sm:inline">Avaliações</span>
+          </Button>}
           {isSuperAdmin && <Button type="button" size="sm" variant="outline"
             aria-label="Aprovar regras pendentes" disabled={ocupado || semAcesso} onClick={() => setRevisarRegras(true)}>
             <ListChecks aria-hidden="true" /> <span className="hidden sm:inline">Aprovar regras</span>
@@ -409,8 +453,12 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
           </Button>
           <h2 className="px-2 pb-2 pt-5 text-xs font-semibold text-gray-600">Conversas</h2>
           {!historico.length && <p className="px-2 text-sm text-gray-500">{ocupado ? 'Carregando…' : 'Nenhuma conversa salva.'}</p>}
+          {historico.length > 0 && <input type="search" aria-label="Buscar por título" placeholder="Buscar por título"
+            className="mb-2 w-full rounded-md border border-gray-200 bg-white px-3 py-2 text-sm focus-visible:outline-purple-600"
+            value={busca} onChange={event => setBusca(event.target.value)} />}
+          {termo && historico.length > 0 && !conversasVisiveis.length && <p role="status" className="px-2 text-sm text-gray-500">Nenhuma conversa encontrada.</p>}
           <ul className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-            {historico.map(conversa => (
+            {conversasVisiveis.map(conversa => (
               <li key={conversa.id} className={`flex items-center gap-1 rounded-lg ${ativa === conversa.id ? 'bg-purple-50 text-purple-900' : 'text-gray-700 hover:bg-white'}`}>
                 <button type="button" aria-current={ativa === conversa.id ? 'true' : undefined} title={conversa.titulo}
                   disabled={ocupado} onClick={() => abrirConversa(conversa.id)}
@@ -456,12 +504,19 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
               </div>
             )}
             {(mensagens.length > 0 || pendente) && <ol className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
-              {mensagens.map((msg, index) => <Mensagem key={index} {...msg} ocupado={ocupado} confirmarSubstituicao={confirmarSubstituicao} />)}
+              {mensagens.map((msg, index) => <Mensagem key={ativa + '-' + index} {...msg} ocupado={ocupado}
+                avaliar={avaliar} detalhar={() => { setErro(''); setAvaliando(msg); }}
+                editar={editarPergunta} comRascunho={Boolean(rascunho || arquivos.length)} confirmarSubstituicao={confirmarSubstituicao} />)}
               {pendente && <>
                 {(pendente.pergunta || pendente.anexos.length > 0) && <Mensagem role="user" content={pendente.pergunta} anexos={pendente.anexos} />}
                 <Mensagem role="assistant" content={pendente.resposta}
                   status={pendente.anexos.length || (usarAnexos && ultimaMensagemComAnexos?.anexosReutilizaveis) ? 'Lendo os anexos…' : undefined} />
               </>}
+              {!ocupado && !rascunho && !arquivos.length && mensagens.at(-1)?.sugestoes?.length > 0 &&
+                <li className="flex flex-wrap gap-2 pl-10" aria-label="Continuar a consulta">
+                  {mensagens.at(-1).sugestoes.map(texto => <Button key={texto} type="button" size="sm" variant="outline"
+                    onClick={() => editarPergunta(texto)}>{texto}</Button>)}
+                </li>}
             </ol>}
           </div>
 
@@ -521,10 +576,13 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
                     }
                   }}
                   className="min-w-0 flex-1 resize-none rounded-md bg-transparent px-2 py-1 text-base text-gray-900 outline-none placeholder:text-gray-500" />
-                <Button type="submit" size="icon" className="size-10 shrink-0 rounded-lg bg-purple-700 text-white hover:bg-purple-800"
+                {pendente?.resposta && !pendente.anexos.length ? <Button type="button" size="icon" variant="outline"
+                  className="size-10 shrink-0 rounded-lg" aria-label="Interromper resposta" title="Interromper resposta" onClick={interromperResposta}>
+                  <Square className="size-4 fill-current" />
+                </Button> : <Button type="submit" size="icon" className="size-10 shrink-0 rounded-lg bg-purple-700 text-white hover:bg-purple-800"
                   aria-label="Enviar mensagem" title="Enviar mensagem" disabled={ocupado || semAcesso || (!rascunho.trim() && !arquivos.length)}>
                   {pendente ? <LoaderCircle className="animate-spin" /> : <Send />}
-                </Button>
+                </Button>}
               </div>
             </div>
           </form>
@@ -538,13 +596,31 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
       {previa && !['campo', 'vida_ministerio'].includes(previa.tipo) && <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />}
       {importacao && <RevisarImportacao previa={importacao} onClose={() => setImportacao(null)} onConfirm={confirmarImportacao} />}
       {edicaoPrivilegios && <EditarEscalaPrivilegios {...edicaoPrivilegios} onClose={() => setEdicaoPrivilegios(null)} />}
+      {avaliando && !semAcesso && <AvaliarResposta mensagem={avaliando} ocupado={ocupado} erro={erro}
+        onClose={() => setAvaliando(null)} onSalvar={detalhes => avaliar(avaliando.mensagemId, false, detalhes)} />}
+      {isSuperAdmin && painelAberto && <PainelAvaliacoes permissoes={permissoes} onClose={() => setPainelAberto(false)}
+        prepararRegra={!rascunho && !arquivos.length && !ultimaMensagemComAnexos?.anexosReutilizaveis && podeConsultar(permissoes, 'regras-vida-ministerio')
+          ? texto => {
+            setPainelAberto(false);
+            setMostrandoHistorico(false);
+            editarPergunta('Adicione uma regra para Vida e Ministério:\n' + texto);
+          } : null} />}
       {isSuperAdmin && regrasVisiveis && <MinhasRegras regras={regrasVisiveis} onClose={() => setRegrasVisiveis(null)} />}
       {isSuperAdmin && revisarRegras && <RevisarSugestoesRegras onClose={() => setRevisarRegras(false)} />}
     </section>
   );
 }
 
-function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…', substituicao, ocupado, confirmarSubstituicao }) {
+function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…', substituicao, ocupado, confirmarSubstituicao, editar, comRascunho, mensagemId, util, avaliar, detalhar }) {
+  const [copia, setCopia] = useState('');
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(textoParaCopiar(content, window.location.origin));
+      setCopia('Copiado');
+    } catch {
+      setCopia('Selecione o texto para copiar.');
+    }
+  }
   if (role === 'user') {
     return <li className="ml-auto w-fit max-w-[90%] whitespace-pre-wrap break-words rounded-2xl rounded-tr-md bg-purple-50 px-4 py-3 text-sm text-purple-900">
       <span className="sr-only">Você: </span>
@@ -554,6 +630,10 @@ function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…', 
         </li>)}
       </ul>}
       {content && <p className={anexos.length ? 'mt-2' : undefined}>{content}</p>}
+      {editar && content && !anexos.length && <button type="button" disabled={ocupado || comRascunho}
+        title={comRascunho ? 'Conclua ou limpe o rascunho primeiro' : 'Editar e enviar como nova pergunta'}
+        className="ml-auto mt-1 flex items-center gap-1 py-1 text-xs text-purple-700 hover:underline disabled:opacity-50"
+        onClick={() => editar(content)}><Pencil className="size-3.5" /> Editar pergunta</button>}
     </li>;
   }
 
@@ -563,6 +643,20 @@ function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…', 
       <div className="min-w-0 flex-1 break-words pt-1.5">
         <span className="sr-only">Assistente: </span>
         {content ? <MensagemFormatada conteudo={content} /> : <p role="status" className="text-gray-600">{status}</p>}
+        {editar && content && <div className="mt-2 flex items-center gap-1 text-xs text-gray-600">
+          <button type="button" className="mr-2 flex items-center gap-1.5 py-1 hover:text-purple-700"
+            onClick={copiar} onBlur={() => setCopia('')}><Copy className="size-3.5" /><span aria-live="polite">{copia || 'Copiar resposta'}</span></button>
+          {mensagemId && [true, false].map(valor => {
+            const Icone = valor ? ThumbsUp : ThumbsDown;
+            const rotulo = valor ? 'Resposta útil' : 'Resposta pouco útil';
+            return <button key={rotulo} type="button" disabled={ocupado} aria-label={rotulo} aria-pressed={util === valor}
+              title={util === valor ? 'Remover avaliação' : rotulo}
+              className="rounded-md p-2 hover:bg-gray-100 aria-pressed:bg-purple-700 aria-pressed:text-white aria-pressed:hover:bg-purple-800"
+              onClick={() => !valor && util !== false ? detalhar() : avaliar(mensagemId, util === valor ? null : valor)}><Icone className="size-4" /></button>;
+          })}
+          {mensagemId && util === false && <button type="button" disabled={ocupado} className="text-purple-700 hover:underline"
+            onClick={detalhar}>Editar avaliação</button>}
+        </div>}
         {substituicao?.confirmada ? <p role="status" className="mt-3 text-sm font-medium text-green-700">
           Troca confirmada. {substituicao.nome} está na escala.
         </p> : substituicao && <Button type="button" size="sm" className="mt-3 min-h-9 bg-purple-700 text-white hover:bg-purple-800"

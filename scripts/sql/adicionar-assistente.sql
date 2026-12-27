@@ -18,6 +18,22 @@ CREATE TABLE IF NOT EXISTS assistente_mensagens (
   content TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS assistente_avaliacoes (
+  mensagem_id BIGINT PRIMARY KEY REFERENCES assistente_mensagens(id) ON DELETE CASCADE,
+  util BOOLEAN NOT NULL,
+  atualizado_em TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE assistente_avaliacoes
+  ADD COLUMN IF NOT EXISTS detalhes JSONB,
+  ADD COLUMN IF NOT EXISTS revisada_em TIMESTAMPTZ,
+  ADD COLUMN IF NOT EXISTS frase TEXT,
+  ADD COLUMN IF NOT EXISTS consulta TEXT,
+  ADD COLUMN IF NOT EXISTS nota_revisao TEXT;
+
+CREATE UNIQUE INDEX IF NOT EXISTS assistente_avaliacoes_frase_idx
+  ON assistente_avaliacoes (frase) WHERE frase IS NOT NULL;
+
 CREATE INDEX IF NOT EXISTS assistente_mensagens_conversa_idx
   ON assistente_mensagens (conversa_id, id);
 

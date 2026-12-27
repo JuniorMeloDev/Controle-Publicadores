@@ -60,9 +60,10 @@ test('student conversion preserves the called name and commits the link with the
   assert.ok(queries.some(q => q.sql.includes('UPDATE estudantes_vida_ministerio')));
   assert.equal(queries.at(-1).sql, 'ROLLBACK');
 });
+const { validatePublisherHistoryDate } = await loadModule('../../app/lib/publisher-history-date.js');
 function updateRoute(client) {
   const source = readFileSync(new URL('../app/api/admin/update-publicador/[id]/route.js', import.meta.url), 'utf8').replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
-  const context = vm.createContext({ ...dependencies(client), process: { env: {} }, console: { error() {} },
+  const context = vm.createContext({ ...dependencies(client), validatePublisherHistoryDate, process: { env: {} }, console: { error() {} },
     NextResponse: { json: (body, options = {}) => ({ body, status: options.status || 200 }) } });
   vm.runInContext(source + '\nglobalThis.handler = PUT;', context);
   return context.handler;

@@ -19,7 +19,7 @@ export default function RevisarPrivilegios({ previa, onClose, onConfirm }) {
   const sugestoes = previa.vagas.filter(vaga => vaga.situacao === 'Sugestão');
   const escolhaAtual = vaga => Object.hasOwn(alteracoes, chaveDaVaga(vaga)) ? alteracoes[chaveDaVaga(vaga)] : vaga.publicadorId;
   const novas = sugestoes.filter(vaga => escolhaAtual(vaga) !== null).length;
-  const publicadores = previa.edicao?.publicadores || [];
+  const publicadores = (previa.edicao?.publicadores || []).filter(pessoa => !pessoa.excluido);
   const listaAnterior = publicadores.some(pessoa => pessoa.sexo == null);
   const homens = publicadores.filter(pessoa => pessoa.sexo === 'Masculino' ||
     (pessoa.sexo == null && listaAutorizada?.ids?.has(String(pessoa.id))));

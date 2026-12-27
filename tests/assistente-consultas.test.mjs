@@ -6,6 +6,8 @@ import vm from 'node:vm';
 import { loadModule, loadRoute as carregarRota } from './helpers/load-source.mjs';
 import { pedidoDeCampo, executarPedidoDeCampo, comprovanteDeCampo } from '../app/lib/assistente/campo.js';
 import { interpretarRegraDeSubstituicao, ordenarCandidatosDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
+import * as interpretacoes from '../app/lib/assistente/interpretacoes.js';
+import { validarDetalhesAvaliacao } from '../app/lib/assistente/avaliacoes.js';
 import { conversarSobreRegra } from '../app/lib/assistente/conversa-de-regras.js';
 
 const politica = await loadModule('../../app/lib/assistente/politica.js');
@@ -25,6 +27,8 @@ const controle = await loadModule('../../app/lib/access-control.js');
 const { dateKey, daysBetween } = await loadModule('../../app/lib/alerts.js');
 
 const loadRoute = (arquivo, dependencias) => carregarRota(arquivo, {
+  ...interpretacoes,
+  buscarInterpretacao: async () => null,
   conversarSobreRegra: (_mensagem, comando) => comando,
   interpretarRegraPessoal: regras.interpretarRegraPessoal,
   pedidoDeSubstituicaoEmConversa: politica.pedidoDeSubstituicaoEmConversa,
@@ -57,6 +61,549 @@ const permissoes = controle.buildAllPermissions();
 const basico = controle.normalizePermissions({ pages: { assistente: true } });
 async function* texto(...partes) { yield* partes; }
 async function coletar(fluxo) { const saida = []; for await (const item of fluxo) saida.push(item); return saida; }
+
+test('separa o nome das datas relativas e por extenso, inclusive na virada de ano', () => {
+  for (const [quando, inicio, fim = inicio] of [
+    ['amanhã', '2026-12-25'], ['depois de amanhã', '2026-12-26'],
+    ['em 15 de janeiro de 2027', '2027-01-15'], ['no dia 2 de janeiro', '2027-01-02'],
+    ['no mês passado', '2026-11-01', '2026-11-30'], ['na semana retrasada', '2026-12-07', '2026-12-13'],
+    ['daqui a dois meses', '2027-02-01', '2027-02-28'],
+  ]) {
+    assert.deepEqual(planejamento.pedidoMensalDePrivilegios('Quais os privilégios mecânicos do João ' + quando + '?', '2026-12-24'),
+      { acao: 'privilegios', pessoa: 'João', inicio, fim }, quando);
+  }
+  assert.equal(planejamento.pedidoMensalDePrivilegios('Privilégios mecânicos de Ana em 31 de fevereiro', hoje), null);
+  assert.deepEqual(planejamento.pedidoDeVidaMinisterio('Simule Vida e Ministério para 15 de janeiro', hoje),
+    { simulacao: true, inicio: '2030-01-15', fim: '2030-01-15' });
+});
+
+test('dúvidas sobre o funcionamento não disparam escalas nem editores', () => {
+  assert.equal(planejamento.pedidoMensalDePrivilegios('Como funciona a escala de privilégios mecânicos de janeiro?', hoje), null);
+  assert.equal(planejamento.pedidoParaEditarPrivilegios('Como editar os privilégios mecânicos de março?', hoje), null);
+  assert.equal(planejamento.pedidoDeVidaMinisterio('Pode me explicar como montar a escala de Vida e Ministério?', hoje), null);
+});
+
+test('continua a última consulta por período, pessoa e situação sem interpretar o texto da resposta', () => {
+  const historico = pedido => [{ role: 'assistant', content: politica.codificarResposta('texto protegido', pedido.acao, undefined, undefined, pedido) }];
+  const consulta = { acao: 'designacoes', pessoa: 'João', categoria: 'vida_ministerio', inicio: '2031-03-01', fim: '2031-03-31' };
+  const continuar = (texto, pedido) => planejamento.planejarConsultaEmContexto(texto, hoje, historico(pedido));
+  const abril = continuar('E em abril?', consulta);
+  assert.deepEqual(abril, { ...consulta, inicio: '2031-04-01', fim: '2031-04-30' });
+  const maria = continuar('E a Maria?', abril);
+  assert.deepEqual(maria, { ...abril, pessoa: 'Maria' });
+  assert.deepEqual(continuar('Mostre somente as pendentes', maria), { ...maria, acao: 'confirmacoes', estado: 'pendentes' });
+  assert.deepEqual(continuar('Quais estão pendentes?', maria), { ...maria, acao: 'confirmacoes', estado: 'pendentes' });
+  assert.equal(continuar('E as do Carlos, por favor?', maria).pessoa, 'Carlos');
+  const privilegios = { acao: 'privilegios', pessoa: 'João' };
+  assert.deepEqual(continuar('E amanhã?', privilegios), { ...privilegios, inicio: '2030-01-08', fim: '2030-01-08' });
+  assert.equal(continuar('E a reunião?', consulta), null);
+  assert.equal(continuar('E em abril?', { acao: 'cartao-publicador' }), null);
+  assert.equal(planejamento.planejarConsultaEmContexto('E amanhã?', hoje, [...historico(consulta), { role: 'assistant', content: 'Outro assunto' }]), null);
+});
+
+test('a semana seguinte começa depois do período exibido para Junior, mesmo ao reabrir a conversa', async () => {
+  const id = '00000000-0000-4000-8000-000000000007';
+  const mensagens = [];
+  const periodos = [];
+  let dataAtual = '2026-12-26';
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {
+      async query(sql) {
+        assert.match(sql, /WITH nomes AS/);
+        return { rows: [{ id: 1, nome_completo: 'Junior Melo', nome_chamado: 'Junior Melo' }] };
+      }
+    },
+    Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, conversarSobreRegra,
+    todayInBrazil: () => dataAtual,
+    getUserIdFromRequest: () => 7, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ mensagens }),
+    provedoresConfigurados: () => ['simulado'],
+    criarStreamTextoProvedor: () => {
+      assert.equal(mensagens.length, 0);
+      return texto('{"acao":"designacoes","pessoa":"Junior"}');
+    },
+    executarConsultaAssistente: consultas({ getActiveAssignments: async (_db, { publisherId, today, until }) => {
+      assert.equal(publisherId, 1);
+      periodos.push([today, until]);
+      return periodos.length === 1 ? [{ data_reuniao: '2027-01-07', nome_parte: 'Leitura', categoria: 'Vida e Ministério' }] : [];
+    } }),
+    salvarInteracao: async (_db, _autor, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+  });
+  async function enviar(mensagem) {
+    const resposta = await rota.POST(new Request('https://teste.example/', { method: 'POST', body: JSON.stringify({ conversaId: id, mensagem }) }));
+    return (await resposta.text()).trim().split('\n').map(JSON.parse);
+  }
+  const primeira = await enviar('Quais são as próximas designações de junior');
+  assert.match(primeira[0].trecho, /26\/12\/2026 a 08\/01\/2027/);
+  assert.equal(primeira.at(-1).sugestoes.at(-1), 'E na semana de 11/01/2027?');
+  assert.equal(politica.ultimaConsulta(mensagens.at(-1)).fim, '2027-01-08');
+  dataAtual = '2027-02-20';
+  const segunda = await enviar('E na próxima semana?');
+  assert.match(segunda[0].trecho, /Junior Melo no período de 11\/01\/2027 a 17\/01\/2027/);
+  await enviar(segunda.at(-1).sugestoes.at(-1));
+  await enviar('E na semana seguinte?');
+  await enviar('E na semana anterior?');
+  assert.deepEqual(periodos, [
+    ['2026-12-26', '2027-01-08'], ['2027-01-11', '2027-01-17'], ['2027-01-18', '2027-01-24'],
+    ['2027-01-25', '2027-01-31'], ['2027-01-18', '2027-01-24'],
+  ]);
+});
+
+test('conversas antigas recuperam o período visível e uma pergunta independente continua relativa a hoje', () => {
+  const anterior = { acao: 'designacoes', pessoa: 'Junior', categoria: 'vida_ministerio' };
+  for (const resposta of ['### Designações de Junior Melo\n\n**1 designação** · 26/12/2026 a 08/01/2027.',
+    'Não encontrei designações de Junior Melo no período de 26/12/2026 a 08/01/2027.']) {
+    const mensagens = [{ role: 'assistant', content: politica.codificarResposta(resposta, anterior.acao, undefined, undefined, anterior) }];
+    assert.deepEqual(planejamento.planejarConsultaEmContexto('E na proxima semana?', hoje, mensagens),
+      { ...anterior, inicio: '2027-01-11', fim: '2027-01-17' });
+    assert.deepEqual(planejamento.planejarConsultaEmContexto('Quem tem parte na próxima semana?', '2026-12-26', mensagens),
+      { acao: 'designacoes', inicio: '2026-12-28', fim: '2027-01-03' });
+  }
+});
+
+test('a API consulta a semana, refina pendências e revalida o acesso sem chamar a IA', async () => {
+  const id = '00000000-0000-4000-8000-000000000002';
+  const mensagens = [];
+  const consultas = [];
+  let acesso = permissoes;
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, conversarSobreRegra,
+    todayInBrazil: () => hoje,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: acesso }),
+    lerContexto: async () => ({ mensagens }),
+    executarConsultaAssistente: async (_client, permissions, plano) => {
+      consultas.push(plano);
+      if (!politica.podeConsultar(permissions, plano.acao)) return { acao: null, texto: politica.consultaNaoPermitida };
+      return { acao: plano.acao, texto: 'Resultado da agenda' };
+    },
+    salvarInteracao: async (_db, _autor, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+  });
+  async function enviar(mensagem) {
+    const resposta = await rota.POST(new Request('https://teste.example/api/admin/assistente', {
+      method: 'POST', body: JSON.stringify({ conversaId: id, mensagem }),
+    }));
+    return (await resposta.text()).trim().split('\n').map(JSON.parse);
+  }
+  const eventos = await enviar('Quem tem parte semana que vem?');
+  assert.deepEqual(eventos.at(-1).sugestoes, ['Analise a distribuição', 'Só as pendentes', 'E na semana de 21/01/2030?']);
+  assert.deepEqual(consultas[0], { acao: 'designacoes', inicio: '2030-01-14', fim: '2030-01-20' });
+  await enviar('Só as pendentes');
+  assert.deepEqual(consultas[1], { ...consultas[0], acao: 'confirmacoes', estado: 'pendentes' });
+  acesso = basico;
+  const negado = await enviar('E amanhã?');
+  assert.equal(negado[0].trecho, politica.consultaNaoPermitida);
+  assert.equal(negado.at(-1).sugestoes, undefined);
+});
+
+test('o chat executa análise, comparação e filtro de setor sem enviar os resultados à IA', async () => {
+  const id = '00000000-0000-4000-8000-000000000003';
+  const mensagens = [];
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {
+      async query(sql) {
+        assert.match(sql, /FROM publicadores p/);
+        return { rows: [{ id: 1, nome_completo: 'Ana', sexo: 'Feminino' }, { id: 2, nome_completo: 'Pedro', sexo: 'Masculino' }] };
+      }
+    }, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, conversarSobreRegra,
+    todayInBrazil: () => hoje,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ mensagens }),
+    executarConsultaAssistente: consultas({ listarExclusoes: async () => [{ id: '2' }], getActiveAssignments: async (_db, { today }) => [
+      { publicador_id: 1, nome_chamado: 'Ana', data_reuniao: today, origem: 'vida_ministerio' },
+      { publicador_id: 2, nome_chamado: 'Pedro', data_reuniao: today, origem: 'limpeza_semanal' },
+    ] }),
+    salvarInteracao: async (_db, _autor, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+  });
+  async function enviar(mensagem) {
+    const resposta = await rota.POST(new Request('https://teste.example/api/admin/assistente', {
+      method: 'POST', body: JSON.stringify({ conversaId: id, mensagem }),
+    }));
+    return (await resposta.text()).trim().split('\n').map(JSON.parse);
+  }
+  const primeira = await enviar('Analise a distribuição de designações deste mês.');
+  assert.match(primeira[0].trecho, /2 designações/);
+  assert.deepEqual(primeira.at(-1).sugestoes, ['Compare com o mês passado', 'Só Vida e Ministério']);
+  const comparacao = await enviar(primeira.at(-1).sugestoes[0]);
+  assert.match(comparacao[0].trecho, /31\/12\/2029/);
+  const setor = await enviar(comparacao.at(-1).sugestoes[0]);
+  assert.match(setor[0].trecho, /Ana/);
+  assert.doesNotMatch(setor[0].trecho, /Pedro/);
+  assert.equal(politica.ultimaConsulta(mensagens.at(-1)).compararInicio, '2029-12-01');
+  assert.deepEqual(setor.at(-1).sugestoes, ['Quem está há mais tempo sem parte?', 'Todos os setores']);
+  const rodizio = await enviar(setor.at(-1).sugestoes[0]);
+  assert.match(rodizio[0].trecho, /Rodízio de Vida e Ministério/);
+  assert.match(rodizio[0].trecho, /Ana/);
+  assert.doesNotMatch(rodizio[0].trecho, /Pedro/);
+  const semParte = await enviar(rodizio.at(-1).sugestoes[0]);
+  assert.doesNotMatch(semParte[0].trecho, /Pedro/);
+  assert.equal(politica.ultimaConsulta(mensagens.at(-1)).semParte, true);
+});
+
+test('a análise entende o atalho, a virada do ano e a troca de setor sem perder os períodos', () => {
+  const pedir = (pergunta, anterior) => planejamento.pedidoDeDistribuicao(pergunta, hoje, anterior
+    ? [{ role: 'assistant', content: politica.codificarResposta('resultado privado', anterior.acao, undefined, undefined, anterior) }] : []);
+  const janeiro = { acao: 'distribuicao', inicio: '2030-01-01', fim: '2030-01-31' };
+  assert.deepEqual(pedir('Analise a distribuição de designações deste mês.'), janeiro);
+  const comparacao = pedir('Compare as designações de dezembro e janeiro de 2030');
+  assert.deepEqual(comparacao, { acao: 'distribuicao', inicio: '2029-12-01', fim: '2029-12-31',
+    compararInicio: janeiro.inicio, compararFim: janeiro.fim });
+  assert.deepEqual(pedir('Só Vida e Ministério', comparacao), { ...comparacao, categoria: 'vida_ministerio' });
+  assert.deepEqual(pedir('Compare com o mês passado', janeiro), { ...janeiro, compararInicio: '2029-12-01', compararFim: '2029-12-31' });
+  assert.deepEqual(pedir('Compare as designações deste mês com o mês passado'), pedir('Compare com o mês passado', janeiro));
+  assert.equal(pedir('Compare com abril', comparacao).compararInicio, '2029-04-01');
+  assert.equal(pedir('Compare com o mês passado'), null);
+  assert.equal(pedir('Como analisar a distribuição de designações deste mês?'), null);
+  assert.equal(pedir('Compare os privilégios mecânicos de janeiro e fevereiro').categoria, 'privilegios_mecanicos');
+});
+
+test('o provedor pode solicitar distribuição, mas não períodos incompletos ou setores desconhecidos', async () => {
+  const pedido = { acao: 'distribuicao', inicio: '2030-01-01', fim: '2030-01-31', categoria: 'limpeza_semanal' };
+  const interpretar = plano => coletar(planejamento.interpretarResposta(texto(JSON.stringify(plano))));
+  assert.equal((await interpretar(pedido))[0].plano.categoria, 'limpeza_semanal');
+  for (const extra of [{ compararInicio: '2030-02-01' }, { compararFim: '2030-02-30' }, { categoria: 'cadastro' }, { fim: null }]) {
+    assert.equal((await interpretar({ ...pedido, ...extra }))[0].plano, undefined);
+  }
+});
+
+test('a distribuição separa homônimos, compara os dois períodos e identifica repetições na escala', async () => {
+  const item = (id, data, setor = 'vida_ministerio') => ({ publicador_id: id, nome_chamado: 'Ana', nome_completo: 'Nome civil',
+    data_reuniao: data, origem: setor });
+  const chamadas = [];
+  const consultar = consultas({ getActiveAssignments: async (_db, { today, until }) => {
+    chamadas.push([today, until]);
+    return today === '2030-01-01' ? [item(1, '2030-01-01'), item(2, '2030-01-01', 'limpeza_semanal')] :
+      [item(1, '2030-02-05'), item(1, '2030-02-12'), item(2, '2030-02-06'), item(2, '2030-02-06')];
+  } });
+  const pedido = planejamento.pedidoDeDistribuicao('Compare Vida e Ministério em janeiro e fevereiro de 2030', hoje, []);
+  const resultado = await consultar({}, permissoes, pedido, hoje);
+  assert.deepEqual(chamadas, [['2030-01-01', '2030-01-31'], ['2030-02-01', '2030-02-28']]);
+  assert.match(resultado.texto, /3 designações a mais/);
+  assert.match(resultado.texto, /Ana \(1\) \| 1 \| 2 \| \+1/);
+  assert.match(resultado.texto, /Ana \(2\) \| 0 \| 2 \| \+2/);
+  assert.match(resultado.texto, /semanas consecutivas/);
+  assert.match(resultado.texto, /2 designações em 06\/02\/2030/);
+  assert.doesNotMatch(resultado.texto, /Nome civil/);
+  const salva = politica.codificarResposta(resultado.texto, resultado.acao, undefined, undefined, pedido);
+  assert.doesNotMatch(politica.textoDaResposta(salva, basico), /Ana|2030/);
+  assert.doesNotMatch(politica.textoDaResposta(salva, permissoes, true), /Ana/);
+});
+
+test('a distribuição valida autorização e ambos os períodos antes de acessar a agenda', async () => {
+  let chamadas = 0;
+  const consultar = consultas({ getActiveAssignments: async () => { chamadas++; return []; } });
+  const plano = { acao: 'distribuicao', inicio: '2030-01-01', fim: '2030-01-31' };
+  assert.equal((await consultar({}, basico, plano, hoje)).texto, politica.consultaNaoPermitida);
+  assert.match((await consultar({}, permissoes, { ...plano, compararInicio: hoje, compararFim: '2030-05-01' }, hoje)).texto, /63 dias/);
+  assert.equal(chamadas, 0);
+  assert.match((await consultar({}, permissoes, plano, hoje)).texto, /Não encontrei designações/);
+  assert.equal(chamadas, 1);
+});
+
+test('a correção pede sobrenome antes de pesquisar e preserva a consulta, inclusive o período', async () => {
+  const anterior = { acao: 'designacoes', pessoa: 'João', inicio: hoje, fim: '2030-01-12', categoria: 'vida_ministerio' };
+  const continuar = (texto, pedido) => planejamento.pedidoDeAnalise(texto, hoje, [
+    { role: 'assistant', content: politica.codificarResposta('privado', pedido.acao, undefined, undefined, pedido) },
+  ]);
+  const pendente = continuar('Não era esse João, era o outro.', anterior);
+  assert.equal(pendente.corrigirPessoa, true);
+  assert.match((await consultas()({}, permissoes, pendente, hoje)).texto, /sobrenome/);
+  assert.deepEqual(continuar('João Lima', pendente), { ...anterior, pessoa: 'João Lima', corrigirPessoa: false });
+  assert.equal(continuar('Quem tem parte amanhã?', pendente), null);
+});
+
+test('o pedido combinado mostra a escala e destaca as pendências só para quem pode ver confirmações', async () => {
+  const plano = planejamento.planejarConsultaEmContexto('Quem tem parte semana que vem e quem ainda não respondeu?', hoje, []);
+  assert.equal(plano.acao, 'confirmacoes');
+  const consultar = consultas({ getActiveAssignments: async () => [
+    { nome_chamado: 'Ana', data_reuniao: '2030-01-15', nome_parte: 'Parte A', resposta: 'sem_resposta' },
+    { nome_chamado: 'Bia', data_reuniao: '2030-01-15', nome_parte: 'Parte B', resposta: 'sim' },
+  ] });
+  const resposta = await consultar({}, permissoes, plano, hoje);
+  assert.match(resposta.texto, /Aguardando resposta\*\* · Ana/);
+  assert.match(resposta.texto, /Bia \| Parte B/);
+  const semAcesso = controle.normalizePermissions({ pages: { assistente: true, designacoes: true } });
+  assert.equal((await consultar({}, semAcesso, plano, hoje)).texto, politica.consultaNaoPermitida);
+});
+
+test('o voto pertence à resposta da própria conversa e pode ser alterado ou removido', async () => {
+  const { avaliarResposta } = await import('../app/lib/assistente/conversas.js');
+  const conversaId = '00000000-0000-4000-8000-000000000003';
+  const consultasVoto = [];
+  const db = { async query(sql, valores) {
+    if (sql.startsWith('DO ')) return { rows: [] };
+    assert.match(sql, /c.publicador_id = \$1 AND c.id = \$2 AND m.id = \$3 AND m.role = 'assistant'/);
+    consultasVoto.push({ sql, valores });
+    return { rows: valores[0] === 13 ? [{ id: 7 }] : [] };
+  } };
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, getUserIdFromRequest: () => 13, validarDetalhesAvaliacao,
+    avaliarResposta: (_, ...args) => avaliarResposta(db, ...args),
+  });
+  const votar = (avaliacao, detalhes) => rota.POST(new Request('https://teste.example/api/admin/assistente', {
+    method: 'POST', body: JSON.stringify({ conversaId, mensagemId: '7', avaliacao, detalhes }),
+  }));
+  assert.equal((await votar('sim')).status, 400);
+  for (const dados of [{ motivo: 'inexistente' }, { motivo: 'regra', compartilhar: 'sim' },
+    { motivo: 'publicador', correcao: 'a'.repeat(1001) }, { motivo: 'outro', correcao: '\0' }]) {
+    assert.equal((await votar(false, dados)).status, 400);
+  }
+  assert.equal((await votar(true, { motivo: 'regra' })).status, 400);
+  for (const nota of [true, false, null]) assert.equal((await votar(nota)).status, 204);
+  assert.deepEqual(consultasVoto[1].valores, [13, conversaId, '7', false, null]);
+  assert.match(consultasVoto[1].sql, /ON CONFLICT/);
+  assert.match(consultasVoto[2].sql, /DELETE FROM assistente_avaliacoes/);
+  assert.equal((await votar(false, { motivo: 'regra', correcao: '  Conferir regras  ', nome: 'ignorar' })).status, 204);
+  assert.deepEqual(JSON.parse(consultasVoto[3].valores[4]), { motivo: 'regra', correcao: 'Conferir regras', compartilhar: false });
+  assert.match(consultasVoto[3].sql, /revisada_em = NULL/);
+  assert.equal(await avaliarResposta(db, 14, conversaId, '7', true), false);
+});
+
+test('a perda de acesso impede compartilhar a resposta antiga, mantendo o voto sem compartilhamento', async () => {
+  const conteudo = politica.codificarResposta('nomes protegidos', 'designacoes');
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class { async query() { return { rows: [{ content: conteudo }] }; } },
+    Response, ...politica, validarDetalhesAvaliacao, getUserIdFromRequest: () => 13,
+    getUserAccess: async () => ({ permissions: basico }),
+    avaliarResposta: async (_db, _autor, _id, _mensagem, _util, detalhes) => !detalhes.compartilhar,
+  });
+  const votar = compartilhar => rota.POST(new Request('https://teste.example/', { method: 'POST', body: JSON.stringify({
+    conversaId: '00000000-0000-4000-8000-000000000003', mensagemId: '7', avaliacao: false,
+    detalhes: { motivo: 'outro', compartilhar },
+  }) }));
+  assert.equal((await votar(true)).status, 409);
+  assert.equal((await votar(false)).status, 204);
+  assert.equal(politica.podeCompartilharResposta(conteudo, permissoes), true);
+});
+
+test('uma interpretação aprovada reconhece variações sem perder negação, nomes e datas', async () => {
+  const { buscarInterpretacao } = await import('../app/lib/assistente/conversas.js');
+  const ativas = [{ frase: 'quem falta responder', consulta: 'pendencias' }];
+  const db = { async query(sql, parametros) {
+    if (sql.startsWith('DO ')) return { rows: [] };
+    return { rows: ativas.filter(item => parametros[0].includes(item.frase)) };
+  } };
+  const buscar = texto => buscarInterpretacao(db, interpretacoes.fraseDeConsulta(texto));
+  for (const pergunta of ['Quem ainda não confirmou?', 'Quais estão pendentes?', 'Quem ainda não deu retorno?',
+    'Por favor, pode me dizer quem não respondeu?', 'Quem falta responder, por favor?']) {
+    assert.equal(await buscar(pergunta), 'pendencias', pergunta);
+  }
+  for (const pergunta of ['Quem confirmou?', 'Quem já respondeu?', 'Quem falta responder amanhã?', 'Carlos ainda não confirmou?']) {
+    assert.equal(await buscar(pergunta), null, pergunta);
+  }
+  ativas.push({ frase: 'quem ainda nao confirmou', consulta: 'semana' });
+  assert.equal(await buscar('Quem ainda não confirmou?'), 'semana');
+  assert.equal(await buscar('Quais estão pendentes?'), null);
+  ativas.length = 0;
+  assert.equal(await buscar('Quem não respondeu?'), null);
+});
+
+test('a conversa compara Junior e Carlos, inclui zero e só sugere redistribuição com candidato autorizado', async () => {
+  const id = '00000000-0000-4000-8000-000000000010';
+  const mensagens = [];
+  const pessoas = ['Junior', 'Carlos'].map((nome_completo, i) => ({ id: i + 1, nome_completo, sexo: 'Masculino', privilegios: [] }));
+  const partes = ['2030-02-06', '2030-02-13'].map((data_reuniao, i) => ({ id: 'vida-' + (10 + i), data_reuniao,
+    origem: 'vida_ministerio', publicador_id: 1, nome_completo: 'Junior', nome_parte: 'Leitura da Bíblia' }));
+  let excluido = true;
+  let exclusiva = false;
+  let permissao = permissoes;
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {
+      async query(sql, params) {
+        if (sql.includes('WITH nomes AS')) return { rows: pessoas.filter(p => p.nome_completo.toLowerCase() === params[1]) };
+        if (sql.includes('FROM reunioes_registro r')) return { rows: [{ id: 8, tipo: 'Meio de Semana', data: '2030-02-06',
+          dados_json: { treasures: [{ title: 'Leitura da Bíblia' }] } }] };
+        if (sql.includes('FROM publicadores p')) return { rows: pessoas };
+        if (sql.includes('FROM designacoes_reuniao d')) return { rows: [{ ...partes[0], id: 10, reuniao_id: 8 }] };
+        assert.fail(sql);
+      }
+    },
+    Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, conversarSobreRegra,
+    todayInBrazil: () => hoje, getUserIdFromRequest: () => 7, getUserAccess: async () => ({ permissions: permissao }),
+    lerContexto: async () => ({ mensagens }),
+    provedoresConfigurados: () => [],
+    executarConsultaAssistente: consultas({
+      getActiveAssignments: async (_db, { publisherId, today, until }) => partes.filter(item =>
+        item.publicador_id === publisherId && item.data_reuniao >= today && item.data_reuniao <= until),
+      getPublisherAssignments: async () => partes,
+      listarExclusoes: async () => excluido ? [{ id: '2' }] : [],
+      lerRegraDeSubstituicao: async () => exclusiva ? { exclusiva: true, ids: [99] } : null,
+    }),
+    salvarInteracao: async (_db, _autor, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+  });
+  async function enviar(mensagem) {
+    const resposta = await rota.POST(new Request('https://teste.example/', { method: 'POST', body: JSON.stringify({ conversaId: id, mensagem }) }));
+    assert.equal(resposta.status, 200, mensagem);
+    const eventos = (await resposta.text()).trim().split('\n').map(JSON.parse);
+    return { resposta: eventos[0].trecho, sugestoes: eventos.at(-1).sugestoes };
+  }
+  await enviar('Quais são as próximas designações do Junior?');
+  assert.match((await enviar('E no próximo mês?')).resposta, /01\/02\/2030 a 28\/02\/2030/);
+  const carlos = await enviar('E as do Carlos?');
+  assert.match(carlos.resposta, /Carlos.*01\/02\/2030/);
+  assert.ok(carlos.sugestoes.includes('Compare os dois'));
+  const juntos = await enviar('Compare os dois');
+  assert.match(juntos.resposta, /Junior \| 2 \| 2/);
+  assert.match(juntos.resposta, /Carlos \| 0 \| 0/);
+  assert.match((await enviar('Qual deles teve menos partes?')).resposta, /Carlos\*\* tem 2 designações a menos/);
+  assert.match((await enviar('Sugira uma redistribuição')).resposta, /Não encontrei uma troca/);
+  excluido = false;
+  exclusiva = true;
+  assert.match((await enviar('Sugira uma redistribuição')).resposta, /Não encontrei uma troca/);
+  exclusiva = false;
+  assert.match((await enviar('Sugira uma redistribuição')).resposta, /Carlos pode assumir.*Junior.*Nenhuma troca foi salva/);
+  assert.match((await enviar('E no próximo mês?')).resposta, /01\/03\/2030 a 31\/03\/2030/);
+  permissao = basico;
+  assert.equal((await enviar('Compare os dois')).resposta, politica.consultaNaoPermitida);
+});
+
+test('interpretações aprovadas são exatas e montam apenas consultas com datas atuais', () => {
+  const { fraseDeConsulta, planoDaInterpretacao } = interpretacoes;
+  assert.equal(fraseDeConsulta('  QUEM   está faltando? '), 'quem esta faltando');
+  for (const frase of ['sim', 'S-21', 'exclua o Carlos', 'me passe o telefone', 'dois\npedidos', 'x'.repeat(141)]) {
+    assert.equal(fraseDeConsulta(frase), '');
+  }
+  for (const id of ['constructor', '__proto__', 'salvar', 'regras', ['hoje']]) assert.equal(planoDaInterpretacao(id, hoje), null);
+  assert.deepEqual(planoDaInterpretacao('proxima', '2026-12-31'), { acao: 'designacoes', inicio: '2027-01-04', fim: '2027-01-10' });
+  assert.deepEqual(planoDaInterpretacao('distribuicao', '2028-02-18'), { acao: 'distribuicao', inicio: '2028-02-01', fim: '2028-02-29' });
+  assert.deepEqual(planoDaInterpretacao('semParte', hoje), { acao: 'rodizio', dias: 90, semParte: true });
+});
+
+test('só o super admin com permissão ativa uma interpretação e o chat revalida o acesso de cada conta', async () => {
+  let acesso = { isSuperAdmin: false, permissions: permissoes };
+  const mapa = new Map();
+  const buscas = [];
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, conversarSobreRegra,
+    getUserIdFromRequest: () => 7, getUserAccess: async () => acesso,
+    definirInterpretacao: async (_db, id, versao, frase, consulta) => {
+      assert.equal(id, '2');
+      assert.equal(versao, 'v1');
+      if (frase === null) mapa.clear();
+      else mapa.set(frase, consulta);
+      return true;
+    },
+    buscarInterpretacao: async (_db, frase) => { buscas.push(frase); return mapa.get(frase); },
+    provedoresConfigurados: () => [],
+    executarConsultaAssistente: consultas({ getActiveAssignments: async (_db, opcoes) => {
+      assert.equal(opcoes.today, hoje);
+      assert.equal(opcoes.until, '2030-01-13');
+      return [{ nome_chamado: 'Ana', data_reuniao: hoje, nome_parte: 'Leitura', resposta: 'sem_resposta' }];
+    } }),
+    salvarInteracao: async () => ({ id: 'teste' }),
+  });
+  const post = body => rota.POST(new Request('https://teste.example/', { method: 'POST', body: JSON.stringify(body) }));
+  const ativar = (frase = 'Quem falta responder?', consulta = 'pendencias') =>
+    post({ revisarAvaliacao: { id: '2', versao: 'v1', interpretacao: frase === null ? null : { frase, consulta } } });
+  assert.equal((await ativar()).status, 403);
+  acesso = { isSuperAdmin: true, permissions: basico };
+  assert.equal((await ativar()).status, 403);
+  acesso.permissions = permissoes;
+  assert.equal((await ativar('Quem falta responder?', 'salvar')).status, 400);
+  assert.equal((await ativar('Quem tem parte amanhã?')).status, 409);
+  assert.equal((await ativar()).status, 204);
+  acesso = { isSuperAdmin: false, permissions: permissoes };
+  const enviar = async mensagem => (await (await post({ mensagem })).text()).trim().split('\n').map(JSON.parse)[0].trecho;
+  assert.match(await enviar('QUEM falta responder!'), /Ana/);
+  acesso.permissions = basico;
+  assert.equal(await enviar('Quem falta responder?'), politica.consultaNaoPermitida);
+  assert.deepEqual(buscas, ['quem falta responder', 'quem falta responder']);
+  assert.equal((await post({ mensagem: 'Quem falta responder na quinta?' })).status, 503);
+  acesso = { isSuperAdmin: true, permissions: permissoes };
+  assert.equal((await ativar(null)).status, 204);
+  assert.equal((await post({ mensagem: 'Quem falta responder?' })).status, 503);
+});
+
+test('a cópia usa o endereço da escala sem sintaxe Markdown e ignora links não permitidos', async () => {
+  const { textoParaCopiar } = await import('../app/lib/assistente/markdownParser.js');
+  assert.equal(textoParaCopiar('**Resumo**\n\n[Ver na escala](/admin/designacoes?highlight=1)', 'https://exemplo.test'),
+    'Resumo\n\nVer na escala — https://exemplo.test/admin/designacoes?highlight=1');
+  assert.equal(textoParaCopiar('[Abrir](/admin/privado)', 'https://exemplo.test'), 'Abrir');
+});
+
+test('a conferência usa a consulta original, exige permissão e nunca conclui a revisão', async () => {
+  const plano = { acao: 'designacoes', inicio: '2026-12-28', fim: '2027-01-03', pessoa: 'Junior' };
+  let original = politica.codificarResposta('resultado', plano.acao, undefined, undefined, plano);
+  let acesso = basico;
+  let revisoes = 0;
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, ...politica, getUserIdFromRequest: () => 7,
+    getUserAccess: async () => ({ isSuperAdmin: true, permissions: acesso }),
+    respostaParaConferencia: async () => original,
+    executarConsultaAssistente: async (_db, _permissoes, pedido) => {
+      assert.deepEqual(JSON.parse(JSON.stringify(pedido)), plano);
+      return { texto: 'Resultado atual' };
+    },
+    revisarAvaliacao: async (_db, _id, _versao, nota) => {
+      revisoes++;
+      return nota === 'Período conferido';
+    },
+  });
+  const postar = campos => rota.POST(new Request('https://teste.example/', { method: 'POST',
+    body: JSON.stringify({ revisarAvaliacao: { id: '1', versao: 'v1', ...campos } }) }));
+  const conferir = () => postar({ conferirAgenda: true, pessoa: 'Outro', inicio: '2029-01-01' });
+  assert.equal((await conferir()).status, 403);
+  acesso = permissoes;
+  assert.equal((await conferir()).body.texto, 'Resultado atual');
+  for (const invalida of [null, 'Resposta livre', politica.codificarResposta('privado', 'designacoes', undefined, undefined,
+    { acao: 'designacoes', pessoa: 'Junior' })]) {
+    original = invalida;
+    assert.equal((await conferir()).status, 409);
+  }
+  assert.equal((await postar({ nota: 'a'.repeat(1001) })).status, 400);
+  assert.equal(revisoes, 0);
+  assert.equal((await postar({ nota: ' Período conferido ' })).status, 204);
+});
+
+test('painel e revisão exigem super admin e preservam as permissões da resposta compartilhada', async () => {
+  let acesso = { isSuperAdmin: false, permissions: permissoes };
+  let leituras = 0;
+  let revisoes = 0;
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, ...politica, getUserIdFromRequest: () => 7, getUserAccess: async () => acesso,
+    painelAvaliacoes: async (_db, revisadas, pagina) => {
+      leituras++;
+      assert.equal(revisadas, false);
+      assert.equal(pagina, 1);
+      return { grupos: [], itens: [{ resposta: politica.codificarResposta('Nomes privados', 'designacoes') }, { resposta: null }] };
+    },
+    revisarAvaliacao: async (_db, id, versao) => {
+      revisoes++;
+      return id === '2' && versao === 'atual';
+    },
+  });
+  const ler = (pagina = 1) => rota.GET({ nextUrl: new URL('https://teste.example/?avaliacoes=1&pagina=' + pagina) });
+  const revisar = versao => rota.POST(new Request('https://teste.example/', { method: 'POST',
+    body: JSON.stringify({ revisarAvaliacao: { id: '2', versao } }) }));
+  assert.equal((await ler()).status, 403);
+  assert.equal((await revisar('atual')).status, 403);
+  assert.equal(leituras + revisoes, 0);
+  acesso = { isSuperAdmin: true, permissions: basico };
+  assert.equal((await ler(-1)).status, 400);
+  const limitado = (await ler()).body;
+  assert.doesNotMatch(JSON.stringify(limitado), /Nomes privados/);
+  assert.equal(limitado.itens[1].resposta, null);
+  acesso.permissions = permissoes;
+  assert.equal((await ler()).body.itens[0].resposta, 'Nomes privados');
+  assert.equal((await revisar('desatualizada')).status, 409);
+  assert.equal((await revisar('atual')).status, 204);
+});
 
 test('o tratamento usa só o primeiro nome chamado, sem recorrer ao nome civil', () => {
   const { nomeDeTratamento } = personalizacao;

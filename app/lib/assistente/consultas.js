@@ -93,10 +93,152 @@ async function encontrarPessoa(client, pesquisa, apenasExatos = false) {
   };
 }
 
-async function consultarAgenda(client, plano, hoje, permissoes) {
+const setoresDistribuicao = new Map([
+  ['vida_ministerio', 'Vida e Ministério'], ['privilegios_mecanicos', 'Privilégios Mecânicos'],
+  ['discursos_publicos', 'Discursos Públicos'], ['limpeza_semanal', 'Limpeza Semanal'],
+]);
+
+async function analisarDistribuicao(client, plano) {
+  const { inicio, fim, categoria, compararInicio, compararFim } = plano;
+  const periodos = [{ inicio, fim }];
+  if (compararInicio || compararFim) periodos.push({ inicio: compararInicio, fim: compararFim });
+  if (categoria && !setoresDistribuicao.has(categoria)) return 'Qual setor você quer analisar?';
+  for (const intervalo of periodos) {
+    const dias = daysBetween(intervalo.inicio, intervalo.fim);
+    if (!(dias >= 0 && dias < 63)) return 'Escolha até 63 dias por período, com a data inicial antes da final.';
+  }
+  let pessoa;
+  if (plano.pessoa) {
+    const resultado = await encontrarPessoa(client, plano.pessoa);
+    if (resultado.mensagem) return resultado.mensagem;
+    pessoa = resultado.pessoa;
+  }
+  const pessoas = new Map();
+  const resumos = [];
+  const totais = [];
+  for (const [indice, intervalo] of periodos.entries()) {
+    const registros = await getActiveAssignments(client, { publisherId: pessoa?.id, today: intervalo.inicio, until: intervalo.fim });
+    const participantes = new Set();
+    let total = 0;
+    for (const item of registros) {
+      if (!item.publicador_id || (categoria && item.origem !== categoria)) continue;
+      const id = String(item.publicador_id);
+      if (!pessoas.has(id)) pessoas.set(id, { nome: nomeParaExibir(item), datas: [[], []] });
+      pessoas.get(id).datas[indice].push(dateKey(item.data_reuniao));
+      participantes.add(id);
+      total++;
+    }
+    totais.push(total);
+    const rotulo = periodos.length === 2 ? (indice ? 'B · ' : 'A · ') : '';
+    resumos.push('**' + rotulo + periodo(intervalo.inicio, intervalo.fim) + '** — ' +
+      total + (total === 1 ? ' designação' : ' designações') +
+      (pessoa ? '' : ' · ' + participantes.size + (participantes.size === 1 ? ' publicador' : ' publicadores')));
+  }
+  const comparando = periodos.length === 2;
+  const alvo = comparando ? 1 : 0;
+  const lista = [...pessoas.values()].sort((a, b) => b.datas[alvo].length - a.datas[alvo].length ||
+    b.datas[0].length - a.datas[0].length || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const titulo = '### Distribuição de designações · ' + (setoresDistribuicao.get(categoria) || 'Todos os setores') +
+    (pessoa ? ' · ' + textoSeguro(nomeParaExibir(pessoa)) : '');
+  const saida = [titulo, ...resumos];
+  if (!lista.length) return saida.join('\n\n') + '\n\nNão encontrei designações registradas nesse recorte.' + origem;
+  if (comparando) {
+    const diferenca = totais[1] - totais[0];
+    const valor = Math.abs(diferenca);
+    saida.push(diferenca === 0 ? 'Os dois períodos têm o mesmo total de designações.' :
+      'O período B tem **' + valor + (valor === 1 ? ' designação' : ' designações') + (diferenca > 0 ? ' a mais' : ' a menos') + '** que o período A.');
+  }
+  const nomes = new Map();
+  for (const item of lista) {
+    const chave = normalizar(item.nome);
+    if (!nomes.has(chave)) nomes.set(chave, []);
+    nomes.get(chave).push(item);
+  }
+  for (const grupo of nomes.values()) {
+    if (grupo.length > 1) grupo.forEach((item, i) => { item.nome += ' (' + (i + 1) + ')'; });
+  }
+  const linhas = lista.slice(0, limiteLinhas).map(({ nome, datas }) => {
+    const a = datas[0].length;
+    const b = datas[1].length;
+    return comparando ? [nome, a, b, (b > a ? '+' : '') + (b - a)] : [nome, a, new Set(datas[0]).size];
+  });
+  saida.push(tabela(comparando ? ['Publicador', 'A', 'B', 'B − A'] : ['Publicador', 'Designações', 'Dias distintos'], linhas));
+  if (lista.length > limiteLinhas) saida.push('Mostrando 40 de ' + lista.length + ' publicadores. Os totais incluem todos.');
+  const revisoes = [];
+  for (const { nome, datas } of lista) {
+    const dias = datas[alvo].sort();
+    const repetida = dias.find((dia, i) => dia === dias[i - 1]);
+    const semanas = [...new Set(dias.map(dia => calendarWeekStart(dia)))];
+    const consecutiva = semanas.find((semana, i) => i > 0 && daysBetween(semanas[i - 1], semana) === 7);
+    if (repetida) revisoes.push('- ' + textoSeguro(nome) + ' tem ' + dias.filter(dia => dia === repetida).length + ' designações em ' + formatDateBR(repetida) + '. Confira se os horários são compatíveis.');
+    else if (consecutiva) revisoes.push('- ' + textoSeguro(nome) + ' tem designações em semanas consecutivas, iniciadas em ' +
+      formatDateBR(addCalendarDays(consecutiva, -7)) + ' e ' + formatDateBR(consecutiva) + '. Avalie o rodízio.');
+    if (revisoes.length === 3) break;
+  }
+  if (revisoes.length) saida.push((comparando ? '**Pontos para revisar no período B**' : '**Pontos para revisar**') + '\n' + revisoes.join('\n'));
+  saida.push('A contagem considera a escala registrada, sem indicar comparecimento. Só aparecem pessoas com designação no intervalo analisado.');
+  return saida.join('\n\n') + origem;
+}
+
+async function compararPublicadores(client, plano, hoje, opcoes) {
+  if (!plano.outraPessoa) return 'Com quem você quer comparar ' + textoSeguro(plano.pessoa) + '? Responda, por exemplo, “E as do Carlos?”.';
+  const { inicio, fim } = periodoDaAgenda(plano, hoje);
+  const intervalo = daysBetween(inicio, fim);
+  if (!(intervalo >= 0 && intervalo <= 62)) return 'Escolha um período de até 63 dias para comparar as designações.';
+  const termos = termosDoNome(plano.parte);
+  const pessoas = [];
+  for (const nome of [plano.outraPessoa, plano.pessoa]) {
+    const { pessoa, mensagem } = await encontrarPessoa(client, nome);
+    if (!pessoa) return '**' + textoSeguro(nome) + '** · ' + mensagem;
+    pessoas.push(pessoa);
+  }
+  if (String(pessoas[0].id) === String(pessoas[1].id)) return 'Os dois nomes correspondem ao mesmo publicador. Informe outro nome para comparar.';
+  const dados = await Promise.all(pessoas.map(async pessoa => {
+    const registros = await getActiveAssignments(client, { publisherId: pessoa.id, today: inicio, until: fim });
+    const partes = registros.filter(item => (!plano.categoria || item.origem === plano.categoria) &&
+      (!termos.length || incluiTermos(item.nome_parte, termos)));
+    return { id: pessoa.id, nome: textoSeguro(nomeParaExibir(pessoa)), partes, total: partes.length };
+  }));
+  if (normalizar(dados[0].nome) === normalizar(dados[1].nome)) {
+    dados[0].nome = textoSeguro(plano.outraPessoa);
+    dados[1].nome = textoSeguro(plano.pessoa);
+  }
+  const [menor, maior] = [...dados].sort((a, b) => a.total - b.total);
+  const diferenca = maior.total - menor.total;
+  const destaque = plano.foco === 'mais' ? maior : menor;
+  const resumo = !diferenca ? 'Os dois têm o mesmo número de designações.' :
+    '**' + destaque.nome + '** tem ' + diferenca + (diferenca === 1 ? ' designação' : ' designações') +
+    (destaque === maior ? ' a mais' : ' a menos') + ' que ' + (destaque === maior ? menor.nome : maior.nome) + '.';
+  const saida = ['### Comparação de designações', [periodo(inicio, fim), plano.categoria === 'vida_ministerio' && 'Vida e Ministério',
+    plano.parte && textoSeguro(plano.parte)].filter(Boolean).join(' · '), resumo,
+    tabela(['Publicador', 'Designações', 'Dias distintos'], dados.map(item =>
+      [item.nome, item.total, new Set(item.partes.map(parte => dateKey(parte.data_reuniao))).size]))];
+  if (plano.foco === 'redistribuir') {
+    if (diferenca < 2) saida.push('Uma troca entre os dois não reduziria a diferença. Recomendo manter a escala.');
+    else {
+      const futuras = maior.partes.filter(item => item.origem === 'vida_ministerio' && dateKey(item.data_reuniao) >= hoje);
+      if (!futuras.length) saida.push('Não encontrei uma parte futura de Vida e Ministério para redistribuir nesse período.');
+      else {
+        const proposta = await substitutosVidaMinisterio(client, { inicio, fim }, hoje, {
+          ...opcoes, redistribuir: { ids: new Set(futuras.map(item => item.id)), maior, menor },
+        });
+        saida.push(proposta);
+      }
+    }
+  }
+  if (inicio < hoje) saida.push('Os totais refletem a escala registrada, sem indicar comparecimento.');
+  return saida.join('\n\n') + origem;
+}
+
+function periodoDaAgenda(plano, hoje) {
   const confirmacoes = plano.acao === 'confirmacoes';
   const inicio = plano.inicio || plano.fim || hoje;
   const fim = plano.fim || (plano.inicio ? inicio : addCalendarDays(inicio, confirmacoes ? 6 : 13));
+  return { inicio, fim };
+}
+
+async function consultarAgenda(client, plano, hoje, permissoes, { inicio, fim }) {
+  const confirmacoes = plano.acao === 'confirmacoes';
   const intervalo = daysBetween(inicio, fim);
   if (intervalo < 0 || intervalo > 62) return 'Informe um período de até 63 dias, com a data inicial antes da final.';
 
@@ -128,7 +270,8 @@ async function consultarAgenda(client, plano, hoje, permissoes) {
     const colunas = pessoa ? ['Data', 'Categoria', 'Parte ou função'] : ['Data', 'Categoria', 'Parte ou função', 'Publicador'];
     const linhas = itens.map(item => [formatDateBR(dateKey(item.data_reuniao)), item.categoria, item.nome_parte]);
     if (!pessoa) linhas.forEach((linha, indice) => linha.push(nomeParaExibir(itens[indice])));
-    return `### Designações${assunto}\n\n${descricao}` +
+    const total = filtrados.length === 1 ? '1 designação' : filtrados.length + ' designações';
+    return `### Designações${assunto}\n\n**${total}** · ${descricao}` +
       (inicio < hoje ? '. As datas passadas mostram registros da escala, sem indicar comparecimento.' : '.') + '\n\n' +
       tabela(colunas, linhas) +
       (filtrados.length > limiteLinhas ? '\n\nMostrando as primeiras 40 designações. Reduza o período para refinar a consulta.' : '') + link;
@@ -141,7 +284,11 @@ async function consultarAgenda(client, plano, hoje, permissoes) {
   const cabecalho = `### Confirmações de designações\n\n${periodo(ativoAPartir, fim)}${pessoa ? ' · ' + textoSeguro(nomeParaExibir(pessoa)) : ''}\n\n` +
     `**${totais[0]} sem resposta · ${totais[1]} recusadas · ${totais[2]} confirmadas**`;
   if (!itens.length) return cabecalho + '\n\nNenhum registro corresponde ao filtro.' + link;
-  return cabecalho + '\n\n' +
+  const pendencias = plano.estado === 'todas' && totais[0]
+    ? '\n\n**Aguardando resposta** · ' + respostas.filter(item => item.resposta === 'sem_resposta')
+      .slice(0, 5).map(item => textoSeguro(nomeParaExibir(item)) + ' (' + formatDateBR(dateKey(item.data_reuniao)) + ')').join(', ') +
+      (totais[0] > 5 ? ' e mais ' + (totais[0] - 5) + ' pendências.' : '.') : '';
+  return cabecalho + pendencias + '\n\n' +
     tabela(['Data', 'Publicador', 'Parte ou função', 'Situação'], itens.slice(0, limiteLinhas).map(item =>
       [formatDateBR(dateKey(item.data_reuniao)), nomeParaExibir(item), item.nome_parte, responseLabels[item.resposta]])) +
     (itens.length > limiteLinhas ? '\n\nMostrando os primeiros 40 registros. Reduza o período para refinar a consulta.' : '') + link;
@@ -160,6 +307,77 @@ function ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) {
     partes.push({ data, parte: item.nome_parte.trim() });
   }
   return porPublicador;
+}
+
+// Funções de referência para o rodízio. A prévia verifica novamente o programa de cada reunião.
+const funcoesDoRodizio = [
+  ['presidente', 'Presidente'], ['oracao_inicial', 'Oração'], ['tesouro_0', 'Tesouros'],
+  ['tesouro_1', 'Joias espirituais'], ['tesouro_2', 'Leitura da Bíblia'],
+  ['ministerio_0', 'Discurso'], ['ministerio_1_1', 'Estudante'], ['ministerio_1_2', 'Ajudante'],
+  ['vida_0', 'Nossa Vida Cristã'], ['vida_1_1', 'Dirigente do estudo bíblico'], ['vida_1_2', 'Leitor do estudo bíblico'],
+];
+
+function idsDasExclusoes(exclusoes) {
+  return new Set(exclusoes.map(pessoa => String(pessoa.id)));
+}
+
+async function consultarRodizio(client, plano, hoje, responsavelId) {
+  const dias = plano.dias ?? 365;
+  if (!Number.isInteger(dias) || dias < 1 || dias > 365) return 'Escolha um intervalo de 1 a 365 dias.';
+  const inicio = addCalendarDays(hoje, 1 - dias);
+  const fim = addCalendarDays(hoje, 28);
+  const [pessoas, regras, exclusoes, registros] = await Promise.all([
+    publicadoresVidaMinisterio(client),
+    lerRegrasVidaMinisterio(client, responsavelId),
+    responsavelId ? listarExclusoes(client, responsavelId) : [],
+    getActiveAssignments(client, { today: inicio, until: fim, origem: 'vida_ministerio' }),
+  ]);
+  const excluidos = idsDasExclusoes(exclusoes);
+  const historico = new Map();
+  for (const item of registros) {
+    if (item.origem !== 'vida_ministerio' || !item.nome_parte?.trim() || isChairmanshipPart(item.nome_parte)) continue;
+    const data = dateKey(item.data_reuniao);
+    if (data < inicio || data > fim) continue;
+    const id = String(item.publicador_id);
+    const datas = historico.get(id) || {};
+    if (data <= hoje && (!datas.ultima || data > datas.ultima)) datas.ultima = data;
+    if (data > hoje && (!datas.proxima || data < datas.proxima)) datas.proxima = data;
+    historico.set(id, datas);
+  }
+  const lista = [];
+  for (const pessoa of pessoas.rows) {
+    const id = String(pessoa.id);
+    if (excluidos.has(id)) continue;
+    const { ultima, proxima } = historico.get(id) || {};
+    if ((plano.semParte && ultima) || (plano.semProxima && proxima)) continue;
+    const funcoes = funcoesDoRodizio.filter(([slot, titulo]) => isEligibleForLifeMinistrySlot(pessoa, slot, titulo, regras));
+    if (!funcoes.length) continue;
+    lista.push({ nome: nomeParaExibir(pessoa), ultima, proxima, exemplos: funcoes.slice(0, 2).map(([, titulo]) => titulo).join(', ') });
+  }
+  lista.sort((a, b) => (a.ultima || '').localeCompare(b.ultima || '') ||
+    Number(Boolean(a.proxima)) - Number(Boolean(b.proxima)) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const semRegistro = lista.filter(item => !item.ultima).length;
+  const filtros = [plano.semParte && 'sem parte no período', plano.semProxima && 'sem parte nos próximos 28 dias'].filter(Boolean);
+  const saida = ['### Rodízio de Vida e Ministério', periodo(inicio, hoje) + (filtros.length ? ' · ' + filtros.join(' e ') : '')];
+  if (!lista.length) return saida.join('\n\n') + '\n\nNenhum publicador elegível corresponde aos filtros.' + origem;
+  saida.push('**' + semRegistro + ' de ' + lista.length + '** sem designação registrada no período. A lista começa por quem não tem registro, seguido de quem recebeu uma parte há mais tempo.');
+  const linhas = lista.slice(0, limiteLinhas).map(({ nome, ultima, proxima, exemplos }) => [
+    nome, ultima ? formatDateBR(ultima) + ' (' + daysBetween(ultima, hoje) + ' d)' : 'Sem registro',
+    proxima ? formatDateBR(proxima) : '—', exemplos,
+  ]);
+  saida.push(tabela(['Publicador', 'Última parte', 'Próximos 28 dias', 'Exemplos de funções'], linhas));
+  if (lista.length > limiteLinhas) saida.push('Mostrando os primeiros 40 de ' + lista.length + '.');
+  const prioritarios = lista.filter(item => !item.proxima).slice(0, 3);
+  if (prioritarios.length) saida.push('**Para avaliar na próxima escala** · ' + prioritarios.map(item => textoSeguro(item.nome)).join(', ') +
+    '. Levei em conta a data da última parte e a ausência de outra nos próximos 28 dias.');
+  saida.push('As funções seguem as regras cadastradas. A prévia verifica o programa e o intervalo entre partes. A escala não comprova presença.');
+  return saida.join('\n\n') + origem;
+}
+
+function publicadoresVidaMinisterio(client) {
+  return client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.privilegios, p.designacoes, g.nome_grupo
+      FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
+      WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id`);
 }
 
 async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = false, responsavelId } = {}) {
@@ -196,9 +414,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
   }
 
   const [publicadores, gravadas, historico, excluidos] = await Promise.all([
-    client.query(`SELECT p.id, p.nome_completo, p.nome_chamado, p.sexo, p.privilegios, p.designacoes, g.nome_grupo
-      FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
-      WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id`),
+    publicadoresVidaMinisterio(client),
     client.query(`SELECT d.id, d.data_reuniao, d.nome_parte, p.id AS publicador_id, p.nome_completo, p.nome_chamado
       FROM designacoes_reuniao d JOIN publicadores p ON p.id = d.publicador_id
       WHERE d.data_reuniao = ANY($1::date[]) ORDER BY d.id`, [programadas.map(reuniao => reuniao.data)]),
@@ -209,9 +425,9 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
     }),
     responsavelId ? listarExclusoes(client, responsavelId) : [],
   ]);
-  const bloqueados = new Set(excluidos.map(pessoa => pessoa.id));
-  const candidatos = publicadores.rows.filter(pessoa => !bloqueados.has(pessoa.id));
-  const porNome = new Map(candidatos.map(pessoa => [pessoa.nome_completo, pessoa]));
+  const bloqueados = idsDasExclusoes(excluidos);
+  const candidatos = publicadores.rows.filter(pessoa => !bloqueados.has(String(pessoa.id)));
+  const porId = new Map(candidatos.map(pessoa => [pessoa.id, pessoa]));
   const simulatedHistory = historico.filter(item => item.origem === 'vida_ministerio');
   const semanasVida = {};
   for (const item of simulatedHistory) {
@@ -222,6 +438,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
   const vagas = [];
   const ocupados = {};
   const elegiveis = {};
+  const motivos = {};
   const tabelas = programadas.map(reuniao => {
     const schedule = reuniao.dados_json;
     const sem = calendarWeekStart(reuniao.data);
@@ -235,6 +452,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
         for (const id of semanasVida[addCalendarDays(sem, dias)] || []) adjacentUsed.add(id);
       }
     }
+    const escolhidos = new Map();
     const sugestoes = suggestLifeMinistryAssignments({
       schedule,
       publishers: candidatos,
@@ -244,6 +462,10 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       regras,
       adjacentUsed,
       priorizarPartesRestritas: true,
+      aoSugerir: (slot, criterio) => {
+        escolhidos.set(slot, criterio.publicadorId);
+        if (!bloquearReunioes) motivos[reuniao.id + ':' + slot] = criterio;
+      },
     });
     const usadosNaSemana = new Set(gravadasDaReuniao.map(item => String(item.publicador_id)));
     const entradas = Object.entries(getPartTitles(schedule))
@@ -251,8 +473,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
 
     const linhas = entradas.map(([vaga, titulo]) => {
       const atual = salvas.get(vaga);
-      const sugeridoNome = sugestoes[vaga];
-      const candidato = sugeridoNome ? porNome.get(sugeridoNome) : null;
+      const candidato = porId.get(escolhidos.get(vaga));
       const pessoaSugerida = candidato && isEligibleForLifeMinistrySlot(candidato, vaga, titulo, regras) ? candidato : null;
       const papel = /^ministerio_\d+_[12]$/.test(vaga) ? (vaga.endsWith('_1') ? ' · Estudante' : ' · Ajudante')
         : /^vida_\d+_[12]$/.test(vaga) ? (vaga.endsWith('_1') ? ' · Dirigente' : ' · Leitor') : '';
@@ -301,12 +522,13 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       : '\n\nNenhuma atribuição nova foi sugerida.') + origem;
   if (!sugestoes.length) return { texto, previa: null };
 
-  const publicadoresParaEdicao = publicadores.rows.map(pessoa => ({
+  const idsEditaveis = new Set(Object.values(elegiveis).flat());
+  const publicadoresParaEdicao = candidatos.filter(pessoa => idsEditaveis.has(pessoa.id)).map(pessoa => ({
     id: pessoa.id,
     nome: nomeParaExibir(pessoa),
     sexo: pessoa.sexo,
     privilegios: pessoa.privilegios || [],
-    excluido: bloqueados.has(pessoa.id),
+    excluido: false,
   })).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id);
 
   return {
@@ -316,7 +538,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       ocupados,
       elegiveis,
       publicadores: publicadoresParaEdicao,
-      ...(!bloquearReunioes && { historicoPorPublicador: ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) }),
+      ...(!bloquearReunioes && { motivos, historicoPorPublicador: ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) }),
       ...(regras?.intervalo && {
         semanasVidaMinisterio: Object.fromEntries(Object.entries(semanasVida).map(([sem, ids]) => [sem, [...ids]])),
       }),
@@ -370,14 +592,14 @@ function responderSubstituicao({ candidatos, vaga, pedido, cabecalho, link, exce
     substituicao: { ...vaga, publicadorId: candidato.id, nome: candidato.nome, excecao } };
 }
 
-async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, designacaoRecusada, pedidoSubstituicao }) {
+async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, designacaoRecusada, pedidoSubstituicao, redistribuir }) {
   const inicio = plano.inicio || hoje;
   const fim = plano.fim || (plano.inicio ? plano.inicio : addCalendarDays(inicio, 13));
   const duracao = daysBetween(inicio, fim);
   if (duracao < 0 || duracao > 62) return 'Informe um período de até 63 dias para buscar substitutos.' + origem;
   if (fim < hoje) return 'Escolha uma data atual ou futura para buscar substitutos.' + origem;
   const termosParte = termosDoNome(plano.privilegio || plano.parte);
-  if (!termosParte.length) return 'Qual parte de Vida e Ministério precisa de um substituto?' + origem;
+  if (!redistribuir && !termosParte.length) return 'Qual parte de Vida e Ministério precisa de um substituto?' + origem;
 
   const [reunioes, calendario, regras] = await Promise.all([
     client.query(`SELECT r.id, r.data, r.tipo, r.cancelada, r.motivo_cancelamento, d.dados_json
@@ -411,8 +633,8 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
     responsavelId ? listarExclusoes(client, responsavelId) : [],
     responsavelId ? lerRegraDeSubstituicao(client, responsavelId) : null,
   ]);
-  const bloqueados = new Set(excluidos.map(pessoa => pessoa.id));
-  const candidatosDisponiveis = publicadores.rows.filter(pessoa => !bloqueados.has(pessoa.id));
+  const bloqueados = idsDasExclusoes(excluidos);
+  const candidatosDisponiveis = publicadores.rows.filter(pessoa => !bloqueados.has(String(pessoa.id)));
   const termosPessoa = termosDoNome(plano.pessoa);
 
   let vagas = [];
@@ -428,7 +650,9 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
         : /^vida_\d+_[12]$/.test(slot) ? (slot.endsWith('_1') ? 'dirigente' : 'leitor') : '';
       const rotulo = papel ? `${titulo} · ${papel}` : titulo;
       const atual = salvas.get(slot);
-      if (designacaoRecusada) {
+      if (redistribuir) {
+        if (!atual || !redistribuir.ids.has('vida-' + atual.id) || String(atual.publicador_id) !== String(redistribuir.maior.id)) continue;
+      } else if (designacaoRecusada) {
         if (!atual || `vida-${atual.id}` !== designacaoRecusada.id || String(atual.publicador_id) !== String(designacaoRecusada.publicador_id)) continue;
       } else {
         if (!incluiTermos(rotulo, termosParte)) continue;
@@ -438,23 +662,6 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
     }
   }
 
-  if (!vagas.length) return 'Não encontrei essa parte de Vida e Ministério para o período informado.' + origem;
-  if (vagas.length > 1) {
-    return 'Encontrei mais de uma opção. Informe a data da reunião e o nome exato da parte.\n\n' +
-      tabela(['Data', 'Parte'], vagas.slice(0, 12).map(item => [formatDateBR(item.reuniao.data), item.rotulo])) + origem;
-  }
-
-  const { reuniao, salvas, slot, titulo, rotulo } = vagas[0];
-  const existing = Object.fromEntries([...salvas].map(([chave, item]) => [chave, item.nome_completo]));
-  const sem = calendarWeekStart(reuniao.data);
-  const adjacentUsed = new Set();
-  if (regras?.intervalo) {
-    for (const item of historico) {
-      if (item.origem !== 'vida_ministerio') continue;
-      const itemSem = calendarWeekStart(dateKey(item.data_reuniao));
-      if (itemSem === addCalendarDays(sem, -7) || itemSem === addCalendarDays(sem, 7)) adjacentUsed.add(String(item.publicador_id));
-    }
-  }
   let partesRecentes = [];
   if (regraDeSubstituicao?.mesesRecentes) {
     const periodo = periodoRecenteDeSubstituicao(hoje, regraDeSubstituicao.mesesRecentes);
@@ -463,15 +670,48 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
       return item.origem === 'vida_ministerio' && !item.reuniao_cancelada && data >= periodo.inicio && data < periodo.ate;
     }), { initialize: false });
   }
-  const candidatos = ordenarCandidatosDeSubstituicao(rankLifeMinistryCandidates({
-    slot,
-    partTitle: titulo,
-    publishers: candidatosDisponiveis,
-    history: historico.filter(item => item.origem === 'vida_ministerio' && dateKey(item.data_reuniao) < reuniao.data),
-    existing,
-    regras,
-    adjacentUsed,
-  }), regraDeSubstituicao, partesRecentes);
+
+  function candidatosDaVaga({ reuniao, salvas, slot, titulo }) {
+    const existing = Object.fromEntries([...salvas].map(([chave, item]) => [chave, item.nome_completo]));
+    const sem = calendarWeekStart(reuniao.data);
+    const adjacentUsed = new Set();
+    if (regras?.intervalo) {
+      for (const item of historico) {
+        if (item.origem !== 'vida_ministerio') continue;
+        const itemSem = calendarWeekStart(dateKey(item.data_reuniao));
+        if (itemSem === addCalendarDays(sem, -7) || itemSem === addCalendarDays(sem, 7)) adjacentUsed.add(String(item.publicador_id));
+      }
+    }
+    return ordenarCandidatosDeSubstituicao(rankLifeMinistryCandidates({
+      slot, partTitle: titulo, publishers: candidatosDisponiveis,
+      history: historico.filter(item => item.origem === 'vida_ministerio' && dateKey(item.data_reuniao) < reuniao.data),
+      existing, regras, adjacentUsed,
+    }), regraDeSubstituicao, partesRecentes);
+  }
+
+  if (redistribuir) {
+    const { maior, menor } = redistribuir;
+    for (const vaga of vagas) {
+      const semana = calendarWeekStart(vaga.reuniao.data);
+      if (historico.some(item => String(item.publicador_id) === String(menor.id) &&
+        calendarWeekStart(dateKey(item.data_reuniao)) === semana)) continue;
+      const candidatos = candidatosDaVaga(vaga);
+      if (String(candidatos[0]?.id) !== String(menor.id)) continue;
+      return '**Sugestão para revisão** · ' + formatDateBR(vaga.reuniao.data) + ' · ' + textoSeguro(vaga.rotulo) +
+        '\n\n' + menor.nome + ' pode assumir a parte de ' + maior.nome + ' pelos critérios do rodízio. ' +
+        'Os totais passariam para ' + (menor.total + 1) + ' e ' + (maior.total - 1) +
+        ', respectivamente. Confira a disponibilidade antes de alterar a escala. Nenhuma troca foi salva.';
+    }
+    return 'Não encontrei uma troca entre os dois que respeite as regras, as exclusões e a ordem de prioridade de Vida e Ministério.';
+  }
+  if (!vagas.length) return 'Não encontrei essa parte de Vida e Ministério para o período informado.' + origem;
+  if (vagas.length > 1) {
+    return 'Encontrei mais de uma opção. Informe a data da reunião e o nome exato da parte.\n\n' +
+      tabela(['Data', 'Parte'], vagas.slice(0, 12).map(item => [formatDateBR(item.reuniao.data), item.rotulo])) + origem;
+  }
+
+  const { reuniao, slot, rotulo } = vagas[0];
+  const candidatos = candidatosDaVaga(vagas[0]);
   const cabecalho = `### Substitutos para ${textoSeguro(rotulo)}\n\n${formatDateBR(reuniao.data)}`;
   const semCandidatos = 'Não encontrei candidatos disponíveis para essa parte com as regras da escala.';
   if (designacaoRecusada) {
@@ -566,8 +806,8 @@ async function consultarPrivilegios(client, plano, hoje, permissoes, { bloquearR
     responsavelId ? listarExclusoes(client, responsavelId) : [],
     slots && responsavelId ? lerRegraDeSubstituicao(client, responsavelId) : null,
   ]);
-  const idsExcluidos = new Set(excluidos.map(pessoa => pessoa.id));
-  const candidatosDisponiveis = publicadores.filter(pessoa => !idsExcluidos.has(pessoa.id));
+  const idsExcluidos = idsDasExclusoes(excluidos);
+  const candidatosDisponiveis = publicadores.filter(pessoa => !idsExcluidos.has(String(pessoa.id)));
   const gravadaPorVaga = new Map(gravadas.rows.map(item => [`${item.reuniao_id}:${item.tipo_id}`, item]));
 
   if (slots) {
@@ -660,7 +900,7 @@ async function consultarPrivilegios(client, plano, hoje, permissoes, { bloquearR
   const elegiveis = Object.fromEntries(tipos.rows.map(tipo =>
     [tipo.id, candidatosDisponiveis.filter(pessoa => isEligibleForMechanicalType(pessoa, tipo, regras)).map(pessoa => pessoa.id)]));
   const publicadoresParaEdicao = publicadores.map(pessoa =>
-    ({ id: pessoa.id, nome: nomeParaExibir(pessoa), sexo: pessoa.sexo, excluido: idsExcluidos.has(pessoa.id) }))
+    ({ id: pessoa.id, nome: nomeParaExibir(pessoa), sexo: pessoa.sexo, excluido: idsExcluidos.has(String(pessoa.id)) }))
     .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR') || a.id - b.id);
   return { texto, previa: { inicio, fim, vagas, ...(cancelamentos.length && { cancelamentos }) },
     edicao: { ocupados, elegiveis, publicadores: publicadoresParaEdicao,
@@ -700,6 +940,12 @@ export function planoDaSubstituicao(designacao) {
 export async function executarConsultaAssistente(client, permissoes, plano, hoje, opcoes = {}) {
   const acao = plano.acao === 'substitutos' && plano.categoria === 'vida_ministerio' ? 'vida_ministerio' : plano.acao;
   if (!podeConsultar(permissoes, acao)) return { texto: consultaNaoPermitida, acao: null };
+  const sugereNomes = ['rodizio', 'vida_ministerio', 'substitutos'].includes(plano.acao) || plano.foco === 'redistribuir' ||
+    (plano.acao === 'privilegios' && !plano.pessoa);
+  if ((sugereNomes && opcoes.responsavelId === null) || (plano.foco === 'redistribuir' && !opcoes.responsavelId)) {
+    return { texto: 'Não encontrei o responsável pelas regras da congregação. Preciso verificar as exclusões antes de sugerir nomes.', acao };
+  }
+  if (plano.corrigirPessoa) return { acao, texto: 'Qual é o nome e sobrenome do outro publicador? Vou manter o período e os filtros da consulta.' };
   if (acao === 'grupos-publicadores') {
     const tipos = [...new Set(plano.tipos || [])].filter(tipo => campoDoTipoDeCadastro(tipo));
     const privilegios = tipos.filter(tipo => campoDoTipoDeCadastro(tipo) === 'privilegios');
@@ -732,8 +978,13 @@ export async function executarConsultaAssistente(client, permissoes, plano, hoje
     const resultado = await simularVidaMinisterio(client, plano, hoje, opcoes);
     return typeof resultado === 'string' ? { texto: resultado, acao: plano.acao } : { ...resultado, acao: plano.acao };
   }
+  if (acao === 'comparar-pessoas') return { texto: await compararPublicadores(client, plano, hoje, opcoes), acao };
+  if (acao === 'rodizio') return { texto: await consultarRodizio(client, plano, hoje, opcoes.responsavelId), acao };
+  if (acao === 'distribuicao') return { texto: await analisarDistribuicao(client, plano), acao };
   if (acao === 'confirmacoes' || acao === 'designacoes') {
-    return { texto: await consultarAgenda(client, plano, hoje, permissoes), acao };
+    const periodoAgenda = periodoDaAgenda(plano, hoje);
+    const texto = await consultarAgenda(client, plano, hoje, permissoes, periodoAgenda);
+    return { texto, acao, periodoAgenda };
   }
   if (acao === 'privilegios' || acao === 'substitutos') {
     const resultado = await consultarPrivilegios(client, plano, hoje, permissoes, opcoes);

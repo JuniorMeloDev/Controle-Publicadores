@@ -3,7 +3,9 @@ import { Pool } from '@neondatabase/serverless';
 import { NextResponse } from 'next/server';
 import { authorizeRequest } from '@/app/lib/request-authorization';
 import { getUserAccess, getUserIdFromRequest } from '@/app/lib/server-access';
-import { excluirConversa, lerAnexosRecentes, lerContexto, lerConversa, listarConversas, salvarInteracao } from '@/app/lib/assistente/conversas';
+import { avaliarResposta, buscarInterpretacao, definirInterpretacao, excluirConversa, lerAnexosRecentes, lerContexto, lerConversa, listarConversas, painelAvaliacoes, respostaParaConferencia, revisarAvaliacao, salvarInteracao } from '@/app/lib/assistente/conversas';
+import { fraseDeConsulta, planoDaInterpretacao } from '@/app/lib/assistente/interpretacoes';
+import { validarDetalhesAvaliacao } from '@/app/lib/assistente/avaliacoes';
 import { criarStreamAnexos, criarStreamTextoProvedor } from '@/app/lib/assistente/textoProvedor';
 import { provedoresConfigurados } from '@/app/lib/assistente/provedores';
 import { lerFormularioComAnexos, prepararAnexos, prepararLeituraAnexos } from '@/app/lib/assistente/lerAnexos';
@@ -11,11 +13,11 @@ import { executarConsultaAssistente, executarRegraPessoal, planoDaSubstituicao, 
 import { listarPublicadoresMecanicos } from '@/app/lib/mechanical-assignments';
 import { criarComprovantePrevia } from '@/app/lib/assistente/confirmacao-privilegios';
 import { criarComprovanteVidaMinisterio } from '@/app/lib/assistente/confirmacao-vida-ministerio';
-import { aplicarPedidoDeVidaMinisterio, instrucaoDoAssistente, interpretarResposta, pedidoDeDadosDoPublicador, pedidoDeVidaMinisterio, pedidoDePrivilegiosEmContexto, pedidoParaEditarPrivilegios } from '@/app/lib/assistente/planejamento';
+import { aplicarPedidoDeVidaMinisterio, instrucaoDoAssistente, interpretarResposta, pedidoDeDadosDoPublicador, pedidoDeAnalise, pedidoDeVidaMinisterio, pessoaAnterior, planejarConsultaEmContexto, pedidoParaEditarPrivilegios, sugestaoProximaSemana } from '@/app/lib/assistente/planejamento';
 import { getCalendarContext, withCalendarState } from '@/app/lib/meeting-calendar-service';
 import { isCalendarDate } from '@/app/lib/meeting-calendar';
 import { formatDateBR } from '@/app/lib/date-format';
-import { acaoParaSubstituirRecusa, codificarResposta, confirmacaoRegraPendente, consultaNaoPermitida, exibirOfertaDeSubstituicao, ofertaDeSubstituicao, pedidoDeSubstituicaoEmConversa, podeConfirmarSubstituicao, podeConsultar, textoDaResposta } from '@/app/lib/assistente/politica';
+import { acaoParaSubstituirRecusa, agendaParaConferencia, codificarResposta, confirmacaoRegraPendente, consultaNaoPermitida, exibirOfertaDeSubstituicao, ofertaDeSubstituicao, pedidoDeSubstituicaoEmConversa, podeCompartilharResposta, podeConfirmarSubstituicao, podeConsultar, textoDaResposta } from '@/app/lib/assistente/politica';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusedAssignment } from '@/app/lib/assignment-refusals';
 import { bloquearRegrasDoResponsavel, interpretarConfirmacaoRegra, interpretarRegraPessoal, listarExclusoes, responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
@@ -166,6 +168,17 @@ export async function GET(request) {
   if (id !== null && !uuid.test(id)) return naoEncontrada();
 
   try {
+    if (request.nextUrl.searchParams.get('avaliacoes') === '1') {
+      const acesso = await getUserAccess(pool, publicadorId);
+      if (!acesso?.permissions?.pages?.assistente || acesso.isSuperAdmin !== true) return erro('Acesso negado.', 403);
+      const pagina = Number(request.nextUrl.searchParams.get('pagina') || 0);
+      if (!Number.isSafeInteger(pagina) || pagina < 0 || pagina > 100000) return erro('Página inválida.', 400);
+      const ativas = request.nextUrl.searchParams.get('ativas') === '1';
+      const painel = await painelAvaliacoes(pool, ativas || request.nextUrl.searchParams.get('revisadas') === '1', pagina, ativas);
+      const itens = painel.itens.map(item => ({ ...item, conferirAgenda: Boolean(agendaParaConferencia(item.resposta, acesso.permissions)),
+        resposta: item.resposta ? textoDaResposta(item.resposta, acesso.permissions) : null }));
+      return NextResponse.json({ ...painel, itens }, { headers: privateHeaders });
+    }
     if (request.nextUrl.searchParams.get('sugestoesRegras') === '1') {
       const acesso = await getUserAccess(pool, publicadorId);
       if (acesso?.isSuperAdmin !== true) return erro('Só o super admin pode revisar sugestões de regras.', 403);
@@ -301,6 +314,17 @@ async function sugerirSubstitutoDaRecusa(request, recusaId, conversaAtual = null
   }
 }
 
+function comandoDaMensagem(pergunta) {
+  return interpretarRegraDeSubstituicao(pergunta) || interpretarEdicaoRegraMecanica(pergunta) || interpretarEdicaoRegraVidaMinisterio(pergunta) ||
+    interpretarRegrasMecanicas(pergunta) || interpretarRegrasVidaMinisterio(pergunta) || interpretarRegrasSetoriais(pergunta) || interpretarRegraPessoal(pergunta);
+}
+
+function fraseReservada(frase, hoje) {
+  return comandoDaMensagem(frase) || conversarSobreRegra(frase, null, null) || pedidoDeDadosDoPublicador(frase) ||
+    pedidoDeCampo(frase, hoje, []) || pedidoParaEditarPrivilegios(frase, hoje) || pedidoDeAnalise(frase, hoje, []) ||
+    pedidoDeVidaMinisterio(frase, hoje) || planejarConsultaEmContexto(frase, hoje, []);
+}
+
 export async function POST(request) {
   const negado = await authorizeRequest(request, 'POST');
   if (negado) return negado;
@@ -309,6 +333,73 @@ export async function POST(request) {
   if (!formulario && Number(request.headers.get('content-length')) > 32_768) return erro('Mensagem muito longa.', 413);
   const corpo = formulario ? await lerFormularioComAnexos(request) : await request.json().catch(() => null);
   if (formulario && corpo.erro) return erro(corpo.erro, corpo.status);
+  if (!formulario && corpo?.revisarAvaliacao !== undefined) {
+    const { id, versao, interpretacao, nota = '', conferirAgenda = false } = corpo.revisarAvaliacao || {};
+    if (typeof nota !== 'string' || nota.length > 1000 || nota.includes('\0') || typeof conferirAgenda !== 'boolean') {
+      return erro('Dados de revisão inválidos.', 400);
+    }
+    if (typeof id !== 'string' || !/^[1-9]\d{0,18}$/.test(id) || BigInt(id) > 9223372036854775807n ||
+      typeof versao !== 'string' || !versao || versao.length > 64 || versao.includes('\0')) return erro('Revisão inválida.', 400);
+    try {
+      const acesso = await getUserAccess(pool, getUserIdFromRequest(request));
+      if (!acesso?.permissions?.pages?.assistente || acesso.isSuperAdmin !== true) return erro('Acesso negado.', 403);
+      if (conferirAgenda) {
+        if (!podeConsultar(acesso.permissions, 'designacoes')) return erro('Acesso negado.', 403);
+        const original = await respostaParaConferencia(pool, id, versao);
+        const plano = agendaParaConferencia(original, acesso.permissions);
+        if (!plano) return erro('A consulta não está disponível para conferência. Atualize o painel.', 409);
+        const atual = await executarConsultaAssistente(pool, acesso.permissions, plano, todayInBrazil());
+        return NextResponse.json({ texto: atual.texto }, { headers: privateHeaders });
+      }
+      if (interpretacao !== undefined) {
+        let frase = null;
+        let consulta = null;
+        if (interpretacao !== null) {
+          const hoje = todayInBrazil();
+          frase = fraseDeConsulta(interpretacao.frase);
+          consulta = interpretacao.consulta;
+          const plano = planoDaInterpretacao(consulta, hoje);
+          if (!frase || !plano) return erro('Use uma pergunta genérica de pelo menos duas palavras e escolha uma consulta válida.', 400);
+          if (!podeConsultar(acesso.permissions, plano.acao)) return erro('Sem permissão para essa consulta.', 403);
+          if (fraseReservada(frase, hoje)) return erro('Essa frase já tem uma interpretação no aplicativo. Escolha outra expressão.', 409);
+        }
+        const salvo = await definirInterpretacao(pool, id, versao, frase, consulta);
+        return salvo ? new Response(null, { status: 204, headers: privateHeaders })
+          : erro('A avaliação mudou ou não está disponível para vincular uma consulta. Atualize o painel.', 409);
+      }
+      const ok = await revisarAvaliacao(pool, id, versao, nota.trim());
+      return ok ? new Response(null, { status: 204, headers: privateHeaders })
+        : erro('A avaliação mudou ou já foi revisada. Atualize o painel.', 409);
+    } catch (error) {
+      if (error.code === '23505') return erro('Essa frase já está vinculada a outra avaliação.', 409);
+      return indisponivel(error);
+    }
+  }
+  if (!formulario && corpo?.avaliacao !== undefined) {
+    const { conversaId, mensagemId, avaliacao } = corpo;
+    if (typeof conversaId !== 'string' || !uuid.test(conversaId) || typeof mensagemId !== 'string' ||
+      !/^[1-9]\d{0,18}$/.test(mensagemId) || BigInt(mensagemId) > 9223372036854775807n ||
+      ![true, false, null].includes(avaliacao)) return erro('Avaliação inválida.', 400);
+    const detalhes = corpo.detalhes == null ? null : validarDetalhesAvaliacao(corpo.detalhes);
+    if (corpo.detalhes != null && (avaliacao !== false || !detalhes)) return erro('Confira o motivo e a correção da avaliação.', 400);
+    try {
+      const autor = getUserIdFromRequest(request);
+      if (detalhes?.compartilhar) {
+        const acesso = await getUserAccess(pool, autor);
+        const { rows } = await pool.query(`SELECT m.content FROM assistente_mensagens m
+          JOIN assistente_conversas c ON c.id = m.conversa_id
+          WHERE c.publicador_id = $1 AND c.id = $2 AND m.id = $3 AND m.role = 'assistant'`, [autor, conversaId, mensagemId]);
+        if (!rows.length) return naoEncontrada();
+        if (!acesso?.permissions?.pages?.assistente || !podeCompartilharResposta(rows[0].content, acesso.permissions)) {
+          return erro('Você não tem mais acesso a essa resposta. Desmarque o compartilhamento para salvar a avaliação.', 409);
+        }
+      }
+      const ok = await avaliarResposta(pool, autor, conversaId, mensagemId, avaliacao, detalhes);
+      return ok ? new Response(null, { status: 204, headers: privateHeaders }) : naoEncontrada();
+    } catch (error) {
+      return indisponivel(error);
+    }
+  }
   if (!formulario && corpo?.revisarSugestao) return revisarSugestaoDeRegra(request, corpo.revisarSugestao);
   if (!formulario && corpo?.recusaId !== undefined) return sugerirSubstitutoDaRecusa(request, corpo.recusaId);
   const arquivos = formulario ? corpo.arquivos : [];
@@ -336,8 +427,7 @@ export async function POST(request) {
   const anterior = retomar && contexto.mensagens.findLast(msg => msg.role === 'user'
     ? !msg.anexos?.length && interpretarRegrasMecanicas(msg.content)?.linhas.length
     : confirmacaoRegraPendente(msg)?.operacao === 'regras-mecanicas');
-  const comandoDireto = !temAnexos && (interpretarRegraDeSubstituicao(pergunta) || interpretarEdicaoRegraMecanica(pergunta) || interpretarEdicaoRegraVidaMinisterio(pergunta) ||
-    interpretarRegrasMecanicas(pergunta) || interpretarRegrasVidaMinisterio(pergunta) || interpretarRegrasSetoriais(pergunta) || interpretarRegraPessoal(pergunta));
+  const comandoDireto = !temAnexos && comandoDaMensagem(pergunta);
   const pedidoCadastral = comandoDireto ? null : pedidoDeDadosDoPublicador(pergunta);
   const consultandoGrupos = pedidoCadastral?.acao === 'grupos-publicadores';
   const comandoInterpretado = comandoDireto || (!temAnexos && !consultandoGrupos && (
@@ -360,10 +450,21 @@ export async function POST(request) {
   const analisarAnexos = !pedidoDados && (temAnexos || reutilizarAnexos);
   const importar = analisarAnexos && (arquivos.some(arquivo => /\.pdf$/i.test(arquivo.name)) || reutilizarAnexos && contexto.mensagemComAnexos.anexos.some(nome => /\.pdf$/i.test(nome))) && pedidoDeImportacao(pergunta);
   const pedidoEdicao = !pedidoDados && !comando && !campo && !temAnexos && pedidoParaEditarPrivilegios(pergunta, hoje);
-  const pedidoVidaMinisterio = pedidoDados || comando || campo || analisarAnexos ? null : pedidoDeVidaMinisterio(pergunta, hoje);
-  const planoDireto = pedidoDados || (pedidoVidaMinisterio?.simulacao && pedidoVidaMinisterio.inicio
+  const analise = pedidoDados || comando || campo || analisarAnexos || pedidoEdicao ? null : pedidoDeAnalise(pergunta, hoje, contexto.mensagens);
+  const pedidoVidaMinisterio = pedidoDados || comando || campo || analisarAnexos || analise ? null : pedidoDeVidaMinisterio(pergunta, hoje);
+  let planoDireto = pedidoDados || analise || (pedidoVidaMinisterio?.simulacao && pedidoVidaMinisterio.inicio
     ? { acao: 'vida_ministerio', inicio: pedidoVidaMinisterio.inicio, ...(pedidoVidaMinisterio.fim && { fim: pedidoVidaMinisterio.fim }) }
-    : !comando && !campo && !analisarAnexos && !pedidoVidaMinisterio ? pedidoDePrivilegiosEmContexto(pergunta, hoje, contexto.mensagens) : null);
+    : !comando && !campo && !analisarAnexos && !pedidoVidaMinisterio ? planejarConsultaEmContexto(pergunta, hoje, contexto.mensagens) : null);
+  if (!planoDireto && !pendente && !comando && !campo && !analisarAnexos && !pedidoEdicao && !pedidoVidaMinisterio) {
+    const frase = fraseDeConsulta(pergunta);
+    if (frase) {
+      try {
+        planoDireto = planoDaInterpretacao(await buscarInterpretacao(pool, frase), hoje);
+      } catch (error) {
+        return indisponivel(error);
+      }
+    }
+  }
   const provedores = comando || campo || planoDireto || importar || pedidoEdicao ? [] : provedoresConfigurados();
   if (!comando && !campo && !planoDireto && !importar && !pedidoEdicao && !provedores.length) {
     return erro('O Assistente ainda aguarda a configuração do provedor de IA.', 503);
@@ -511,6 +612,7 @@ export async function POST(request) {
         if (previa?.tipo === 'campo') comprovante = comprovanteDeCampo(pedidoConsultado, previa, publicadorId);
         else if (previa?.tipo === 'vida_ministerio') comprovante = criarComprovanteVidaMinisterio(previa, publicadorId);
         else if (previa) comprovante = criarComprovantePrevia(previa, publicadorId);
+        if (resultadoConsulta?.periodoAgenda) pedidoConsultado = { ...pedidoConsultado, ...resultadoConsulta.periodoAgenda };
         const salva = codificarResposta(resposta, acaoProtegida,
           acaoProtegida === 'grupos-publicadores' ? pendente : undefined,
           resultadoConsulta?.periodoPrivilegios, resultadoConsulta?.acao === pedidoConsultado?.acao ? pedidoConsultado : undefined);
@@ -520,7 +622,34 @@ export async function POST(request) {
           return;
         }
         if (resultadoConsulta || importar || pedidoEdicao || acoesDasRegras.length) enviar({ trecho: resposta });
+        const sugestoes = [];
+        if (resultadoConsulta?.acao === 'rodizio') {
+          if (!pedidoConsultado.semParte) sugestoes.push('Só quem ficou sem parte');
+          if (!pedidoConsultado.semProxima) sugestoes.push('Oculte quem já tem uma próxima parte');
+          if (pedidoConsultado.semParte || pedidoConsultado.semProxima) sugestoes.push('Mostrar todos do rodízio');
+          sugestoes.push('Simule Vida e Ministério da próxima semana');
+        }
+        if (resultadoConsulta?.acao === 'distribuicao') {
+          if (pedidoConsultado.categoria === 'vida_ministerio') sugestoes.push('Quem está há mais tempo sem parte?');
+          const mesAnterior = new Date(Date.UTC(Number(hoje.slice(0, 4)), Number(hoje.slice(5, 7)) - 2, 1)).toISOString().slice(0, 10);
+          if (!pedidoConsultado.compararInicio) sugestoes.push(pedidoConsultado.inicio === mesAnterior ? 'Compare com este mês' : 'Compare com o mês passado');
+          sugestoes.push(pedidoConsultado.categoria ? 'Todos os setores' : 'Só Vida e Ministério');
+        }
+        if (resultadoConsulta?.acao === 'comparar-pessoas' && pedidoConsultado.outraPessoa) {
+          if (pedidoConsultado.foco === 'comparar') sugestoes.push('Qual deles teve menos partes?');
+          if (pedidoConsultado.foco !== 'redistribuir' && pedidoConsultado.fim >= hoje) sugestoes.push('Sugira uma redistribuição');
+          sugestoes.push('E no próximo mês?');
+        }
+        if (['designacoes', 'confirmacoes'].includes(resultadoConsulta?.acao) && !pedidoConsultado?.parte) {
+          if (resultadoConsulta.acao === 'designacoes' && pedidoConsultado.pessoa && !pedidoConsultado.corrigirPessoa &&
+            pessoaAnterior(contexto.mensagens, pedidoConsultado.pessoa)) sugestoes.push('Compare os dois');
+          if (resultadoConsulta.acao === 'designacoes') sugestoes.push('Analise a distribuição');
+          if (podeConsultar(perfil.permissions, 'confirmacoes') && pedidoConsultado?.estado !== 'pendentes') sugestoes.push('Só as pendentes');
+          if (pedidoConsultado?.estado === 'pendentes') sugestoes.push('Mostre todas');
+          sugestoes.push(sugestaoProximaSemana(pedidoConsultado));
+        }
         enviar({ conversa, ...(previa && { previa: { ...previa, edicao: resultadoConsulta.edicao, comprovante } }),
+          ...(sugestoes.length && { sugestoes }),
           ...(previaImportacao && { importacao: { ...previaImportacao, comprovante: comprovanteImportacao(previaImportacao, conversa.id, publicadorId) } }),
           ...(edicaoPrivilegios && { edicaoPrivilegios }),
         });

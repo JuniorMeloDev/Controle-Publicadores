@@ -431,6 +431,77 @@ test('prévia multi-semana de Vida e Ministério aplica regras, evita repetiçã
   assert.ok(resultado.edicao.elegiveis['10:presidente'].includes(1));
 });
 
+test('o rodízio considera quem ficou sem parte e aplica exclusões gerais, bloqueios e funções exclusivas', async () => {
+  const pessoa = (id, nome_completo, sexo = 'Masculino') => ({ id, nome_completo, sexo, privilegios: [] });
+  const pessoas = [pessoa(1, 'Excluído'), pessoa(2, 'Bloqueado'), pessoa(3, 'Ana', 'Feminino'), pessoa(4, 'Beto'),
+    pessoa(5, 'Caio'), { ...pessoa(6, 'Inativo'), nome_grupo: 'Inativos' }];
+  const db = { query: async () => ({ rows: pessoas }) };
+  const consultar = consultas({
+    listarExclusoes: async (_db, id) => { assert.equal(id, 7); return [{ id: '1' }]; },
+    lerRegrasVidaMinisterio: async () => ({ bloqueios: { 2: ['*'] }, exclusivos: { 3: ['ministerio_ajudante'] } }),
+    getActiveAssignments: async (_db, filtro) => {
+      assert.equal(filtro.origem, 'vida_ministerio');
+      return [
+        { publicador_id: 3, nome_parte: 'Comentários iniciais', data_reuniao: '2030-01-06', origem: 'vida_ministerio' },
+        { publicador_id: 4, nome_parte: 'Leitura', data_reuniao: '2030-01-05', origem: 'vida_ministerio' },
+        { publicador_id: 5, nome_parte: 'Leitura', data_reuniao: '2030-01-11', origem: 'vida_ministerio' },
+      ];
+    },
+  });
+  const hoje = '2030-01-07';
+  const pedido = planejamento.pedidoDeAnalise('Quem está há mais tempo sem receber uma parte de Vida e Ministério?', hoje, []);
+  const rodizio = await consultar(db, permissoes, pedido, hoje, { responsavelId: 7 });
+  assert.match(rodizio.texto, /2 de 3/);
+  assert.match(rodizio.texto, /Ana \| Sem registro \| — \| Ajudante \|/);
+  assert.match(rodizio.texto, /Beto \| 05\/01\/2030/);
+  assert.match(rodizio.texto, /Caio \| Sem registro \| 11\/01\/2030/);
+  assert.doesNotMatch(rodizio.texto, /Excluído|Bloqueado|Inativo/);
+  const filtro = planejamento.pedidoDeAnalise('Quem ficou sem parte nos últimos 90 dias?', hoje, []);
+  const salvo = politica.codificarResposta('resultado protegido', filtro.acao, undefined, undefined, filtro);
+  const livres = planejamento.pedidoDeAnalise('Oculte quem já tem uma próxima parte', hoje, [{ role: 'assistant', content: salvo }]);
+  assert.equal(livres.dias, 90);
+  const resposta = await consultar(db, permissoes, livres, hoje, { responsavelId: 7 });
+  assert.match(resposta.texto, /Ana/);
+  assert.doesNotMatch(resposta.texto, /Beto|Caio/);
+  const semRegras = await consultar({}, permissoes, pedido, hoje, { responsavelId: null });
+  assert.match(semRegras.texto, /verificar as exclusões/);
+  assert.equal((await consultar({}, {}, pedido, hoje, { responsavelId: 7 })).texto, politica.consultaNaoPermitida);
+});
+
+test('a última parte de um homônimo não interfere no rodízio do outro', () => {
+  const nomes = [1, 2].map(id => ({ id, nome_completo: 'José Lima', sexo: 'Masculino', privilegios: ['anciao'] }));
+  const ordem = sugestoesVida.rankLifeMinistryCandidates({
+    slot: 'presidente', partTitle: 'Presidente', publishers: nomes,
+    history: [{ publicador_id: '1', nome_completo: 'José Lima', data_reuniao: '2030-01-01' }],
+  });
+  assert.deepEqual(ordem.map(item => [item.id, item.ultima_designacao]), [[2, null], [1, '2030-01-01']]);
+});
+
+test('a prévia usa o ID do homônimo escolhido e impede reintroduzir excluídos ou bloqueados na troca', async () => {
+  const publicadores = ['José Lima', 'José Lima', 'Carlos', 'Beto', 'Paulo'].map((nome_completo, i) =>
+    ({ id: i + 1, nome_completo, sexo: 'Masculino', privilegios: ['anciao'] }));
+  const consultar = consultas({
+    listarExclusoes: async () => [{ id: '3' }],
+    lerRegrasVidaMinisterio: async () => ({ bloqueios: { 2: ['presidente'], 4: ['*'] } }),
+  });
+  const db = { async query(sql) {
+    if (sql.includes('FROM reunioes_registro r')) return { rows: [{ id: 10, data: '2030-01-09', tipo: 'Meio de Semana',
+      dados_json: { living: [{ title: 'Necessidades locais' }] } }] };
+    if (sql.includes('FROM publicadores p')) return { rows: publicadores };
+    if (sql.includes('FROM designacoes_reuniao d')) return { rows: [] };
+    assert.fail(sql);
+  } };
+  const { previa, edicao } = await consultar(db, permissoes, { acao: 'vida_ministerio', inicio: '2030-01-09' }, '2030-01-07', { responsavelId: 7 });
+  assert.equal(previa.vagas.find(v => v.slot === 'presidente').publicadorId, 1);
+  assert.deepEqual(Array.from(edicao.elegiveis['10:presidente']), [1, 5]);
+  assert.deepEqual(Array.from(edicao.motivos['10:presidente'].alternativas), [5]);
+  assert.equal(edicao.publicadores.some(p => [3, 4].includes(p.id)), false);
+  for (const publicadorId of [2, 3, 4]) {
+    const mudanca = [{ reuniaoId: 10, slot: 'presidente', publicadorId }];
+    assert.match(aplicarAlteracoesVidaMinisterio(previa, edicao, mudanca).erro, /indisponível/);
+  }
+});
+
 test('a edição recebe até três designações anteriores de Vida e Ministério por publicador, incluindo opções de troca', async () => {
   const pessoa = (id, nome_completo) => ({ id, nome_completo, sexo: 'Masculino', privilegios: ['anciao'] });
   const publicadores = [pessoa(1, 'Ancião A'), pessoa(2, 'Ancião B')];
