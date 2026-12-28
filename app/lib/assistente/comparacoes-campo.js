@@ -180,7 +180,7 @@ export async function compararCobertura(db, pedido, hoje, selecionados = []) {
   const colunas = [...(porGrupo ? ['Grupo'] : []), ...(periodos.length > 1 ? ['Período'] : []),
     'Cobertos/ativos', 'Cobertura', 'Conclusões', ...(periodos.length > 1 ? ['Variação'] : [])];
   const titulo = porGrupo ? 'Cobertura dos territórios por grupo' : 'Evolução da cobertura dos territórios';
-  const tamanho = Math.floor(20 / periodos.length) * periodos.length;
+  const tamanho = pedido.formatos?.length ? linhas.length : Math.floor(20 / periodos.length) * periodos.length;
   const inicio = (pedido.pagina || 0) * tamanho;
   const mais = inicio + tamanho < linhas.length;
   return { acao, mais, texto: ['### ' + titulo, ...(periodos.length === 1 ? [rotulo(periodos[0])] : []),

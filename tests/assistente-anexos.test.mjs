@@ -10,7 +10,7 @@ import { pedidoDeImportacao } from '../app/lib/assistente/importacao-privilegios
 import { pedidoDeDadosDoPublicador, pedidoParaEditarPrivilegios } from '../app/lib/assistente/planejamento.js';
 import { interpretarRegrasSetoriais } from '../app/lib/assistente/regras-setoriais.js';
 import { pedidoDeCampo } from '../app/lib/assistente/campo.js';
-import { exibirOfertaDeSubstituicao, ofertaDeSubstituicao, pedidoDeSubstituicaoEmConversa } from '../app/lib/assistente/politica.js';
+import { exibirOfertaDeSubstituicao, ofertaDeSubstituicao, pedidoDeSubstituicaoEmConversa, podeConsultar, ultimaConsulta } from '../app/lib/assistente/politica.js';
 import { interpretarRegraDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
 
 const id = '00000000-0000-4000-8000-000000000001';
@@ -88,6 +88,7 @@ test('envia arquivos sem texto e reutiliza os mesmos anexos em uma pergunta post
     interpretarRegraDeSubstituicao,
     exibirOfertaDeSubstituicao,
     ofertaDeSubstituicao,
+    podeConsultar, ultimaConsulta,
     interpretarEdicaoRegraMecanica: () => null,
     interpretarEdicaoRegraVidaMinisterio: () => null,
     interpretarRegrasMecanicas: () => null,

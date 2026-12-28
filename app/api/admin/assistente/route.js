@@ -29,6 +29,7 @@ import { interpretarRegraDeSubstituicao, lerRegraDeSubstituicao } from '@/app/li
 import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { comprovanteImportacao, pedidoDeImportacao, prepararImportacao } from '@/app/lib/assistente/importacao-privilegios';
 import { comprovanteDeCampo, executarPedidoDeCampo, pedidoDeCampo } from '@/app/lib/assistente/campo';
+import { ultimaConsulta } from '@/app/lib/assistente/politica';
 import { conversarSobreRegra } from '@/app/lib/assistente/conversa-de-regras';
 
 export const runtime = 'nodejs';
@@ -242,10 +243,13 @@ export async function GET(request) {
       const [conversa, acesso] = await Promise.all([lerConversa(pool, publicadorId, id), getUserAccess(pool, publicadorId)]);
       if (!acesso?.permissions?.pages?.assistente) return erro('Acesso negado.', 403);
       if (!conversa) return naoEncontrada();
-      conversa.mensagens = conversa.mensagens.map(msg => msg.role === 'assistant'
-        ? { ...msg, content: textoDaResposta(msg.content, acesso.permissions),
-          substituicao: exibirOfertaDeSubstituicao(ofertaDeSubstituicao(msg, acesso.permissions)) }
-        : msg);
+      conversa.mensagens = conversa.mensagens.map(msg => {
+        if (msg.role !== 'assistant') return msg;
+        const pedido = ultimaConsulta(msg);
+        return { ...msg, content: textoDaResposta(msg.content, acesso.permissions),
+          ...(pedido?.formatos && podeConsultar(acesso.permissions, pedido.acao) && { formatos: pedido.formatos }),
+          substituicao: exibirOfertaDeSubstituicao(ofertaDeSubstituicao(msg, acesso.permissions)) };
+      });
       return NextResponse.json({ conversa }, { headers: privateHeaders });
     }
     const { rows } = await listarConversas(pool, publicadorId);
@@ -598,7 +602,7 @@ export async function POST(request) {
           return;
         }
         if (resultadoConsulta) {
-          resposta = nome && !contexto.mensagens.length && resultadoConsulta.texto.startsWith('### ')
+          resposta = nome && !pedidoConsultado?.formatos && !contexto.mensagens.length && resultadoConsulta.texto.startsWith('### ')
             ? `Separei as informações para você, ${nome}.\n\n${resultadoConsulta.texto}`
             : resultadoConsulta.texto;
         }
@@ -674,6 +678,7 @@ export async function POST(request) {
         }
         enviar({ conversa, ...(previa && { previa: { ...previa, edicao: resultadoConsulta.edicao, comprovante } }),
           ...(sugestoes.length && { sugestoes }),
+          ...(resultadoConsulta?.acao && pedidoConsultado?.formatos && { formatos: pedidoConsultado.formatos }),
           ...(previaImportacao && { importacao: { ...previaImportacao, comprovante: comprovanteImportacao(previaImportacao, conversa.id, publicadorId) } }),
           ...(edicaoPrivilegios && { edicaoPrivilegios }),
         });

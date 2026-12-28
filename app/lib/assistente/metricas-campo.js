@@ -66,7 +66,7 @@ function pedidoDeExplicacao(t, anterior, hoje) {
   const explicar = nome || 'todas';
   if (numero) return { acao: 'metricas-campo', modo: 'detalhe', numero: Number(numero), inicio: inicioDaCobertura(hoje), fim: hoje, explicar };
   if (anterior?.acao === 'metricas-campo' && (anterior.modo !== 'evolucao' ||
-    (anterior.grupos?.length === 1 && anterior.periodos?.length === 1))) return { ...anterior, explicar };
+    (anterior.grupos?.length === 1 && anterior.periodos?.length === 1))) return { ...anterior, explicar, formatos: undefined };
   if (anterior || /\bterritorios?\b/.test(t)) return { acao: 'metricas-campo', modo: 'legenda', inicio: hoje, fim: hoje, explicar };
   return null;
 }
@@ -233,7 +233,7 @@ function lista(itens, pedido, limites, hoje) {
   const encontrados = itens.filter(incluir).sort((x, y) => Number(x.aberto) - Number(y.aberto)
     || (x.ultima || '').localeCompare(y.ultima || '') || x.numero - y.numero);
   const inicio = (pedido.pagina || 0) * tamanhoPagina;
-  const pagina = encontrados.slice(inicio, inicio + tamanhoPagina);
+  const pagina = pedido.formatos?.length ? encontrados : encontrados.slice(inicio, inicio + tamanhoPagina);
   if (pedido.explicar) return explicarSituacao(pedido, limites, hoje, pagina);
   const indicador = ['faltam', 'concluidos', 'parciais'].includes(pedido.modo) ? periodo(pedido) + ' · ' : '';
   const partes = ['### ' + titulo, indicador + encontrados.length + ' de ' + itens.length + ' ativos. Situação em ' + formatDateBR(hoje) + '.'];
@@ -285,7 +285,7 @@ function territoriosDoGrupo(itens, grupo, pedido, hoje, limites) {
   const total = itens.reduce((soma, i) => soma + i.total, 0);
   const filtrados = itens.filter(i => pedido.filtro === 'faltam' ? !i.total : pedido.filtro === 'abertos' ? i.aberto : true);
   const inicio = (pedido.pagina || 0) * tamanhoPagina;
-  const pagina = filtrados.slice(inicio, inicio + tamanhoPagina);
+  const pagina = pedido.formatos?.length ? filtrados : filtrados.slice(inicio, inicio + tamanhoPagina);
   if (pedido.explicar) return explicarSituacao(pedido, limites, hoje, pagina, grupo);
   const mais = inicio + pagina.length < filtrados.length;
   const partes = ['### Territórios do grupo ' + grupo.nome.replace(/^grupo\s+/i, ''),

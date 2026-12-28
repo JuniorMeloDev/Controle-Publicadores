@@ -7,7 +7,8 @@ import { generateFieldSchedule } from '../field-planner.js';
 import { readFieldService } from '../field-service-server.js';
 import { extrairPeriodoMensal } from './planejamento.js';
 import { chaveDaRegraDeCampo, lerRegrasSetoriais, limitesDePrioridade, setoresComRegras } from './regras-setoriais.js';
-import { consultaNaoPermitida, podeConsultar } from './politica.js';
+import { consultaNaoPermitida, podeConsultar, ultimaConsulta } from './politica.js';
+import { formatosRelatorio, removerFormato } from './formato-relatorio.js';
 import { consultarMetricas, inicioDaCobertura, pedidoDeMetricas, situacaoDoTerritorio } from './metricas-campo.js';
 
 const setor = setoresComRegras.find(item => item.id === 'servico_campo');
@@ -74,6 +75,29 @@ function pedidoDeHistorico(texto, anterior = null) {
 export function pedidoDeCampo(pergunta, hoje, mensagens = []) {
   const texto = normalizar(pergunta);
   if (mudancaDeCampo.test(texto) || /\bprevisao do tempo\b/.test(texto)) return null;
+  const formatos = formatosRelatorio(texto);
+  if (formatos.length && !/\b(?:importe|importar|anexo|anexado|extrair|ler|leia|converter|analise o arquivo)\b/.test(texto)) {
+    const anterior = ultimaConsulta(mensagens.at(-1));
+    const consulta = removerFormato(texto);
+    const repetir = !consulta || /^(?:(?:disso|isso|tudo|desses dados|com esses dados|da resposta|anterior|acima|completo|da tabela|dos dados|da consulta|do resultado|de campo) ?)+$/.test(consulta);
+    if (repetir && ['agenda-campo', 'historico-campo', 'metricas-campo'].includes(anterior?.acao)) {
+      return { ...anterior, pagina: 0, formatos };
+    }
+    if (/^(?:d[eo] )?(?:servico de )?campo$/.test(consulta)) {
+      return { ...pedidoDeMetricas('cobertura dos territorios', hoje, []), formatos };
+    }
+    if (/\b(?:territorios?|cobertura|alertas? de campo|agenda de campo|servico de campo|relatorio .*grupo)\b/.test(texto) ||
+      (anterior?.acao === 'metricas-campo' && /\b(?:grupo|conclusao|trabalhados|pendentes)\b/.test(consulta))) {
+      const perguntaRelatorio = /^(?:do |dos |por )?grupos?\b/.test(consulta) ? 'territorios ' + consulta : consulta;
+      const pedido = pedidoDeMetricas(perguntaRelatorio, hoje, mensagens) || pedidoDeHistorico(perguntaRelatorio);
+      if (pedido) return { ...pedido, formatos };
+      if (/\bagenda de campo\b/.test(consulta)) return { acao: 'agenda-campo', ...periodoDoPedido(consulta, hoje), formatos };
+      if (/\bterritorios?\b/.test(consulta)) {
+        const geral = pedidoDeMetricas('relatorio de ' + consulta, hoje, mensagens);
+        if (geral) return { ...geral, formatos };
+      }
+    }
+  }
   const metricas = pedidoDeMetricas(texto, hoje, mensagens);
   if (metricas) return metricas;
   const consultaHistorico = pedidoDeHistorico(texto);

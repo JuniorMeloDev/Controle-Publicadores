@@ -1961,7 +1961,7 @@ test('o chat mostra cobertura e filtra os territórios no mesmo período sem pro
       body: JSON.stringify({ conversaId: id, mensagem }) }));
     const eventos = (await post.text()).trim().split('\n').map(JSON.parse);
     assert.equal(eventos.at(-1).previa, undefined);
-    return { texto: eventos[0].trecho, sugestoes: eventos.at(-1).sugestoes };
+    return { texto: eventos[0].trecho, sugestoes: eventos.at(-1).sugestoes, formatos: eventos.at(-1).formatos };
   }
   const cobertura = await enviar('Como está a cobertura dos territórios no mês passado?');
   assert.match(cobertura.texto, /0%/);
@@ -1978,7 +1978,11 @@ test('o chat mostra cobertura e filtra os territórios no mesmo período sem pro
   assert.match((await enviar('Ver alertas de campo')).texto, /Sem histórico e sem entrega aberta \| 1 · 3/);
   const opala = await enviar('me fale dos territorios do grupo opala?');
   assert.ok(opala.sugestoes.includes('O que significa a situação atual?'));
+  const relatorio = await enviar('Gere esse relatório em PDF e XLSX');
+  assert.deepEqual(relatorio.formatos, ['pdf', 'xlsx']);
+  assert.match(relatorio.texto, /grupo Opala/);
   const explicacao = await enviar('o que significa a situação atual como "Atenção"?');
+  assert.equal(explicacao.formatos, undefined);
   assert.match(explicacao.texto, /31 a 60 dias/);
   assert.match(explicacao.texto, /Território 11.*38 dias/);
 });

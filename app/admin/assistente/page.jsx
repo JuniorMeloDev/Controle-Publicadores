@@ -13,6 +13,7 @@ import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { ajudaAnexos, formatosAnexo, validarAnexos } from '@/app/lib/assistente/anexos';
 import { textoParaCopiar } from '@/app/lib/assistente/markdownParser';
 import MensagemFormatada from './MensagemFormatada';
+import ExportarRelatorio from './ExportarRelatorio';
 import RevisarPrivilegios from './RevisarPrivilegios';
 import RevisarVidaMinisterio from './RevisarVidaMinisterio';
 import RevisarImportacao from './RevisarImportacao';
@@ -257,14 +258,14 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
       setArquivos([]);
       const response = await consultar(api, { ...opcoes, method: 'POST', signal });
       let resposta = '';
-      const { conversa, pergunta: perguntaRecebida, substituicao, sugestoes, previa: novaPrevia, importacao: novaImportacao, edicaoPrivilegios: novaEdicao } = await lerResposta(response, trecho => {
+      const { conversa, pergunta: perguntaRecebida, substituicao, sugestoes, formatos, previa: novaPrevia, importacao: novaImportacao, edicaoPrivilegios: novaEdicao } = await lerResposta(response, trecho => {
         resposta += trecho;
         if (!signal.aborted) setPendente({ pergunta, resposta, anexos });
       });
       if (signal.aborted) return;
       setAtiva(conversa.id);
       setHistorico(lista => [conversa, ...lista.filter(item => item.id !== conversa.id)]);
-      setMensagens(lista => [...lista, { role: 'user', content: perguntaRecebida || pergunta, anexos, anexosReutilizaveis: anexos.length > 0 }, { role: 'assistant', content: resposta, substituicao, sugestoes, mensagemId: conversa.mensagemId }]);
+      setMensagens(lista => [...lista, { role: 'user', content: perguntaRecebida || pergunta, anexos, anexosReutilizaveis: anexos.length > 0 }, { role: 'assistant', content: resposta, substituicao, sugestoes, formatos, mensagemId: conversa.mensagemId }]);
       if (anexos.length) setUsarAnexos(true);
       if (novaPrevia) setPrevia(novaPrevia);
       if (novaImportacao) setImportacao(novaImportacao);
@@ -613,7 +614,7 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
   );
 }
 
-function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…', substituicao, ocupado, confirmarSubstituicao, editar, comRascunho, mensagemId, util, avaliar, detalhar }) {
+function Mensagem({ role, content, formatos, anexos = [], status = 'Gerando resposta…', substituicao, ocupado, confirmarSubstituicao, editar, comRascunho, mensagemId, util, avaliar, detalhar }) {
   const [copia, setCopia] = useState('');
   async function copiar() {
     try {
@@ -645,6 +646,7 @@ function Mensagem({ role, content, anexos = [], status = 'Gerando resposta…', 
       <div className="min-w-0 flex-1 break-words pt-1.5">
         <span className="sr-only">Assistente: </span>
         {content ? <MensagemFormatada conteudo={content} /> : <p role="status" className="text-gray-600">{status}</p>}
+        {editar && content && <ExportarRelatorio conteudo={content} formatos={formatos} />}
         {editar && content && <div className="mt-2 flex items-center gap-1 text-xs text-gray-600">
           <button type="button" className="mr-2 flex items-center gap-1.5 py-1 hover:text-purple-700"
             onClick={copiar} onBlur={() => setCopia('')}><Copy className="size-3.5" /><span aria-live="polite">{copia || 'Copiar resposta'}</span></button>

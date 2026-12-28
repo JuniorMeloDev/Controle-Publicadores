@@ -1,4 +1,6 @@
-export const EMAIL_SENDER_NAME = 'Praia dos Corais | Controle de Publicadores';
+import { marca } from './marca-congregacao.js';
+
+export const EMAIL_SENDER_NAME = marca.nome + ' | ' + marca.sistema;
 export const emailSender = address => ({ name: EMAIL_SENDER_NAME, address });
 export const escapeEmailHtml = value => String(value ?? '').replace(/[&<>"']/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
@@ -13,10 +15,10 @@ export function buildEmailHtml({ subject, preheader, label, title, content, foot
   <div style="display:none;max-height:0;overflow:hidden;mso-hide:all;">${escapeEmailHtml(preheader)}</div>
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#f4f3f8;"><tr><td align="center" style="padding:32px 12px;">
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:${safeWidth}px;background-color:#ffffff;border:1px solid #e4e4e7;border-radius:16px;overflow:hidden;">
-      <tr><td style="padding:28px 24px;background-color:#302043;border-radius:16px 16px 0 0;">
-        <img src="cid:congregacao-logo" alt="Congregação Praia dos Corais" width="88" height="88" style="display:block;width:88px;height:88px;margin:0 0 18px;border:0;" />
-        <p style="margin:0 0 8px;font-size:12px;font-weight:bold;letter-spacing:2px;color:#d8b4fe;">PRAIA DOS CORAIS</p>
-        <p style="margin:0;font-size:20px;font-weight:bold;color:#ffffff;">Controle de Publicadores</p>
+      <tr><td style="padding:28px 24px;background-color:${marca.fundo};border-radius:16px 16px 0 0;">
+        <img src="cid:congregacao-logo" alt="Congregação ${marca.nome}" width="88" height="88" style="display:block;width:88px;height:88px;margin:0 0 18px;border:0;" />
+        <p style="margin:0 0 8px;font-size:12px;font-weight:bold;letter-spacing:2px;color:${marca.destaque};">${marca.nome.toUpperCase()}</p>
+        <p style="margin:0;font-size:20px;font-weight:bold;color:#ffffff;">${marca.sistema}</p>
       </td></tr>
       <tr><td style="padding:28px 24px;">
         <p style="margin:0 0 12px;font-size:12px;font-weight:bold;letter-spacing:1px;color:#7e22ce;">${escapeEmailHtml(label)}</p>
