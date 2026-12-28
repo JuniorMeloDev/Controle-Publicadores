@@ -9,8 +9,30 @@ import { dadosRelatorio, pdfDoRelatorio, planilhaDoRelatorio } from '../app/lib/
 import { pedidoDeCampo, executarPedidoDeCampo } from '../app/lib/assistente/campo.js';
 import { codificarResposta } from '../app/lib/assistente/politica.js';
 import { buildAllPermissions } from '../app/lib/access-control.js';
+import { pedidoDeAssistencia, relatorioDeAssistencia } from '../app/lib/assistente/assistencia.js';
+import { graficoAssistencia } from '../app/lib/assistente/grafico-assistencia.js';
 
 const hoje = '2026-12-26';
+
+test('assistência produz barras proporcionais às médias, PDF com gráfico e Excel numérico', async () => {
+  const plano = pedidoDeAssistencia('Gráfico de assistência dos últimos 2 meses', hoje);
+  const rows = ['11-04', '11-11', '12-02'].map(dia => ({
+    data: '2026-' + dia, tipo: 'Meio de Semana', presencial: 10, zoom: 3, visitantes: 2,
+  }));
+  const dados = dadosRelatorio(await relatorioDeAssistencia({ query: async () => ({ rows }) }, plano, hoje));
+  const tabela = dados.partes.find(p => p.colunas);
+  const grafico = graficoAssistencia(tabela.colunas, tabela.linhas);
+  assert.equal(grafico.maximo, 15);
+  assert.deepEqual(grafico.dados.map(d => d.valores), [[10, 3, 2], [10, 3, 2]]);
+  const { content } = await getEmailLogoAttachment();
+  const doc = pdfDoRelatorio(jsPDF, dados, content);
+  assert.match(doc.internal.pages.slice(1).flat().join(' '), /pessoas por reuni/);
+  const pdf = await PDFDocument.load(doc.output('arraybuffer'));
+  assert.equal(pdf.getTitle(), 'Assistência das reuniões');
+  const livro = planilhaDoRelatorio(ExcelJS, dados, content);
+  assert.equal(livro.getWorksheet('Dados').getCell('G5').value, 15);
+  assert.equal(livro.getWorksheet('Dados').getCell('F5').value, 30);
+});
 const pergunta = 'Gere um relatório em PDF e Excel dos territórios do grupo Opala em outubro de 2026';
 const conteudo = '### Territórios do grupo Opala\n\n01/10/2026 a 31/10/2026 · **75%** de cobertura\n\n' +
   '| Território | Última conclusão | Cobertura | Situação atual |\n| --- | --- | --- | --- |\n' +

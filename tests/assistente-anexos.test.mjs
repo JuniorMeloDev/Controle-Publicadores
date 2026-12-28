@@ -10,6 +10,8 @@ import { pedidoDeImportacao } from '../app/lib/assistente/importacao-privilegios
 import { pedidoDeDadosDoPublicador, pedidoParaEditarPrivilegios } from '../app/lib/assistente/planejamento.js';
 import { interpretarRegrasSetoriais } from '../app/lib/assistente/regras-setoriais.js';
 import { pedidoDeCampo } from '../app/lib/assistente/campo.js';
+import { pedidoDeAssistencia } from '../app/lib/assistente/assistencia.js';
+import { pedirEsclarecimento, retomarEsclarecimento } from '../app/lib/assistente/esclarecimentos.js';
 import { exibirOfertaDeSubstituicao, ofertaDeSubstituicao, pedidoDeSubstituicaoEmConversa, podeConsultar, ultimaConsulta } from '../app/lib/assistente/politica.js';
 import { interpretarRegraDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
 
@@ -83,6 +85,8 @@ test('envia arquivos sem texto e reutiliza os mesmos anexos em uma pergunta post
     pedidoParaEditarPrivilegios,
     pedidoDeDadosDoPublicador,
     pedidoDeCampo,
+    pedidoDeAssistencia,
+    pedirEsclarecimento, retomarEsclarecimento,
     confirmacaoRegraPendente: () => null,
     pedidoDeSubstituicaoEmConversa,
     interpretarRegraDeSubstituicao,

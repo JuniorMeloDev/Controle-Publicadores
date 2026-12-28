@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { loadModule, loadRoute } from './helpers/load-source.mjs';
+import { retomarEsclarecimento } from '../app/lib/assistente/esclarecimentos.js';
 import { interpretarRegraDeSubstituicao, ordenarCandidatosDeSubstituicao, periodoRecenteDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
 import { conversarSobreRegra } from '../app/lib/assistente/conversa-de-regras.js';
 import { interpretarRegrasSetoriais } from '../app/lib/assistente/regras-setoriais.js';
@@ -94,6 +95,7 @@ test('o chat encaminha uma lista restrita de leitores escrita em linguagem natur
     getUserAccess: async () => ({ permissions: permissoes }),
     lerContexto: async () => ({ versao: 1, mensagens }),
     pedidoDeDadosDoPublicador: planejamento.pedidoDeDadosDoPublicador,
+    retomarEsclarecimento,
     prepararSugestoesRegrasVidaMinisterio: consultas({}, 'prepararSugestoes'),
     salvarInteracao: async (_db, _usuario, _id, _versao, pergunta, content) => {
       mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content });

@@ -15,6 +15,8 @@ export function acaoParaSubstituirRecusa(origem) {
 export function podeConsultar(permissoes, acao) {
   if (!isAllowed(permissoes, 'assistente')) return false;
   if (acao === 'conversar-regra') return true;
+  if (acao === 'assistencia') return isAllowed(permissoes, 'relatorios');
+  if (acao === 'assistencia-grupos') return podeConsultar(permissoes, 'assistencia') && podeConsultar(permissoes, 'grupos-publicadores');
   if (Array.isArray(acao)) {
     return acao.length > 0 && acao.every(item => typeof item === 'string' && podeConsultar(permissoes, item));
   }

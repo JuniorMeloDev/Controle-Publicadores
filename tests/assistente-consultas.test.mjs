@@ -5,6 +5,8 @@ import { randomUUID } from 'node:crypto';
 import vm from 'node:vm';
 import { loadModule, loadRoute as carregarRota } from './helpers/load-source.mjs';
 import { pedidoDeCampo, executarPedidoDeCampo, comprovanteDeCampo } from '../app/lib/assistente/campo.js';
+import { pedidoDeAssistencia, relatorioDeAssistencia } from '../app/lib/assistente/assistencia.js';
+import { esclarecimentoDireto, pedirEsclarecimento, retomarEsclarecimento } from '../app/lib/assistente/esclarecimentos.js';
 import { interpretarRegraDeSubstituicao, ordenarCandidatosDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
 import * as interpretacoes from '../app/lib/assistente/interpretacoes.js';
 import { validarDetalhesAvaliacao } from '../app/lib/assistente/avaliacoes.js';
@@ -50,6 +52,8 @@ const loadRoute = (arquivo, dependencias) => carregarRota(arquivo, {
   responsavelDasRegrasDoAssistente: async () => 13,
   bloquearRegrasDoResponsavel: regras.bloquearRegrasDoResponsavel,
   pedidoDeCampo,
+  pedidoDeAssistencia,
+  esclarecimentoDireto, pedirEsclarecimento, retomarEsclarecimento,
   executarPedidoDeCampo,
   comprovanteDeCampo,
   criarComprovanteVidaMinisterio,
@@ -59,6 +63,305 @@ const loadRoute = (arquivo, dependencias) => carregarRota(arquivo, {
 const hoje = '2030-01-07';
 const permissoes = controle.buildAllPermissions();
 const basico = controle.normalizePermissions({ pages: { assistente: true } });
+
+test('relatório de assistência no chat sem IA, protegido no histórico e com exportações', async () => {
+  let salva;
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {
+      async query(sql, params) {
+        assert.match(sql, /NOT COALESCE\(r.cancelada/);
+        assert.deepEqual([...params], ['2029-08-01', hoje, hoje, null, null]);
+        return { rows: [
+          { data: '2029-12-01', tipo: 'Fim de Semana', presencial: 8, zoom: 1, visitantes: 1 },
+          { data: '2029-12-05', tipo: 'Meio de Semana', presencial: 9, zoom: 1 },
+          { data: '2030-01-02', tipo: 'Meio de Semana', presencial: 8, zoom: 1, visitantes: 3, visitantes_presencial: 1, visitantes_zoom: 2 },
+          { data: '2030-01-06', tipo: 'Fim de Semana', presencial: 0, zoom: 0 },
+        ] };
+      }
+    },
+    Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao,
+    todayInBrazil: () => hoje,
+    getUserIdFromRequest: () => 13, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ mensagens: [] }),
+    executarConsultaAssistente: consultas(),
+    salvarInteracao: async (_db, _autor, _id, _versao, _pergunta, resposta) => {
+      salva = { role: 'assistant', content: resposta };
+      return { id: 'teste' };
+    },
+  });
+  const post = await rota.POST(new Request('https://teste.example/api/admin/assistente', { method: 'POST',
+    body: JSON.stringify({ mensagem: 'gere um relatorio da assistencia das reuniões' }) }));
+  const eventos = (await post.text()).trim().split('\n').map(JSON.parse);
+  const resposta = eventos[0].trecho;
+  assert.match(resposta, /10,7 pessoas por reunião/);
+  assert.match(resposta, /32 presenças acumuladas/);
+  assert.match(resposta, /\+20%/);
+  assert.match(resposta, /Meio de Semana \| 2 \| 17 \| 2 \| 3 \| 22 \| 11/);
+  assert.match(resposta, /sem presenças lançadas/);
+  assert.deepEqual(eventos.at(-1).formatos, ['pdf', 'xlsx']);
+  assert.equal(politica.textoDaResposta(salva.content, permissoes), resposta);
+  assert.doesNotMatch(politica.textoDaResposta(salva.content, basico), /10,7/);
+  assert.doesNotMatch(politica.textoDaResposta(salva.content, permissoes, true), /10,7/);
+  const detalhe = pedidoDeAssistencia('Mostre por reunião', hoje, [salva]);
+  assert.equal(detalhe.detalhe, true);
+  assert.equal(detalhe.inicio, '2029-08-01');
+  assert.equal((await consultas()({}, basico, detalhe, hoje)).texto, politica.consultaNaoPermitida);
+});
+
+function contextoAssistencia(pedido) {
+  return [{ role: 'assistant', content: politica.codificarResposta('Resultado', pedido.acao, null, null, pedido) }];
+}
+
+test('frequência dos anciãos preserva o período, exige os dois acessos e aceita trocar o grupo', async () => {
+  const geral = pedidoDeAssistencia('Assistência de todos os publicadores de 2026', hoje);
+  const pedido = pedidoDeAssistencia('e a presença dos anciãos?', hoje, contextoAssistencia(geral));
+  assert.equal(pedido.acao, 'assistencia-grupos');
+  assert.deepEqual(pedido.tipos, ['anciao']);
+  assert.equal(pedido.pessoa, undefined);
+  const consultar = consultas();
+  const parcial = controle.normalizePermissions({ pages: { assistente: true, relatorios: true } });
+  assert.equal((await consultar({}, parcial, pedido, hoje)).texto, politica.consultaNaoPermitida);
+  const resposta = await consultar({ query: async (sql, params) => {
+    assert.match(sql, /p.privilegios::text\[\] && \$7/);
+    assert.deepEqual(params, ['2026-01-01', '2026-12-31', hoje, null, null, null, ['anciao'], []]);
+    return { rows: [{ nome_completo: 'Fictício Exemplo', previstas: 2, reunioes: 2, presencial: 1, zoom: 1 }] };
+  } }, permissoes, pedido, hoje);
+  assert.match(resposta.texto, /anciãos/);
+  assert.match(resposta.texto, /Fictício Exemplo.*100%/);
+  const historico = contextoAssistencia(pedido);
+  assert.equal(politica.podeCompartilharResposta(historico[0].content, parcial), false);
+  assert.deepEqual(pedidoDeAssistencia('E os servos ministeriais?', hoje, historico).tipos, ['servo_ministerial']);
+  assert.deepEqual(pedidoDeAssistencia('E em março?', hoje, historico).tipos, ['anciao']);
+  assert.equal(pedidoDeAssistencia('De todos os publicadores', hoje, historico).tipos, undefined);
+});
+
+test('chat salva uma pergunta quando a resposta vem vazia ou inválida e aceita a escolha curta sem repetir o período', async () => {
+  const id = '00000000-0000-4000-8000-000000000008';
+  const mensagens = [];
+  const respostas = ['{"acao":"responder"}', '{"acao":"desconhecida"}', '{"acao":"responder"}\nPode reformular sua pergunta?'];
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {}, Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao,
+    getUserIdFromRequest: () => 7, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ mensagens }),
+    provedoresConfigurados: () => ['simulado'],
+    criarStreamTextoProvedor: () => texto(respostas.shift()),
+    executarConsultaAssistente: async (_db, _permissoes, plano) => {
+      if (plano.acao === 'confirmacoes') {
+        assert.equal(plano.inicio, '2030-01-14');
+        assert.equal(plano.fim, '2030-01-20');
+        return { acao: plano.acao, texto: 'Confirmações do período escolhido' };
+      }
+      assert.equal(plano.acao, 'assistencia');
+      assert.equal(plano.inicio, '2026-01-01');
+      assert.equal(plano.fim, '2026-12-31');
+      return { acao: plano.acao, texto: 'Resultado do período solicitado' };
+    },
+    salvarInteracao: async (_db, _autor, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+  });
+  async function enviar(mensagem) {
+    const post = await rota.POST(new Request('https://teste.example/', { method: 'POST',
+      body: JSON.stringify({ conversaId: id, mensagem }) }));
+    return (await post.text()).trim().split('\n').map(JSON.parse);
+  }
+  const primeira = await enviar('Preciso de um resumo de 2026');
+  assert.match(primeira[0].trecho, /\?/);
+  assert.equal(mensagens.at(-1).content, primeira[0].trecho);
+  assert.ok(primeira.at(-1).sugestoes.includes('Assistência das reuniões'));
+  const segunda = await enviar('Assistência das reuniões');
+  assert.equal(segunda[0].trecho, 'Resultado do período solicitado');
+  assert.equal(mensagens.at(-2).content, 'Assistência das reuniões');
+  const terceira = await enviar('Quero verificar a escala');
+  assert.match(terceira[0].trecho, /designações.*confirmações/);
+  assert.ok(terceira.at(-1).sugestoes.includes('Confirmações'));
+  const quarta = await enviar('Confirmações');
+  assert.match(quarta[0].trecho, /qual período.*confirmações/);
+  assert.ok(quarta.at(-1).sugestoes.includes('Próxima semana'));
+  const quinta = await enviar('Próxima semana');
+  assert.equal(quinta[0].trecho, 'Confirmações do período escolhido');
+  const sexta = await enviar('Quero preparar uma mensagem');
+  assert.match(sexta[0].trecho, /Para quem é o texto/);
+  assert.doesNotMatch(sexta[0].trecho, /reformular/);
+  assert.equal(respostas.length, 0);
+  for (const [frase, trecho] of [['Sobre o serviço de campo', /cobertura/], ['Uma regra', /área/],
+    ['Sobre o cadastro', /função/], ['Faça uma mensagem', /texto/]]) {
+    assert.match(pedirEsclarecimento(frase, []).texto, trecho);
+  }
+});
+
+test('comparação anual substitui o filtro individual e inclui empates e publicadores sem presença', async () => {
+  const data = '2026-12-28';
+  const individual = pedidoDeAssistencia('Assistência de Fictício Exemplo em agosto', data);
+  const pergunta = 'gere um relatorio do ano todo de 2026. quem faltou mais a reunião e quem esteve mais presente';
+  const plano = pedidoDeAssistencia(pergunta, data, contextoAssistencia({ ...individual, datas: 'faltas' }));
+  assert.equal(plano.comparacao, 'faltas');
+  assert.equal(plano.inicio, '2026-01-01');
+  assert.equal(plano.fim, data);
+  assert.equal(plano.pessoa, undefined);
+  assert.equal(plano.pedirNome, undefined);
+  const db = { query: async (sql, params) => {
+    assert.match(sql, /NOT COALESCE\(r.cancelada/);
+    assert.match(sql, /GROUP BY a.publicador_id, a.reuniao_id/);
+    assert.match(sql, /LEFT JOIN presencas/);
+    assert.match(sql, /NOT IN \('inativos', 'removidos'\)/);
+    assert.deepEqual([...params], ['2026-01-01', data, data, null, null, null, null, []]);
+    return { rows: [
+      { nome_completo: 'Fictício Um', reunioes: 8, previstas: 9, presencial: 6, zoom: 2 },
+      { nome_completo: 'Fictício Dois', reunioes: 8, previstas: 9, presencial: 0, zoom: 0 },
+      { nome_completo: 'Fictício Três', reunioes: 8, previstas: 9, presencial: 8, zoom: 0 },
+    ] };
+  } };
+  const consultar = consultas();
+  assert.equal((await consultar({}, basico, plano, data)).texto, politica.consultaNaoPermitida);
+  const { texto } = await consultar(db, permissoes, plano, data);
+  assert.match(texto, /Mais faltas \(8\).*Fictício Dois/);
+  assert.match(texto, /Mais presenças \(8\).*Fictício Três, Fictício Um/);
+  assert.match(texto, /Fictício Dois \| 0 \| 0 \| 0 \| 8 \| 0%/);
+  assert.doesNotMatch(texto, /Fictício Exemplo/);
+  const historico = contextoAssistencia(plano);
+  const inverter = pedidoDeAssistencia('Quem teve mais presenças?', data, historico);
+  assert.equal(inverter.comparacao, 'presencas');
+  assert.equal(inverter.inicio, plano.inicio);
+  const semDados = await consultar({ query: async () => ({ rows: [{ reunioes: 0 }] }) }, permissoes, plano, data);
+  assert.match(semDados.texto, /Não há reuniões/);
+});
+
+test('todos os publicadores encerra a busca por nome e mantém o período mesmo em conversas antigas', () => {
+  const anterior = { acao: 'assistencia', inicio: '2026-01-01', fim: '2026-12-28', pedirNome: true, pessoa: 'ficticio' };
+  const contexto = contextoAssistencia(anterior);
+  for (const texto of ['quero de todos os publicadores', 'de todos', 'todos os publicadores']) {
+    const plano = pedidoDeAssistencia(texto, hoje, contexto);
+    assert.equal(plano.inicio, anterior.inicio);
+    assert.equal(plano.fim, anterior.fim);
+    assert.equal(plano.pessoa, undefined);
+    assert.equal(plano.pedirNome, undefined);
+    assert.ok(plano.comparacao);
+  }
+  assert.equal(pedidoDeAssistencia('quero de todos os publicadores', hoje), null);
+  assert.equal(pedidoDeAssistencia('Quem teve mais partes nas reuniões?', hoje), null);
+});
+
+test('pergunta individual mantém os filtros e conta só a modalidade do publicador identificado', async () => {
+  const anterior = pedidoDeAssistencia('Assistência das reuniões de fim de semana em outubro de 2029', hoje);
+  const pergunta = 'nesse periodo, quantas vezes ficticio exemplo esteve presente nas reuniões?';
+  const plano = pedidoDeAssistencia(pergunta, hoje, contextoAssistencia(anterior));
+  assert.equal(plano.pessoa, 'ficticio exemplo');
+  assert.equal(plano.inicio, '2029-10-01');
+  assert.equal(plano.fim, '2029-10-31');
+  assert.equal(plano.tipo, 'Fim de Semana');
+  const db = { async query(sql, params) {
+    if (sql.includes('WITH nomes')) {
+      assert.equal(params[1], 'ficticio exemplo');
+      return { rows: [{ id: 711, nome_chamado: 'Fictício Exemplo' }] };
+    }
+    assert.match(sql, /a.publicador_id = \$5/);
+    assert.deepEqual([...params], ['2029-10-01', '2029-10-31', hoje, 'Fim de Semana', 711]);
+    return { rows: ['Presencial', 'Zoom', null, null].map((modalidade, i) => ({
+      data: '2029-10-' + ['06', '13', '20', '27'][i], modalidade, tipo: 'Fim de Semana',
+      presencial: i === 3 ? 0 : 50, zoom: i === 3 ? 0 : 20, visitantes: 3,
+    })) };
+  } };
+  const consultar = consultas();
+  const resultado = await consultar(db, permissoes, plano, hoje);
+  assert.match(resultado.texto, /Fictício Exemplo.*2 de 3 reuniões.*66,7%/);
+  assert.match(resultado.texto, /Presencial: \*\*1\*\*.*Zoom: \*\*1\*\*/);
+  assert.doesNotMatch(resultado.texto, /presenças acumuladas|pessoas por reunião|visitantes/i);
+  const historico = contextoAssistencia(plano);
+  const detalhe = pedidoDeAssistencia('Mostre por reunião', hoje, historico);
+  assert.equal(detalhe.pessoa, plano.pessoa);
+  assert.match((await consultar(db, permissoes, detalhe, hoje)).texto, /20\/10\/2029 \| Fim de Semana \| Sem registro/);
+  assert.equal(pedidoDeAssistencia('E em novembro?', hoje, historico).inicio, '2029-11-01');
+  assert.equal(pedidoDeAssistencia('E em novembro?', hoje, historico).pessoa, plano.pessoa);
+  assert.equal(pedidoDeAssistencia('E a limpeza?', hoje, historico), null);
+  assert.equal((await consultar({}, basico, plano, hoje)).texto, politica.consultaNaoPermitida);
+  const pendente = pedidoDeAssistencia(pergunta, hoje);
+  assert.equal(pendente.semPeriodo, true);
+  const retomada = pedidoDeAssistencia('outubro de 2029', hoje, contextoAssistencia(pendente));
+  assert.equal(retomada.pessoa, plano.pessoa);
+  assert.equal(retomada.inicio, plano.inicio);
+});
+
+test('a data da falta usa a pessoa e o ano do histórico, sem incluir reuniões sem lançamentos', async () => {
+  const anterior = pedidoDeAssistencia('Assistência de Fictício Exemplo em 2028', hoje);
+  const historico = contextoAssistencia(anterior);
+  const plano = pedidoDeAssistencia('qual foi o dia da reunião em agosto que ele faltou?', hoje, historico);
+  assert.equal(plano.inicio, '2028-08-01');
+  assert.equal(plano.fim, '2028-08-31');
+  assert.equal(plano.pessoa, 'ficticio exemplo');
+  assert.equal(plano.datas, 'faltas');
+  const rows = ['Presencial', null, 'Zoom', null].map((modalidade, i) => ({
+    data: '2028-08-' + ['06', '13', '20', '27'][i], tipo: 'Fim de Semana', modalidade,
+    presencial: i === 3 ? 0 : 30, zoom: 0, visitantes: 1,
+  }));
+  const db = { query: async sql => ({ rows: sql.includes('WITH nomes') ? [{ id: 711, nome_chamado: 'Fictício Exemplo' }] : rows }) };
+  const consultar = consultas();
+  const resposta = await consultar(db, permissoes, plano, hoje);
+  assert.match(resposta.texto, /13\/08\/2028 \| domingo \| Fim de Semana \| Sem registro/);
+  assert.doesNotMatch(resposta.texto, /(?:06|20|27)\/08\/2028|Frequência|esteve presente em/);
+  const presencas = pedidoDeAssistencia('Em quais dias esteve presente?', hoje, contextoAssistencia(plano));
+  const positivas = await consultar(db, permissoes, presencas, hoje);
+  assert.match(positivas.texto, /06\/08\/2028.*Presencial/);
+  assert.match(positivas.texto, /20\/08\/2028.*Zoom/);
+  assert.doesNotMatch(positivas.texto, /13\/08\/2028/);
+  rows[0].modalidade = null;
+  const varias = (await consultar(db, permissoes, plano, hoje)).texto;
+  assert.match(varias, /06\/08\/2028.*\n.*13\/08\/2028/);
+  rows[0].modalidade = rows[1].modalidade = 'Zoom';
+  assert.match((await consultar(db, permissoes, plano, hoje)).texto, /todas as reuniões com lançamento/);
+  for (const frase of ['Quando ela faltou?', 'Mostre as datas das faltas', 'Quais foram os dias que faltou?',
+    'Quando Fictício Exemplo não compareceu?', 'E as faltas?']) {
+    const pedido = pedidoDeAssistencia(frase, hoje, historico);
+    assert.equal(pedido.pessoa, plano.pessoa, frase);
+    assert.equal(pedido.datas, 'faltas', frase);
+  }
+});
+
+test('nome ausente ou ambíguo não dispara relatório geral e permite responder com o nome completo', async () => {
+  const consultar = consultas();
+  const plano = pedidoDeAssistencia('Assistência do publicador Fictício em novembro de 2029', hoje);
+  assert.equal(plano.pessoa, 'ficticio');
+  for (const rows of [[], [{ id: 1, nome_completo: 'Fictício Um' }, { id: 2, nome_completo: 'Fictício Dois' }]]) {
+    const resultado = await consultar({ query: async sql => {
+      assert.match(sql, /WITH nomes/);
+      return { rows };
+    } }, permissoes, plano, hoje);
+    assert.equal(resultado.pedirNome, true);
+    assert.match(resultado.texto, rows.length ? /mais de um/ : /Não encontrei/);
+    const resposta = pedidoDeAssistencia('Fictício Dois', hoje, contextoAssistencia({ ...plano, pedirNome: true }));
+    assert.equal(resposta.pessoa, 'ficticio dois');
+    assert.equal(resposta.inicio, plano.inicio);
+  }
+  for (const frase of ['Quantas presenças Fictício Dois teve nas reuniões?', 'Qual a frequência de Fictício Dois?',
+    'Em quantas reuniões o Fictício Dois participou?', 'E o Fictício Dois?']) {
+    assert.equal(pedidoDeAssistencia(frase, hoje, contextoAssistencia(plano)).pessoa, 'ficticio dois', frase);
+  }
+});
+
+test('assistência distingue períodos, tipos, meses não consecutivos e ausência de registros', async () => {
+  const plano = pedidoDeAssistencia('Compare as assitencias de março e maio de 2029', hoje);
+  assert.deepEqual(plano.selecionar, ['2029-03', '2029-05']);
+  const rows = ['03', '04', '05'].map(m => ({ data: '2029-' + m + '-01', tipo: 'Fim de Semana', presencial: 4, zoom: 0 }));
+  const texto = await relatorioDeAssistencia({ query: async () => ({ rows }) }, plano, hoje);
+  assert.match(texto, /8 presenças acumuladas/);
+  assert.doesNotMatch(texto, /04\/2029/);
+  const recentes = pedidoDeAssistencia('Assistência das últimas 2 reuniões', hoje);
+  assert.equal(recentes.limite, 2);
+  const resultado = await relatorioDeAssistencia({ query: async () => ({ rows }) }, recentes, hoje);
+  assert.match(resultado, /8 presenças acumuladas/);
+  assert.match(resultado, /01\/04\/2029/);
+  assert.doesNotMatch(resultado, /01\/03\/2029/);
+  const ano = pedidoDeAssistencia('Gráfico de presenças nas reuniões de fim de semana do ano passado', hoje);
+  assert.equal(ano.tipo, 'Fim de Semana');
+  assert.equal(ano.fim, '2029-12-31');
+  assert.match(await relatorioDeAssistencia({ query: async () => ({ rows: [] }) }, ano, hoje), /Não encontrei/);
+  assert.equal(pedidoDeAssistencia('assistência de 30/02/2029', hoje).erro, true);
+  assert.equal(pedidoDeAssistencia('assistência de 2031', hoje).erro, true);
+  assert.equal(pedidoDeAssistencia('escala de privilégios das reuniões', hoje), null);
+});
 async function* texto(...partes) { yield* partes; }
 async function coletar(fluxo) { const saida = []; for await (const item of fluxo) saida.push(item); return saida; }
 
@@ -101,7 +404,7 @@ test('continua a última consulta por período, pessoa e situação sem interpre
   assert.equal(planejamento.planejarConsultaEmContexto('E amanhã?', hoje, [...historico(consulta), { role: 'assistant', content: 'Outro assunto' }]), null);
 });
 
-test('a semana seguinte começa depois do período exibido para Junior, mesmo ao reabrir a conversa', async () => {
+test('a semana seguinte começa depois do período exibido para Fictício, mesmo ao reabrir a conversa', async () => {
   const id = '00000000-0000-4000-8000-000000000007';
   const mensagens = [];
   const periodos = [];
@@ -110,7 +413,7 @@ test('a semana seguinte começa depois do período exibido para Junior, mesmo ao
     Pool: class {
       async query(sql) {
         assert.match(sql, /WITH nomes AS/);
-        return { rows: [{ id: 1, nome_completo: 'Junior Melo', nome_chamado: 'Junior Melo' }] };
+        return { rows: [{ id: 1, nome_completo: 'Fictício Exemplo', nome_chamado: 'Fictício Exemplo' }] };
       }
     },
     Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
@@ -121,7 +424,7 @@ test('a semana seguinte começa depois do período exibido para Junior, mesmo ao
     provedoresConfigurados: () => ['simulado'],
     criarStreamTextoProvedor: () => {
       assert.equal(mensagens.length, 0);
-      return texto('{"acao":"designacoes","pessoa":"Junior"}');
+      return texto('{"acao":"designacoes","pessoa":"Fictício"}');
     },
     executarConsultaAssistente: consultas({ getActiveAssignments: async (_db, { publisherId, today, until }) => {
       assert.equal(publisherId, 1);
@@ -137,13 +440,13 @@ test('a semana seguinte começa depois do período exibido para Junior, mesmo ao
     const resposta = await rota.POST(new Request('https://teste.example/', { method: 'POST', body: JSON.stringify({ conversaId: id, mensagem }) }));
     return (await resposta.text()).trim().split('\n').map(JSON.parse);
   }
-  const primeira = await enviar('Quais são as próximas designações de junior');
+  const primeira = await enviar('Quais são as próximas designações de fictício');
   assert.match(primeira[0].trecho, /26\/12\/2026 a 08\/01\/2027/);
   assert.equal(primeira.at(-1).sugestoes.at(-1), 'E na semana de 11/01/2027?');
   assert.equal(politica.ultimaConsulta(mensagens.at(-1)).fim, '2027-01-08');
   dataAtual = '2027-02-20';
   const segunda = await enviar('E na próxima semana?');
-  assert.match(segunda[0].trecho, /Junior Melo no período de 11\/01\/2027 a 17\/01\/2027/);
+  assert.match(segunda[0].trecho, /Fictício Exemplo no período de 11\/01\/2027 a 17\/01\/2027/);
   await enviar(segunda.at(-1).sugestoes.at(-1));
   await enviar('E na semana seguinte?');
   await enviar('E na semana anterior?');
@@ -154,9 +457,9 @@ test('a semana seguinte começa depois do período exibido para Junior, mesmo ao
 });
 
 test('conversas antigas recuperam o período visível e uma pergunta independente continua relativa a hoje', () => {
-  const anterior = { acao: 'designacoes', pessoa: 'Junior', categoria: 'vida_ministerio' };
-  for (const resposta of ['### Designações de Junior Melo\n\n**1 designação** · 26/12/2026 a 08/01/2027.',
-    'Não encontrei designações de Junior Melo no período de 26/12/2026 a 08/01/2027.']) {
+  const anterior = { acao: 'designacoes', pessoa: 'Fictício', categoria: 'vida_ministerio' };
+  for (const resposta of ['### Designações de Fictício Exemplo\n\n**1 designação** · 26/12/2026 a 08/01/2027.',
+    'Não encontrei designações de Fictício Exemplo no período de 26/12/2026 a 08/01/2027.']) {
     const mensagens = [{ role: 'assistant', content: politica.codificarResposta(resposta, anterior.acao, undefined, undefined, anterior) }];
     assert.deepEqual(planejamento.planejarConsultaEmContexto('E na proxima semana?', hoje, mensagens),
       { ...anterior, inicio: '2027-01-11', fim: '2027-01-17' });
@@ -409,19 +712,19 @@ test('uma interpretação aprovada reconhece variações sem perder negação, n
   assert.equal(await buscar('Quem não respondeu?'), null);
 });
 
-test('a conversa compara Junior e Carlos, inclui zero e só sugere redistribuição com candidato autorizado', async () => {
+test('a conversa compara Fictício e Carlos, inclui zero e só sugere redistribuição com candidato autorizado', async () => {
   const id = '00000000-0000-4000-8000-000000000010';
   const mensagens = [];
-  const pessoas = ['Junior', 'Carlos'].map((nome_completo, i) => ({ id: i + 1, nome_completo, sexo: 'Masculino', privilegios: [] }));
+  const pessoas = ['Fictício', 'Carlos'].map((nome_completo, i) => ({ id: i + 1, nome_completo, sexo: 'Masculino', privilegios: [] }));
   const partes = ['2030-02-06', '2030-02-13'].map((data_reuniao, i) => ({ id: 'vida-' + (10 + i), data_reuniao,
-    origem: 'vida_ministerio', publicador_id: 1, nome_completo: 'Junior', nome_parte: 'Leitura da Bíblia' }));
+    origem: 'vida_ministerio', publicador_id: 1, nome_completo: 'Fictício', nome_parte: 'Leitura da Bíblia' }));
   let excluido = true;
   let exclusiva = false;
   let permissao = permissoes;
   const rota = loadRoute('../../app/api/admin/assistente/route.js', {
     Pool: class {
       async query(sql, params) {
-        if (sql.includes('WITH nomes AS')) return { rows: pessoas.filter(p => p.nome_completo.toLowerCase() === params[1]) };
+        if (sql.includes('WITH nomes AS')) return { rows: pessoas.filter(p => p.nome_completo.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase() === params[1]) };
         if (sql.includes('FROM reunioes_registro r')) return { rows: [{ id: 8, tipo: 'Meio de Semana', data: '2030-02-06',
           dados_json: { treasures: [{ title: 'Leitura da Bíblia' }] } }] };
         if (sql.includes('FROM publicadores p')) return { rows: pessoas };
@@ -452,13 +755,13 @@ test('a conversa compara Junior e Carlos, inclui zero e só sugere redistribuiç
     const eventos = (await resposta.text()).trim().split('\n').map(JSON.parse);
     return { resposta: eventos[0].trecho, sugestoes: eventos.at(-1).sugestoes };
   }
-  await enviar('Quais são as próximas designações do Junior?');
+  await enviar('Quais são as próximas designações do Fictício?');
   assert.match((await enviar('E no próximo mês?')).resposta, /01\/02\/2030 a 28\/02\/2030/);
   const carlos = await enviar('E as do Carlos?');
   assert.match(carlos.resposta, /Carlos.*01\/02\/2030/);
   assert.ok(carlos.sugestoes.includes('Compare os dois'));
   const juntos = await enviar('Compare os dois');
-  assert.match(juntos.resposta, /Junior \| 2 \| 2/);
+  assert.match(juntos.resposta, /Fictício \| 2 \| 2/);
   assert.match(juntos.resposta, /Carlos \| 0 \| 0/);
   assert.match((await enviar('Qual deles teve menos partes?')).resposta, /Carlos\*\* tem 2 designações a menos/);
   assert.match((await enviar('Sugira uma redistribuição')).resposta, /Não encontrei uma troca/);
@@ -466,7 +769,7 @@ test('a conversa compara Junior e Carlos, inclui zero e só sugere redistribuiç
   exclusiva = true;
   assert.match((await enviar('Sugira uma redistribuição')).resposta, /Não encontrei uma troca/);
   exclusiva = false;
-  assert.match((await enviar('Sugira uma redistribuição')).resposta, /Carlos pode assumir.*Junior.*Nenhuma troca foi salva/);
+  assert.match((await enviar('Sugira uma redistribuição')).resposta, /Carlos pode assumir.*Fictício.*Nenhuma troca foi salva/);
   assert.match((await enviar('E no próximo mês?')).resposta, /01\/03\/2030 a 31\/03\/2030/);
   permissao = basico;
   assert.equal((await enviar('Compare os dois')).resposta, politica.consultaNaoPermitida);
@@ -538,7 +841,7 @@ test('a cópia usa o endereço da escala sem sintaxe Markdown e ignora links nã
 });
 
 test('a conferência usa a consulta original, exige permissão e nunca conclui a revisão', async () => {
-  const plano = { acao: 'designacoes', inicio: '2026-12-28', fim: '2027-01-03', pessoa: 'Junior' };
+  const plano = { acao: 'designacoes', inicio: '2026-12-28', fim: '2027-01-03', pessoa: 'Fictício' };
   let original = politica.codificarResposta('resultado', plano.acao, undefined, undefined, plano);
   let acesso = basico;
   let revisoes = 0;
@@ -562,7 +865,7 @@ test('a conferência usa a consulta original, exige permissão e nunca conclui a
   acesso = permissoes;
   assert.equal((await conferir()).body.texto, 'Resultado atual');
   for (const invalida of [null, 'Resposta livre', politica.codificarResposta('privado', 'designacoes', undefined, undefined,
-    { acao: 'designacoes', pessoa: 'Junior' })]) {
+    { acao: 'designacoes', pessoa: 'Fictício' })]) {
     original = invalida;
     assert.equal((await conferir()).status, 409);
   }
@@ -617,6 +920,7 @@ function consultas(dependencias = {}, funcao = 'consultar') {
   const source = readFileSync(new URL('../app/lib/assistente/consultas.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const context = vm.createContext({
+    relatorioDeAssistencia,
     ...regras, ...regrasMecanicas, ...regrasVidaMinisterio, ...regrasSetoriais, ...partesVida, ...sugestoesVida,
     ...politica, ...calendario, ...mecanica, ...datas, ...controle, dateKey, daysBetween,
     withCalendarState: (meeting, calendario) => ({ ...meeting, ...calendario.cancelamentos?.[meeting.id] }),
@@ -648,7 +952,8 @@ test('interpreta consultas no fluxo, mantém respostas gerais e rejeita ações 
   ]) {
     const resultado = await coletar(planejamento.interpretarResposta(texto(plano)));
     assert.equal(resultado[0].plano, undefined);
-    assert.match(resultado[0].texto, /Não consegui interpretar/);
+    assert.equal(resultado[0].esclarecer, true);
+    assert.match(resultado[0].texto, /\?$/);
   }
 });
 

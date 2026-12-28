@@ -1,6 +1,7 @@
 import { parsearMarkdown, textoParaCopiar } from './markdownParser.js';
 import { isCalendarDate } from '../meeting-calendar.js';
 import { marca } from '../marca-congregacao.js';
+import { graficoAssistencia, coresAssistencia } from './grafico-assistencia.js';
 
 const limpar = s => textoParaCopiar(s, globalThis.location?.origin).replace(/\s+/g, ' ').trim();
 export function dadosRelatorio(conteudo) {
@@ -138,6 +139,32 @@ export function pdfDoRelatorio(JsPDF, relatorio, logo) {
       continue;
     }
     const { colunas, linhas } = parte;
+    const grafico = graficoAssistencia(colunas, linhas);
+    for (let inicio = 0; grafico && inicio < grafico.dados.length; inicio += 16) {
+      const barras = grafico.dados.slice(inicio, inicio + 16);
+      if (y + 19 + barras.length * 6 > fim) pagina();
+      fonte(10, roxo, true);
+      doc.text('Média de pessoas por reunião · ' + colunas[0], margem, y + 3);
+      fonte(9, escuro);
+      grafico.series.forEach((nome, i) => {
+        const x = margem + i * 35;
+        doc.setFillColor(coresAssistencia[i]).rect(x, y + 6, 3, 3, 'F');
+        doc.text(nome, x + 5, y + 9);
+      });
+      y += 12;
+      for (const { nome, media, valores } of barras) {
+        doc.text(nome, margem, y + 3);
+        doc.text(media, margem + largura, y + 3, { align: 'right' });
+        let x = margem + 34;
+        for (const [i, valor] of valores.entries()) {
+          const w = (largura - 52) * valor / grafico.maximo;
+          doc.setFillColor(coresAssistencia[i]).rect(x, y, w, 3, 'F');
+          x += w;
+        }
+        y += 6;
+      }
+      y += 4;
+    }
     const pesos = colunas.map((c, i) => Math.min(32, linhas.reduce((n, l) => Math.max(n, (l[i] || '').length), Math.max(10, c.length))));
     const total = pesos.reduce((a, b) => a + b, 0);
     const larguras = pesos.map(p => largura * p / total);

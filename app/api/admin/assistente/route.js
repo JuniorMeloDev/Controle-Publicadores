@@ -30,6 +30,8 @@ import { nomeDeTratamento } from '@/app/lib/assistente/personalizacao';
 import { comprovanteImportacao, pedidoDeImportacao, prepararImportacao } from '@/app/lib/assistente/importacao-privilegios';
 import { comprovanteDeCampo, executarPedidoDeCampo, pedidoDeCampo } from '@/app/lib/assistente/campo';
 import { ultimaConsulta } from '@/app/lib/assistente/politica';
+import { pedidoDeAssistencia } from '@/app/lib/assistente/assistencia';
+import { esclarecimentoDireto, pedirEsclarecimento, retomarEsclarecimento } from '@/app/lib/assistente/esclarecimentos';
 import { conversarSobreRegra } from '@/app/lib/assistente/conversa-de-regras';
 
 export const runtime = 'nodejs';
@@ -325,7 +327,7 @@ function comandoDaMensagem(pergunta) {
 
 function fraseReservada(frase, hoje) {
   return comandoDaMensagem(frase) || conversarSobreRegra(frase, null, null) || pedidoDeDadosDoPublicador(frase) ||
-    pedidoDeCampo(frase, hoje, []) || pedidoParaEditarPrivilegios(frase, hoje) || pedidoDeAnalise(frase, hoje, []) ||
+    pedidoDeAssistencia(frase, hoje) || pedidoDeCampo(frase, hoje, []) || pedidoParaEditarPrivilegios(frase, hoje) || pedidoDeAnalise(frase, hoje, []) ||
     pedidoDeVidaMinisterio(frase, hoje) || planejarConsultaEmContexto(frase, hoje, []);
 }
 
@@ -432,7 +434,10 @@ export async function POST(request) {
     ? !msg.anexos?.length && interpretarRegrasMecanicas(msg.content)?.linhas.length
     : confirmacaoRegraPendente(msg)?.operacao === 'regras-mecanicas');
   const comandoDireto = !temAnexos && comandoDaMensagem(pergunta);
-  const pedidoCadastral = comandoDireto ? null : pedidoDeDadosDoPublicador(pergunta);
+  const retomada = !temAnexos && !comandoDireto && retomarEsclarecimento(pergunta, contexto.mensagens, todayInBrazil());
+  const consulta = retomada?.consulta || pergunta;
+  const historico = retomada?.mensagens || contexto.mensagens;
+  const pedidoCadastral = comandoDireto ? null : pedidoDeDadosDoPublicador(consulta);
   const consultandoGrupos = pedidoCadastral?.acao === 'grupos-publicadores';
   const comandoInterpretado = comandoDireto || (!temAnexos && !consultandoGrupos && (
     (pendente?.operacao === 'regras-mecanicas' ? responderRegrasMecanicas(pergunta, pendente)
@@ -447,18 +452,18 @@ export async function POST(request) {
     if (pedidoSubstituicao) return sugerirSubstitutoDaRecusa(request, pedidoSubstituicao.recusaId,
       { id, versao: contexto.versao, pergunta, pedidoSubstituicao });
   }
-  const pedidoDados = comando ? null : pedidoCadastral;
   const hoje = comando ? null : todayInBrazil();
-  const campo = !pedidoDados && !comando && !temAnexos ? pedidoDeCampo(pergunta, hoje, contexto.mensagens) : null;
+  const pedidoDados = comando ? null : pedidoCadastral || retomada?.plano || (!temAnexos && pedidoDeAssistencia(consulta, hoje, historico));
+  const campo = !pedidoDados && !comando && !temAnexos ? pedidoDeCampo(consulta, hoje, historico) : null;
   const reutilizarAnexos = !pedidoDados && corpo.usarAnexos !== false && !comando && !campo && contexto.mensagemComAnexos?.anexosReutilizaveis;
   const analisarAnexos = !pedidoDados && (temAnexos || reutilizarAnexos);
   const importar = analisarAnexos && (arquivos.some(arquivo => /\.pdf$/i.test(arquivo.name)) || reutilizarAnexos && contexto.mensagemComAnexos.anexos.some(nome => /\.pdf$/i.test(nome))) && pedidoDeImportacao(pergunta);
   const pedidoEdicao = !pedidoDados && !comando && !campo && !temAnexos && pedidoParaEditarPrivilegios(pergunta, hoje);
-  const analise = pedidoDados || comando || campo || analisarAnexos || pedidoEdicao ? null : pedidoDeAnalise(pergunta, hoje, contexto.mensagens);
+  const analise = pedidoDados || comando || campo || analisarAnexos || pedidoEdicao ? null : pedidoDeAnalise(consulta, hoje, historico);
   const pedidoVidaMinisterio = pedidoDados || comando || campo || analisarAnexos || analise ? null : pedidoDeVidaMinisterio(pergunta, hoje);
   let planoDireto = pedidoDados || analise || (pedidoVidaMinisterio?.simulacao && pedidoVidaMinisterio.inicio
     ? { acao: 'vida_ministerio', inicio: pedidoVidaMinisterio.inicio, ...(pedidoVidaMinisterio.fim && { fim: pedidoVidaMinisterio.fim }) }
-    : !comando && !campo && !analisarAnexos && !pedidoVidaMinisterio ? planejarConsultaEmContexto(pergunta, hoje, contexto.mensagens) : null);
+    : !comando && !campo && !analisarAnexos && !pedidoVidaMinisterio ? planejarConsultaEmContexto(consulta, hoje, historico) : null);
   if (!planoDireto && !pendente && !comando && !campo && !analisarAnexos && !pedidoEdicao && !pedidoVidaMinisterio) {
     const frase = fraseDeConsulta(pergunta);
     if (frase) {
@@ -469,8 +474,10 @@ export async function POST(request) {
       }
     }
   }
-  const provedores = comando || campo || planoDireto || importar || pedidoEdicao ? [] : provedoresConfigurados();
-  if (!comando && !campo && !planoDireto && !importar && !pedidoEdicao && !provedores.length) {
+  const local = comando || campo || planoDireto || importar || pedidoEdicao;
+  const perguntaDireta = !local && !analisarAnexos && !pendente && !pedidoVidaMinisterio && esclarecimentoDireto(consulta);
+  const provedores = local || perguntaDireta ? [] : provedoresConfigurados();
+  if (!local && !perguntaDireta && !provedores.length) {
     return erro('O Assistente ainda aguarda a configuração do provedor de IA.', 503);
   }
 
@@ -497,6 +504,17 @@ export async function POST(request) {
         let previaImportacao;
         let edicaoPrivilegios;
         let acoesDasRegras = [];
+        // Segura só o início de respostas curtas para não exibir um pedido de reformulação antes da pergunta útil.
+        let iniciouTexto = false;
+        function receberTexto(texto) {
+          resposta += texto;
+          if (acoesDasRegras.length) return;
+          if (iniciouTexto) enviar({ trecho: texto });
+          else if (resposta.length > 200) {
+            enviar({ trecho: resposta });
+            iniciouTexto = true;
+          }
+        }
         const perfil = await getUserAccess(pool, publicadorId);
         if (!perfil?.permissions?.pages?.assistente) {
           enviar({ erro: 'Acesso negado.', status: 403 });
@@ -557,11 +575,10 @@ export async function POST(request) {
               signal,
             })) {
               signal.throwIfAborted();
-              resposta += texto;
-              if (!acoesDasRegras.length) enviar({ trecho: texto });
+              receberTexto(texto);
             }
           }
-        } else {
+        } else if (!perguntaDireta) {
           const instrucaoArquivos = contexto.mensagemComAnexos?.anexos?.length
             ? '\nSe o usuário pedir para reler um anexo, explique que o conteúdo desse arquivo não está disponível neste envio. Se precisar do original, peça para anexá-lo novamente ou ativar o uso dos anexos da conversa. Nunca diga que o chat é incapaz de ler PDFs ou planilhas.'
             : '';
@@ -574,8 +591,9 @@ export async function POST(request) {
             temperature: 0.2,
             signal,
           }));
-          for await (const { plano, texto } of aplicarPedidoDeVidaMinisterio(eventos, pedidoVidaMinisterio)) {
+          for await (const { plano, texto, esclarecer } of aplicarPedidoDeVidaMinisterio(eventos, pedidoVidaMinisterio)) {
             signal.throwIfAborted();
+            if (esclarecer) break;
             if (plano) {
               const acesso = await getUserAccess(pool, publicadorId);
               pedidoConsultado = plano;
@@ -583,8 +601,7 @@ export async function POST(request) {
                 ? await executarPedidoDeCampo(pool, acesso?.permissions, plano, regrasId, hoje)
                 : await executarConsultaAssistente(pool, acesso?.permissions, plano, hoje, { responsavelId: regrasId });
             } else {
-              resposta += texto;
-              if (!acoesDasRegras.length) enviar({ trecho: texto });
+              receberTexto(texto);
             }
           }
         }
@@ -606,10 +623,10 @@ export async function POST(request) {
             ? `Separei as informações para você, ${nome}.\n\n${resultadoConsulta.texto}`
             : resultadoConsulta.texto;
         }
-        if (!resposta.trim()) {
-          enviar({ erro: 'O Assistente não retornou uma resposta. Tente reformular a pergunta.' });
-          return;
-        }
+        const pediuRepeticao = !resultadoConsulta && !iniciouTexto && resposta.length <= 200 &&
+          /\b(?:reformule|reformular|refaça|repita|repetir)\s+(?:(?:a|o|sua|seu|a sua|o seu)\s+)?(?:pergunta|pedido|mensagem|questão)\b/i.test(resposta);
+        const esclarecimento = perguntaDireta || ((!resposta.trim() || pediuRepeticao) && pedirEsclarecimento(pergunta, contexto.mensagens, analisarAnexos));
+        if (esclarecimento) resposta = esclarecimento.texto;
         signal.throwIfAborted();
         const previa = resultadoConsulta?.previa;
         let comprovante;
@@ -617,6 +634,7 @@ export async function POST(request) {
         else if (previa?.tipo === 'vida_ministerio') comprovante = criarComprovanteVidaMinisterio(previa, publicadorId);
         else if (previa) comprovante = criarComprovantePrevia(previa, publicadorId);
         if (resultadoConsulta?.periodoAgenda) pedidoConsultado = { ...pedidoConsultado, ...resultadoConsulta.periodoAgenda };
+        if (resultadoConsulta?.pedirNome) pedidoConsultado = { ...pedidoConsultado, pedirNome: true, formatos: undefined };
         const salva = codificarResposta(resposta, acaoProtegida,
           acaoProtegida === 'grupos-publicadores' ? pendente : undefined,
           resultadoConsulta?.periodoPrivilegios, resultadoConsulta?.acao === pedidoConsultado?.acao ? pedidoConsultado : undefined);
@@ -625,8 +643,13 @@ export async function POST(request) {
           enviar({ erro: 'A conversa mudou em outro dispositivo. Abra o histórico e tente novamente.' });
           return;
         }
-        if (resultadoConsulta || importar || pedidoEdicao || acoesDasRegras.length) enviar({ trecho: resposta });
-        const sugestoes = [];
+        if (!iniciouTexto) enviar({ trecho: resposta });
+        const sugestoes = esclarecimento ? [...esclarecimento.opcoes] : [];
+        if (['assistencia', 'assistencia-grupos'].includes(resultadoConsulta?.acao) && !pedidoConsultado.erro && !pedidoConsultado.pedirNome) {
+          if (pedidoConsultado.pessoa) sugestoes.push('Mostre as datas das faltas', 'Em quais dias esteve presente?', 'Mostre por reunião');
+          else if (pedidoConsultado.comparacao) sugestoes.push('Quem teve mais presenças?', 'Quem teve mais faltas?', 'E no ano passado?');
+          else sugestoes.push('Compare os últimos 6 meses', 'Compare meio e fim de semana', 'Mostre por reunião', 'Quem teve mais faltas?');
+        }
         if (resultadoConsulta?.acao === 'metricas-campo') {
           if (resultadoConsulta.mais) sugestoes.push('Ver mais');
           if (!pedidoConsultado.explicar && (pedidoConsultado.modo === 'detalhe' ||

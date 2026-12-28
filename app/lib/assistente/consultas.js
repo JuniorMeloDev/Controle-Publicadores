@@ -13,6 +13,7 @@ import { compilarRegrasMecanicas, lerRegrasMecanicas, renomearTituloRegraMecanic
 import { getPartTitles, isChairmanshipPart, matchLifeMinistrySlots } from '../life-ministry-parts.js';
 import { isEligibleForLifeMinistrySlot, rankLifeMinistryCandidates, requisitoParaParteVidaMinisterio, suggestLifeMinistryAssignments } from '../life-ministry-suggestions.js';
 import { atualizarTituloRegraVidaMinisterio, campoDoTipoDeCadastro, compilarRegrasVidaMinisterio, lerRegrasVidaMinisterio, lerRegrasVidaMinisterioLegadas, nomeDoTipoDeCadastro, publicadorTemTipoDeCadastro, salvarRegrasVidaMinisterio } from './regras-vida-ministerio.js';
+import { relatorioDeAssistencia } from './assistencia.js';
 import { chaveDaRegraDeCampo, guardarRegrasSetoriais, limitesDePrioridade, setoresPermitidosParaRegras } from './regras-setoriais.js';
 import { lerRegraDeSubstituicao, ordenarCandidatosDeSubstituicao, periodoRecenteDeSubstituicao, prepararRegraDeSubstituicao, salvarRegraDeSubstituicao } from './regras-substituicao.js';
 
@@ -940,6 +941,17 @@ export function planoDaSubstituicao(designacao) {
 export async function executarConsultaAssistente(client, permissoes, plano, hoje, opcoes = {}) {
   const acao = plano.acao === 'substitutos' && plano.categoria === 'vida_ministerio' ? 'vida_ministerio' : plano.acao;
   if (!podeConsultar(permissoes, acao)) return { texto: consultaNaoPermitida, acao: null };
+  if (acao === 'assistencia' || acao === 'assistencia-grupos') {
+    if (plano.pedirNome) return { acao, pedirNome: true, texto: 'De qual publicador? Informe o nome e o sobrenome ou o apelido.' };
+    if (plano.pessoa && !plano.erro) {
+      const { pessoa, mensagem } = await encontrarPessoa(client, plano.pessoa);
+      if (!pessoa) return { acao, pedirNome: true, texto: mensagem };
+      return { acao, texto: await relatorioDeAssistencia(client, plano, hoje, {
+        id: pessoa.id, nome: textoSeguro(nomeParaExibir(pessoa)),
+      }) };
+    }
+    return { acao, texto: await relatorioDeAssistencia(client, plano, hoje) };
+  }
   const sugereNomes = ['rodizio', 'vida_ministerio', 'substitutos'].includes(plano.acao) || plano.foco === 'redistribuir' ||
     (plano.acao === 'privilegios' && !plano.pessoa);
   if ((sugereNomes && opcoes.responsavelId === null) || (plano.foco === 'redistribuir' && !opcoes.responsavelId)) {

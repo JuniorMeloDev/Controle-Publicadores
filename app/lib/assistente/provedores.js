@@ -76,6 +76,7 @@ export async function* criarRespostaComFallback(opcoes, lerTrechos) {
   }
 
   const falhas = [];
+  let recebeuFluxoVazio = false;
   for (const provedor of provedores) {
     opcoes.signal?.throwIfAborted();
     if ((indisponivelAte.get(provedor.id) || 0) > Date.now()) continue;
@@ -99,6 +100,8 @@ export async function* criarRespostaComFallback(opcoes, lerTrechos) {
         yield trecho;
       }
       if (iniciouResposta) return;
+      signal.throwIfAborted();
+      recebeuFluxoVazio = true;
       throw new Error('Fluxo sem texto.');
     } catch (error) {
       opcoes.signal?.throwIfAborted();
@@ -112,6 +115,8 @@ export async function* criarRespostaComFallback(opcoes, lerTrechos) {
       clearTimeout(timer);
     }
   }
+  // Se um provedor concluiu sem texto, o chat ainda pode pedir um esclarecimento.
+  if (recebeuFluxoVazio) return;
   const erro = new Error('Os provedores configurados estão temporariamente indisponíveis.');
   erro.code = 'IA_SEM_RESPOSTA';
   erro.tentativas = falhas;

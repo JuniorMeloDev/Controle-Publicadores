@@ -6,9 +6,9 @@ const { getCleaningResponsibles, changeCleaningGroup } = await loadModule('../..
 const { eligibleCleaningGroup, validateCleaningGroups } = await loadModule('../../app/lib/cleaning-groups.js');
 
 test('responsáveis padrão incluem SG e ajudante, um por linha, sem nomes vazios ou repetidos', () => {
-  assert.equal(getCleaningResponsibles({ superintendente_nome: ' Junior Melo ', ajudante_nome: 'Paulo Quintas' }), 'Junior Melo\nPaulo Quintas');
-  assert.equal(getCleaningResponsibles({ superintendente_nome: 'Junior Melo' }), 'Junior Melo');
-  assert.equal(getCleaningResponsibles({ superintendente_nome: 'Junior Melo', ajudante_nome: 'Junior Melo' }), 'Junior Melo');
+  assert.equal(getCleaningResponsibles({ superintendente_nome: ' Fictício Exemplo ', ajudante_nome: 'Ajudante Teste' }), 'Fictício Exemplo\nAjudante Teste');
+  assert.equal(getCleaningResponsibles({ superintendente_nome: 'Fictício Exemplo' }), 'Fictício Exemplo');
+  assert.equal(getCleaningResponsibles({ superintendente_nome: 'Fictício Exemplo', ajudante_nome: 'Fictício Exemplo' }), 'Fictício Exemplo');
   assert.equal(getCleaningResponsibles(), '');
 });
 
@@ -29,7 +29,7 @@ test('consulta dos responsáveis exige autorização antes de acessar o banco', 
 
 test('consulta dos responsáveis retorna nomes com acesso privado e libera conexão', async () => {
   let released = false;
-  const rows = [{ id: 1, nome_grupo: 'Opala', superintendente_nome: 'Junior Melo', ajudante_nome: 'Paulo Quintas' }];
+  const rows = [{ id: 1, nome_grupo: 'Opala', superintendente_nome: 'Fictício Exemplo', ajudante_nome: 'Ajudante Teste' }];
   const client = { query: async sql => { assert.ok(sql.includes(eligibleCleaningGroup)); return { rows }; }, release() { released = true; } };
   const route = loadRoute('../../app/api/admin/limpeza/grupos/route.js', {
     Pool: class { async connect() { return client; } },
