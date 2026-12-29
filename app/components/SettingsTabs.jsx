@@ -1,18 +1,19 @@
 'use client';
 
 import { createContext, useContext, useRef, useSyncExternalStore } from 'react';
-import { Bell, Calendar, Database, Users } from 'lucide-react';
+import { Bell, Calendar, Database, Plug, Users } from 'lucide-react';
 
-const sections = [
+const allSections = [
     { value: 'reunioes', label: 'Reuniões e eventos', shortLabel: 'Reuniões', icon: Calendar },
     { value: 'grupos', label: 'Grupos', icon: Users },
     { value: 'alertas', label: 'Alertas', icon: Bell },
     { value: 'backup', label: 'Backup', icon: Database },
+    { value: 'integracoes', label: 'Integrações', icon: Plug },
 ];
 const SettingsTabContext = createContext('reunioes');
 const getActiveTab = () => {
     const value = window.location.hash.slice(1);
-    return sections.some(section => section.value === value) ? value : 'reunioes';
+    return allSections.some(section => section.value === value) ? value : 'reunioes';
 };
 const subscribe = callback => {
     window.addEventListener('hashchange', callback);
@@ -23,8 +24,10 @@ const subscribe = callback => {
     };
 };
 
-export function SettingsTabs({ children }) {
-    const activeTab = useSyncExternalStore(subscribe, getActiveTab, () => 'reunioes');
+export function SettingsTabs({ children, integracoes }) {
+    const sections = allSections.filter(section => integracoes || section.value !== 'integracoes');
+    const hash = useSyncExternalStore(subscribe, getActiveTab, () => 'reunioes');
+    const activeTab = sections.some(section => section.value === hash) ? hash : 'reunioes';
     const buttons = useRef([]);
     const select = value => {
         window.history.replaceState(window.history.state, '', `#${value}`);
@@ -44,7 +47,7 @@ export function SettingsTabs({ children }) {
 
     return <SettingsTabContext.Provider value={activeTab}>
         <div className="min-w-0 space-y-3">
-            <div role="tablist" aria-label="Seções de configurações" className="grid grid-cols-2 lg:grid-cols-4 gap-1 rounded-xl bg-gray-100/80 p-1">
+            <div role="tablist" aria-label="Seções de configurações" className={`grid grid-cols-2 ${integracoes ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-1 rounded-xl bg-gray-100/80 p-1`}>
                 {sections.map(({ value, label, shortLabel, icon: Icon }, index) => <button
                     key={value} ref={element => { buttons.current[index] = element; }} type="button"
                     role="tab" id={`settings-tab-${value}`} aria-controls={`settings-panel-${value}`}
@@ -67,6 +70,6 @@ export function SettingsPanel({ value, className = 'space-y-4', children }) {
     // Keep forms mounted so changing tabs preserves unsaved input.
     return <section role="tabpanel" id={`settings-panel-${value}`} aria-labelledby={`settings-tab-${value}`}
         hidden={!selected} tabIndex={0} className={selected ? `min-w-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-600 rounded-xl ${className}` : 'hidden'}>
-        {children}
+        {(selected || value !== 'integracoes') && children}
     </section>;
 }

@@ -1,0 +1,44 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { planoMuse, escoposValidos, escoposMuse } from '../app/lib/muse.js';
+import { canAccessRoute } from '../app/lib/route-access.js';
+import { GET } from '../app/muse-openapi.json/route.js';
+import { lerPedidoMuse } from '../app/lib/muse-server.js';
+
+const periodo = { inicio: '2030-01-01', fim: '2030-01-31' };
+const plano = dados => planoMuse({ ...periodo, ...dados }, '2030-01-01');
+
+test('Muse restringe configuração a super admin e escopos explícitos', () => {
+  for (const method of ['GET', 'POST', 'DELETE']) {
+    for (const isSuperAdmin of [false, true]) {
+      assert.equal(canAccessRoute({ isSuperAdmin, permissions: {} }, '/api/admin/muse', method), isSuperAdmin);
+    }
+  }
+  for (const lista of [[], ['designacoes', 'designacoes'], ['constructor'], ['editar'], [null]]) assert.equal(escoposValidos(lista), false);
+});
+
+test('Muse não descarta filtros desconhecidos nem assume escopo maior', () => {
+  for (const dados of [
+    { operacao: 'assistencia', pessoa: 'Pessoa Fictícia' }, { operacao: 'horas', modo: 'lista', grupo: 'todos' },
+    { operacao: 'horas', grupo: 'regular', modo: 'total', inicio: '2030-01-02' },
+    { operacao: 'designacoes', parte: '...' }, { operacao: 'confirmacoes', estado: 'qualquer' },
+    { operacao: 'confirmacoes', inicio: '2029-12-31' }, { operacao: 'designacoes', fim: '2030-03-05' },
+    { operacao: 'assistencia', fim: '2030-02-30' }, { operacao: 'designacoes', acao: 'substitutos' },
+    { operacao: 'toString' }, { operacao: 'horas', grupo: 'todos' },
+  ]) assert.match(plano(dados).erro, /\?/);
+  assert.equal(plano({ operacao: 'designacoes', pessoa: 'Pessoa Fictícia' }).pessoa, 'Pessoa Fictícia');
+  assert.equal(plano({ operacao: 'confirmacoes', estado: 'pendentes' }).estado, 'pendentes');
+  assert.equal(plano({ operacao: 'assistencia' }).fim, '2030-01-01');
+  assert.deepEqual(plano({ operacao: 'horas', grupo: 'regular', modo: 'total' }),
+    { acao: 'horas-servico', periodo, grupo: 'regular', modo: 'total' });
+});
+
+test('OpenAPI descreve apenas a rota autorizada e o corpo é limitado', async () => {
+  const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
+  assert.deepEqual(Object.keys(spec.paths), ['/api/muse/v1/consulta']);
+  const schema = spec.paths['/api/muse/v1/consulta'].post.requestBody.content['application/json'].schema;
+  assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), Object.keys(escoposMuse));
+  const req = new Request('https://example.test', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pessoa: 'a'.repeat(4096) }) });
+  assert.equal(await lerPedidoMuse(req), null);
+});

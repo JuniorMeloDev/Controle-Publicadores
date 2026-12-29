@@ -7,6 +7,7 @@ import { RefusalResponsiblesCard } from '@/app/components/RefusalResponsiblesCar
 import { GeneralPushSettingsCard } from '@/app/components/GeneralPushSettingsCard';
 import { PersonalAlertSettingsCard, PersonalPushSettingsCard } from '@/app/components/PersonalAlertSettingsCard';
 import { SettingsTabs, SettingsPanel } from '@/app/components/SettingsTabs';
+import MuseSettingsCard from '@/app/components/MuseSettingsCard';
 import { SettingsEventsList } from '@/app/components/SettingsEventsList';
 import GroupLeadershipDialog from '@/app/components/GroupLeadershipDialog';
 import { useState, useEffect } from 'react';
@@ -45,7 +46,15 @@ const EVENT_TYPES = [
 ];
 
 export default function ConfiguracoesPage() {
-    const { permissions, isLoading: isPermsLoading } = usePermissions();
+    return (
+        <DashboardLayout contentClassName="[scrollbar-gutter:stable]">
+            <ConfiguracoesContent />
+        </DashboardLayout>
+    );
+}
+
+function ConfiguracoesContent() {
+    const { permissions, user, isLoading: isPermsLoading } = usePermissions();
     // Só nega acesso quando as permissões foram carregadas E explicitamente não concedem o direito.
     // Se ainda está carregando (null) ou não há restrição registrada, libera (o backend valida de verdade).
     const canEditConfig = isPermsLoading || !permissions || isAllowed(permissions, 'configuracoes_editar', 'actions');
@@ -536,7 +545,7 @@ export default function ConfiguracoesPage() {
     };
 
     return (
-        <DashboardLayout contentClassName="[scrollbar-gutter:stable]">
+        <>
             <div className="w-full min-w-0 p-2 sm:p-3 space-y-4 [&_input:not([type=checkbox])]:h-10 [&_button[role=combobox]]:h-10 [&_button[role=combobox]]:min-w-0 [&_button[role=combobox]]:w-full">
                 {/* Page header */}
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 pb-2 border-b border-gray-100">
@@ -552,7 +561,7 @@ export default function ConfiguracoesPage() {
                         <Loader2 className="w-8 h-8 animate-spin text-purple-600" />
                     </div>
                 ) : (
-                    <SettingsTabs>
+                    <SettingsTabs integracoes={user?.isSuperAdmin}>
                         <SettingsPanel value="reunioes" className="grid grid-cols-1 gap-4">
                             <Card className="bg-white border-gray-200">
                                 <CardHeader>
@@ -1063,6 +1072,7 @@ export default function ConfiguracoesPage() {
                             </CardContent>
                         </Card>
                         </SettingsPanel>
+                        {user?.isSuperAdmin && <SettingsPanel value="integracoes"><MuseSettingsCard /></SettingsPanel>}
                     </SettingsTabs>
                 )}
                 {pendingDelete && <ConfirmationDialog destructive confirmLabel="Excluir"
@@ -1085,6 +1095,6 @@ export default function ConfiguracoesPage() {
 
 
             </div>
-        </DashboardLayout>
+        </>
     );
 }
