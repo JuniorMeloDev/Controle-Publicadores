@@ -31,6 +31,7 @@ import { comprovanteImportacao, pedidoDeImportacao, prepararImportacao } from '@
 import { comprovanteDeCampo, executarPedidoDeCampo, pedidoDeCampo } from '@/app/lib/assistente/campo';
 import { ultimaConsulta } from '@/app/lib/assistente/politica';
 import { pedidoDeAssistencia } from '@/app/lib/assistente/assistencia';
+import { pedidoDeHoras } from '@/app/lib/assistente/horas-servico';
 import { esclarecimentoDireto, pedirEsclarecimento, retomarEsclarecimento } from '@/app/lib/assistente/esclarecimentos';
 import { conversarSobreRegra } from '@/app/lib/assistente/conversa-de-regras';
 
@@ -327,7 +328,7 @@ function comandoDaMensagem(pergunta) {
 
 function fraseReservada(frase, hoje) {
   return comandoDaMensagem(frase) || conversarSobreRegra(frase, null, null) || pedidoDeDadosDoPublicador(frase) ||
-    pedidoDeAssistencia(frase, hoje) || pedidoDeCampo(frase, hoje, []) || pedidoParaEditarPrivilegios(frase, hoje) || pedidoDeAnalise(frase, hoje, []) ||
+    pedidoDeHoras(frase, hoje) || pedidoDeAssistencia(frase, hoje) || pedidoDeCampo(frase, hoje, []) || pedidoParaEditarPrivilegios(frase, hoje) || pedidoDeAnalise(frase, hoje, []) ||
     pedidoDeVidaMinisterio(frase, hoje) || planejarConsultaEmContexto(frase, hoje, []);
 }
 
@@ -453,7 +454,8 @@ export async function POST(request) {
       { id, versao: contexto.versao, pergunta, pedidoSubstituicao });
   }
   const hoje = comando ? null : todayInBrazil();
-  const pedidoDados = comando ? null : pedidoCadastral || retomada?.plano || (!temAnexos && pedidoDeAssistencia(consulta, hoje, historico));
+  const horas = !comando && !temAnexos && pedidoDeHoras(consulta, hoje, historico);
+  const pedidoDados = comando ? null : horas || pedidoCadastral || retomada?.plano || (!temAnexos && pedidoDeAssistencia(consulta, hoje, historico));
   const campo = !pedidoDados && !comando && !temAnexos ? pedidoDeCampo(consulta, hoje, historico) : null;
   const reutilizarAnexos = !pedidoDados && corpo.usarAnexos !== false && !comando && !campo && contexto.mensagemComAnexos?.anexosReutilizaveis;
   const analisarAnexos = !pedidoDados && (temAnexos || reutilizarAnexos);
@@ -634,6 +636,7 @@ export async function POST(request) {
         else if (previa?.tipo === 'vida_ministerio') comprovante = criarComprovanteVidaMinisterio(previa, publicadorId);
         else if (previa) comprovante = criarComprovantePrevia(previa, publicadorId);
         if (resultadoConsulta?.periodoAgenda) pedidoConsultado = { ...pedidoConsultado, ...resultadoConsulta.periodoAgenda };
+        if (resultadoConsulta?.idsRanking) pedidoConsultado = { ...pedidoConsultado, idsRanking: resultadoConsulta.idsRanking };
         if (resultadoConsulta?.pedirNome) pedidoConsultado = { ...pedidoConsultado, pedirNome: true, formatos: undefined };
         const salva = codificarResposta(resposta, acaoProtegida,
           acaoProtegida === 'grupos-publicadores' ? pendente : undefined,
@@ -645,6 +648,7 @@ export async function POST(request) {
         }
         if (!iniciouTexto) enviar({ trecho: resposta });
         const sugestoes = esclarecimento ? [...esclarecimento.opcoes] : [];
+        if (resultadoConsulta?.acao === 'horas-servico' && resultadoConsulta.sugestoes) sugestoes.push(...resultadoConsulta.sugestoes);
         if (['assistencia', 'assistencia-grupos'].includes(resultadoConsulta?.acao) && !pedidoConsultado.erro && !pedidoConsultado.pedirNome) {
           if (pedidoConsultado.pessoa) sugestoes.push('Mostre as datas das faltas', 'Em quais dias esteve presente?', 'Mostre por reunião');
           else if (pedidoConsultado.comparacao) sugestoes.push('Quem teve mais presenças?', 'Quem teve mais faltas?', 'E no ano passado?');

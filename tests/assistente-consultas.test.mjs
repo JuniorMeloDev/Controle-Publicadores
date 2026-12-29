@@ -6,6 +6,7 @@ import vm from 'node:vm';
 import { loadModule, loadRoute as carregarRota } from './helpers/load-source.mjs';
 import { pedidoDeCampo, executarPedidoDeCampo, comprovanteDeCampo } from '../app/lib/assistente/campo.js';
 import { pedidoDeAssistencia, relatorioDeAssistencia } from '../app/lib/assistente/assistencia.js';
+import { pedidoDeHoras, relatorioDeHoras } from '../app/lib/assistente/horas-servico.js';
 import { esclarecimentoDireto, pedirEsclarecimento, retomarEsclarecimento } from '../app/lib/assistente/esclarecimentos.js';
 import { interpretarRegraDeSubstituicao, ordenarCandidatosDeSubstituicao } from '../app/lib/assistente/regras-substituicao.js';
 import * as interpretacoes from '../app/lib/assistente/interpretacoes.js';
@@ -53,6 +54,7 @@ const loadRoute = (arquivo, dependencias) => carregarRota(arquivo, {
   bloquearRegrasDoResponsavel: regras.bloquearRegrasDoResponsavel,
   pedidoDeCampo,
   pedidoDeAssistencia,
+  pedidoDeHoras,
   esclarecimentoDireto, pedirEsclarecimento, retomarEsclarecimento,
   executarPedidoDeCampo,
   comprovanteDeCampo,
@@ -112,6 +114,279 @@ test('relatório de assistência no chat sem IA, protegido no histórico e com e
 function contextoAssistencia(pedido) {
   return [{ role: 'assistant', content: politica.codificarResposta('Resultado', pedido.acao, null, null, pedido) }];
 }
+
+test('o chat soma as horas dos pioneiros regulares no ano civil após a escolha curta e protege o histórico', async () => {
+  const id = '00000000-0000-4000-8000-000000000013';
+  const mensagens = [];
+  let consultasSql = 0;
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {
+      async query(sql, params) {
+        consultasSql++;
+        assert.match(sql, /JOIN relatorios_mensais/);
+        assert.match(sql, /'pioneiro_regular' = ANY\(p.designacoes\)/);
+        assert.match(sql, /g.ativo = TRUE/);
+        assert.equal(params[0][2], 'Março');
+        assert.deepEqual(params[1], [...Array(8).fill(2026), ...Array(4).fill(2027)]);
+        assert.equal(params[3], 'regular');
+        assert.equal(params[4], null);
+        return { rows: [
+          { chave: '2026-08', id: 1, nome: 'Fictício Um', horas: '23.5' },
+          { chave: '2026-09', id: 1, nome: 'Fictício Um', horas: '51' },
+          { chave: '2026-09', id: 2, nome: 'Fictício Dois', horas: '20' },
+          { chave: '2026-10', id: 2, nome: 'Fictício Dois', horas: '0' },
+          { chave: '2026-11', id: 2, nome: 'Fictício Dois', horas: null },
+        ] };
+      }
+    },
+    Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao,
+    todayInBrazil: () => '2026-12-28',
+    getUserIdFromRequest: () => 7, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ mensagens }),
+    provedoresConfigurados: () => assert.fail('A soma é calculada pelo servidor'),
+    executarConsultaAssistente: consultas(),
+    salvarInteracao: async (_db, _autor, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+  });
+  async function enviar(mensagem) {
+    const post = await rota.POST(new Request('https://teste.example/', { method: 'POST',
+      body: JSON.stringify({ conversaId: id, mensagem }) }));
+    return (await post.text()).trim().split('\n').map(JSON.parse);
+  }
+  const pergunta = await enviar('Quantas horas de serviço de campo os pioneiros regulares fizeram em 2026?');
+  assert.match(pergunta[0].trecho, /soma total.*lista individual/);
+  assert.equal(consultasSql, 0);
+  const total = await enviar('a soma total');
+  assert.match(total[0].trecho, /Total: 94,5 horas/);
+  assert.match(total[0].trecho, /Meses com dados: 3 de 12/);
+  assert.doesNotMatch(total[0].trecho, /Fictício|Consulte esses dados/);
+  assert.doesNotMatch(politica.textoDaResposta(mensagens.at(-1).content, permissoes, true), /94,5/);
+  assert.equal(politica.podeCompartilharResposta(mensagens.at(-1).content, basico), false);
+  const lista = await enviar('Lista individual');
+  assert.match(lista[0].trecho, /Fictício Um \| 2 \| 74,5/);
+  const mensal = await enviar('Mês a mês');
+  assert.match(mensal[0].trecho, /10\/2026 \| 0/);
+  assert.match(mensal[0].trecho, /11\/2026 \| Sem dados/);
+  assert.equal(consultasSql, 3);
+});
+
+test('chat aceita o nome do pioneiro depois da soma e restringe a consulta ao ID escolhido', async () => {
+  const id = '00000000-0000-4000-8000-000000000015';
+  const plano = pedidoDeHoras('Total de horas dos pioneiros regulares em 2026', hoje);
+  const mensagens = contextoAssistencia(plano);
+  const ids = [];
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {
+      async query(sql, params) {
+        if (sql.includes('WITH nomes AS')) {
+          const pessoas = [{ id: 701, nome_completo: 'Fictício Um' }, { id: 702, nome_completo: 'Fictício Dois' }];
+          return { rows: params[1] === 'ficticio' ? pessoas : params[1] === 'ficticio dois' ? pessoas.slice(1) : [] };
+        }
+        assert.match(sql, /p.id = \$5/);
+        assert.equal(params[3], 'regular');
+        assert.equal(params[2][0], '2026-01');
+        assert.equal(params[2].at(-1), '2026-12');
+        ids.push(params[4]);
+        return { rows: [{ chave: '2026-04', id: 702, horas: 45 }] };
+      }
+    },
+    Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, conversarSobreRegra,
+    getUserIdFromRequest: () => 7, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ mensagens }),
+    provedoresConfigurados: () => assert.fail('A consulta individual deve ser local'),
+    executarConsultaAssistente: consultas(),
+    salvarInteracao: async (_db, _autor, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+  });
+  async function enviar(mensagem) {
+    const post = await rota.POST(new Request('https://teste.example/', { method: 'POST',
+      body: JSON.stringify({ conversaId: id, mensagem }) }));
+    return (await post.text()).trim().split('\n').map(JSON.parse)[0].trecho;
+  }
+  assert.match(await enviar('Um pioneiro específico'), /nome ou o apelido/);
+  assert.match(await enviar('Fictício'), /mais de um publicador/);
+  assert.deepEqual(ids, []);
+  const resultado = await enviar('Fictício Dois');
+  assert.match(resultado, /Fictício Dois.*Pioneiros regulares/);
+  assert.match(resultado, /Total: 45 horas/);
+  assert.match(resultado, /04\/2026 \| 45/);
+  assert.match(await enviar('A soma total'), /Total: 45 horas/);
+  assert.match(await enviar('E do Fictício Inexistente?'), /Não encontrei um publicador/);
+  assert.deepEqual(ids, [702, 702]);
+});
+
+test('horas separam o nome da categoria, do período e das respostas de navegação', () => {
+  const anterior = contextoAssistencia(pedidoDeHoras('Lista de horas dos pioneiros regulares em 2026', hoje));
+  for (const texto of ['Fictício Dois', 'E do Fictício Dois?', 'Quero só do pioneiro regular Fictício Dois',
+    'Quantas horas o pioneiro regular Fictício Dois fez em 2026?', 'Horas de Fictício Dois em 2026']) {
+    const pedido = pedidoDeHoras(texto, hoje, anterior);
+    assert.equal(pedido.pessoa, 'ficticio dois', texto);
+    assert.equal(pedido.grupo, 'regular');
+    assert.equal(pedido.periodo.inicio, '2026-01-01');
+    assert.equal(pedido.modo, 'mensal');
+  }
+  const direta = pedidoDeHoras('Quantas horas fez a pioneira auxiliar Fictícia Exemplo em março de 2026?', hoje);
+  assert.equal(direta.grupo, 'auxiliar');
+  assert.equal(direta.pessoa, 'ficticia exemplo');
+  assert.equal(direta.periodo.inicio, '2026-03-01');
+  assert.equal(pedidoDeHoras('E em abril de 2026?', hoje, contextoAssistencia(direta)).pessoa, direta.pessoa);
+  assert.equal(pedidoDeHoras('Horas do pioneiro Fictício Dois em 2026', hoje).pessoa, 'ficticio dois');
+  assert.equal(pedidoDeHoras('Horas por pioneiro em 2026', hoje).falta, 'grupo');
+  assert.equal(pedidoDeHoras('Quero um relatório', hoje, anterior), null);
+  assert.equal(pedidoDeHoras('Fictício Dois', hoje), null);
+});
+
+test('quem tem menos horas compara os totais por pioneiro, sem pesquisar palavras da pergunta como nomes', async () => {
+  const pergunta = 'qual o pioneiro que tem menos horas no ano de 2026?';
+  const consultar = consultas();
+  const inicial = pedidoDeHoras(pergunta, hoje);
+  assert.equal(inicial.pessoa, undefined);
+  assert.equal(inicial.falta, 'grupo');
+  const escolha = await consultar({}, permissoes, inicial, hoje);
+  assert.ok(escolha.sugestoes.includes('Regulares'));
+  const plano = pedidoDeHoras('Regulares', hoje, contextoAssistencia(inicial));
+  assert.equal(plano.modo, 'menor');
+  assert.equal(plano.periodo.inicio, '2026-01-01');
+  const individual = pedidoDeHoras('Horas do pioneiro regular Fictício Um em 2025', hoje);
+  const direto = pedidoDeHoras(pergunta, hoje, contextoAssistencia({ ...individual, pedirNome: true }));
+  assert.deepEqual(direto, plano);
+  const rows = [
+    { id: 1, nome: 'Fictício Um', chave: '2026-01', horas: '2' },
+    { id: 1, nome: 'Fictício Um', chave: '2026-02', horas: '9' },
+    { id: 2, nome: 'Fictício Dois', chave: '2026-02', horas: '5' },
+    { id: 3, nome: 'Fictício Três', chave: '2026-03', horas: '5' },
+    { id: 4, nome: 'Fictício Quatro', chave: '2026-04', horas: null },
+  ];
+  const db = { query: async (sql, params) => {
+    assert.match(sql, /JOIN relatorios_mensais/);
+    assert.deepEqual(params.slice(3), ['regular', null, true, null]);
+    return { rows };
+  } };
+  const menor = await consultar(db, permissoes, plano, hoje);
+  assert.match(menor.texto, /Menor total informado: 5 horas.*Empate entre 2/);
+  assert.match(menor.texto, /Fictício Dois/);
+  assert.match(menor.texto, /Fictício Três/);
+  assert.doesNotMatch(menor.texto, /Fictício Um|Fictício Quatro/);
+  const maior = pedidoDeHoras('E quem fez mais?', hoje, contextoAssistencia(plano));
+  const resposta = await consultar(db, permissoes, maior, hoje);
+  assert.match(resposta.texto, /Maior total informado: 11 horas/);
+  assert.match(resposta.texto, /Fictício Um \| 2 \| 11/);
+  rows[3].horas = 0;
+  const zero = await consultar(db, permissoes, plano, hoje);
+  assert.match(zero.texto, /Menor total informado: 0 horas/);
+  assert.match(zero.texto, /Fictício Três/);
+  assert.doesNotMatch(zero.texto, /Fictício Dois|Fictício Quatro/);
+});
+
+test('ranking de horas respeita a quantidade, soma por pessoa e permite inverter a ordem', async () => {
+  const pedido = pedidoDeHoras('me mostre os 3 pioneiros regulares que tem menos horas em 2026', hoje);
+  assert.equal(pedido.limite, 3);
+  assert.equal(pedido.grupo, 'regular');
+  assert.equal(pedido.periodo.inicio, '2026-01-01');
+  const rows = [9, 12, 0, 8, 15, null].map((horas, id) => ({ id, horas, nome: 'Fictício ' + id, chave: '2026-01' }));
+  rows.push({ id: 0, horas: 10, nome: 'Fictício 0', chave: '2026-02' });
+  const db = { query: async () => ({ rows }) };
+  const consultar = consultas();
+  const nomes = resultado => [...resultado.texto.matchAll(/\| Fictício (\d+) \|/g)].map(m => Number(m[1]));
+  const menores = await consultar(db, permissoes, pedido, hoje);
+  assert.deepEqual(nomes(menores), [2, 3, 1]);
+  const contexto = contextoAssistencia(pedido);
+  const maiores = pedidoDeHoras(menores.sugestoes[0], hoje, contexto);
+  assert.equal(maiores.limite, 3);
+  assert.deepEqual(nomes(await consultar(db, permissoes, maiores, hoje)), [0, 4, 1]);
+  assert.equal(pedidoDeHoras('Um pioneiro específico', hoje, contexto).falta, 'nome');
+  assert.equal(pedidoDeHoras('E os 5?', hoje, contexto).limite, 5);
+  assert.equal(pedidoDeHoras('E em 2025?', hoje, contexto).limite, 3);
+  assert.equal(pedidoDeHoras('Quem tem mais horas?', hoje, contexto).limite, undefined);
+  const dois = pedidoDeHoras('Os dois pioneiros regulares com menos horas em 2026', hoje);
+  rows[1].horas = 8;
+  const empate = await consultar(db, permissoes, dois, hoje);
+  assert.deepEqual(nomes(empate), [2, 1]);
+  assert.match(empate.texto, /empate na última posição/);
+  const todos = pedidoDeHoras('Mostre os 10 com mais horas', hoje, contexto);
+  assert.equal(nomes(await consultar(db, permissoes, todos, hoje)).length, 5);
+});
+
+test('esses 3 mês a mês pede o formato e usa só os IDs exibidos mesmo após mudanças no ranking', async () => {
+  const id = '00000000-0000-4000-8000-000000000022';
+  const mensagens = [];
+  const filtros = [];
+  const rows = [10, 40, 30, 20].map((horas, i) => ({
+    chave: '2026-01', id: 711 + i, nome: 'Fictício ' + i, horas,
+  }));
+  rows.push({ chave: '2026-02', id: 713, nome: 'Fictício 2', horas: 0 });
+  const rota = loadRoute('../../app/api/admin/assistente/route.js', {
+    Pool: class {
+      async query(sql, params) {
+        assert.match(sql, /p.id = ANY\(\$7::int\[\]\)/);
+        filtros.push(params[6]);
+        return { rows };
+      }
+    },
+    Response, AbortSignal, AbortController, ReadableStream, TextEncoder,
+    ...politica, ...planejamento, ...regras, ...personalizacao, conversarSobreRegra,
+    getUserIdFromRequest: () => 7, getUserAccess: async () => ({ permissions: permissoes }),
+    lerContexto: async () => ({ mensagens }),
+    provedoresConfigurados: () => assert.fail('A consulta deve ser local'),
+    executarConsultaAssistente: consultas(),
+    salvarInteracao: async (_db, _autor, _id, _versao, pergunta, resposta) => {
+      mensagens.push({ role: 'user', content: pergunta }, { role: 'assistant', content: resposta });
+      return { id };
+    },
+  });
+  async function enviar(mensagem) {
+    const post = await rota.POST(new Request('https://teste.example/', { method: 'POST',
+      body: JSON.stringify({ conversaId: id, mensagem }) }));
+    return (await post.text()).trim().split('\n').map(JSON.parse);
+  }
+  await enviar('Mostre os 3 pioneiros regulares com mais horas em 2026');
+  const historico = mensagens.slice();
+  assert.doesNotMatch(politica.textoDaResposta(mensagens.at(-1).content, permissoes, true), /712|idsRanking/);
+  const pergunta = await enviar('me mostre esses 3 mes a mes');
+  assert.match(pergunta[0].trecho, /3 pessoas.*cada uma.*soma/);
+  assert.deepEqual(filtros, [null]);
+  rows[0].horas = 900;
+  const separado = await enviar(pergunta.at(-1).sugestoes[0]);
+  assert.match(separado[0].trecho, /Fictício 2 \| 02\/2026 \| 0/);
+  assert.match(separado[0].trecho, /Fictício 1 \| 02\/2026 \| Sem dados/);
+  assert.doesNotMatch(separado[0].trecho, /Fictício 0|900/);
+  const soma = await enviar('Soma mensal do ranking');
+  assert.match(soma[0].trecho, /01\/2026 \| 90 \|/);
+  assert.deepEqual(filtros, [null, [712, 713, 714], [712, 713, 714]]);
+  assert.equal(pedidoDeHoras('Esses dois mês a mês', hoje, historico).falta, 'selecao');
+  const antigo = pedidoDeHoras('Os 3 pioneiros regulares com menos horas em 2026', hoje);
+  assert.equal(pedidoDeHoras('Esses 3 mês a mês', hoje, contextoAssistencia(antigo)).falta, 'ranking');
+});
+
+test('horas reutilizam a pergunta antiga, distinguem o ano de serviço e exigem acesso à análise', async () => {
+  const anterior = [{ role: 'assistant', content: 'Quer a soma de horas dos pioneiros regulares em 2026 ou a lista individual?' }];
+  const plano = pedidoDeHoras('A soma total', hoje, anterior);
+  assert.equal(plano.grupo, 'regular');
+  assert.equal(plano.periodo.inicio, '2026-01-01');
+  const auxiliar = pedidoDeHoras('E dos auxiliares no ano de serviço de 2026?', hoje, contextoAssistencia(plano));
+  assert.equal(auxiliar.grupo, 'auxiliar');
+  const consultar = consultas();
+  const semAcesso = controle.normalizePermissions({ pages: { assistente: true, relatorios: true } });
+  assert.equal((await consultar({}, semAcesso, auxiliar, hoje)).texto, politica.consultaNaoPermitida);
+  const vazio = await consultar({ query: async (sql, params) => {
+    assert.match(sql, /pioneiro_auxiliar IS TRUE/);
+    assert.equal(params[2][0], '2025-09');
+    assert.equal(params[2].at(-1), '2026-08');
+    assert.deepEqual(params[1], Array(12).fill(2026));
+    return { rows: [] };
+  } }, permissoes, auxiliar, hoje);
+  assert.match(vazio.texto, /Não encontrei horas/);
+  assert.equal(pedidoDeHoras('E a agenda de campo?', hoje, contextoAssistencia(plano)), null);
+  assert.equal(pedidoDeHoras('E a presença dos anciãos?', hoje, contextoAssistencia(plano)), null);
+  assert.equal(pedidoDeHoras('A soma total', hoje), null);
+  assert.equal(pedidoDeHoras('Quantas horas Fictício Exemplo fez em agosto de 2026?', hoje).pessoa, 'ficticio exemplo');
+});
 
 test('frequência dos anciãos preserva o período, exige os dois acessos e aceita trocar o grupo', async () => {
   const geral = pedidoDeAssistencia('Assistência de todos os publicadores de 2026', hoje);
@@ -921,6 +1196,7 @@ function consultas(dependencias = {}, funcao = 'consultar') {
     .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const context = vm.createContext({
     relatorioDeAssistencia,
+    relatorioDeHoras,
     ...regras, ...regrasMecanicas, ...regrasVidaMinisterio, ...regrasSetoriais, ...partesVida, ...sugestoesVida,
     ...politica, ...calendario, ...mecanica, ...datas, ...controle, dateKey, daysBetween,
     withCalendarState: (meeting, calendario) => ({ ...meeting, ...calendario.cancelamentos?.[meeting.id] }),

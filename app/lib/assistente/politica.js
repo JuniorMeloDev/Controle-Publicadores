@@ -16,6 +16,7 @@ export function podeConsultar(permissoes, acao) {
   if (!isAllowed(permissoes, 'assistente')) return false;
   if (acao === 'conversar-regra') return true;
   if (acao === 'assistencia') return isAllowed(permissoes, 'relatorios');
+  if (acao === 'horas-servico') return isAllowed(permissoes, 'relatorios') && isAllowed(permissoes, 's21_visualizar', 'actions');
   if (acao === 'assistencia-grupos') return podeConsultar(permissoes, 'assistencia') && podeConsultar(permissoes, 'grupos-publicadores');
   if (Array.isArray(acao)) {
     return acao.length > 0 && acao.every(item => typeof item === 'string' && podeConsultar(permissoes, item));
@@ -220,7 +221,7 @@ export function textoDaResposta(content, permissoes, paraModelo = false) {
     if (acao === null) return texto;
     if (paraModelo) {
       const contexto = pedido?.acao === acao && podeConsultar(permissoes, acao)
-        ? ` Consulta feita com estes parâmetros: ${JSON.stringify(pedido)}.`
+        ? ` Consulta feita com estes parâmetros: ${JSON.stringify(pedido, (chave, valor) => ['idsRanking', 'ranking'].includes(chave) ? undefined : valor)}.`
         : '';
       return `O aplicativo já apresentou uma consulta. Consulte novamente para obter o dado atualizado.${contexto}`;
     }
