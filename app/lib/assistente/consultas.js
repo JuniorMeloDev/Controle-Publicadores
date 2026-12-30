@@ -716,7 +716,16 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
   }
 
   function candidatosDaVaga({ reuniao, salvas, slot, titulo }) {
-    const existing = Object.fromEntries([...salvas].map(([chave, item]) => [chave, item.nome_completo]));
+    const presidente = salvas.get('presidente');
+    const escolhaExplicita = pedidoSubstituicao?.tipo === 'escolher' || pedidoSubstituicao?.publicadorId != null;
+    // Na escolha e na revalidação, o presidente pode também fazer a oração inicial.
+    // Só desconsidere as tarefas da presidência dele. As demais ocupações continuam bloqueando.
+    const acumular = slot === 'oracao_inicial' && escolhaExplicita && presidente?.publicador_id != null;
+    const tarefasPresidencia = ['presidente', 'comentarios_iniciais', 'comentarios_finais', 'cantico_meio'];
+    const existing = Object.fromEntries([...salvas]
+      .filter(([chave, item]) => !(acumular && tarefasPresidencia.includes(chave) &&
+        String(item.publicador_id) === String(presidente.publicador_id)))
+      .map(([chave, item]) => [chave, item.nome_completo]));
     const sem = calendarWeekStart(reuniao.data);
     const adjacentUsed = new Set();
     if (regras?.intervalo) {

@@ -544,6 +544,41 @@ test('a edição recebe até três designações anteriores de Vida e Ministéri
   });
 });
 
+test('Presidente pode assumir a oração inicial por escolha explícita, com as regras revalidadas na confirmação', async () => {
+  const data = '2030-01-09';
+  const pessoas = ['Perfil Titular', 'Perfil Presidente'].map((nome_completo, i) =>
+    ({ id: i + 1, nome_completo, sexo: 'Masculino', privilegios: ['anciao'] }));
+  const parte = { id: 'vida-51', publicador_id: 1, reuniao_id: 10, data_reuniao: data,
+    nome_parte: 'Oração Inicial', origem: 'vida_ministerio' };
+  const escala = [{ ...parte, id: 51, nome_completo: pessoas[0].nome_completo },
+    ...['Presidente', 'Comentários Iniciais'].map((nome_parte, i) => ({
+      ...parte, id: 52 + i, publicador_id: 2, nome_completo: pessoas[1].nome_completo, nome_parte,
+    }))];
+  const db = { async query(sql) {
+    if (sql.includes('FROM reunioes_registro r')) return { rows: [{ id: 10, data, tipo: 'Meio de Semana', dados_json: {} }] };
+    if (sql.includes('FROM designacoes_reuniao d')) return { rows: escala };
+    if (sql.includes('FROM publicadores p')) return { rows: pessoas };
+    assert.fail(sql);
+  } };
+  const regras = { listas: { oracao: { tiposDoCadastro: ['anciao', 'servo_ministerial'], ids: [] } } };
+  const executar = consultas({ listarExclusoes: async () => [], lerRegrasVidaMinisterio: async () => regras });
+  const plano = consultas({}, 'planoDaSubstituicao')(parte);
+  const consultar = pedidoSubstituicao => executar(db, permissoes, plano, data,
+    { responsavelId: 99, designacaoRecusada: parte, pedidoSubstituicao });
+  const confirmar = () => consultar({ publicadorId: 2 });
+  assert.equal((await consultar()).substituicao, undefined);
+  assert.equal((await consultar({ tipo: 'escolher', nome: 'perfil presidente' })).substituicao.publicadorId, 2);
+  assert.equal((await confirmar()).substituicao.slot, 'oracao_inicial');
+  pessoas[1].privilegios = [];
+  assert.equal((await confirmar()).substituicao, undefined);
+  pessoas[1].privilegios = ['anciao'];
+  escala.push({ ...escala[1], id: 54, nome_parte: 'Oração Final' });
+  assert.equal((await confirmar()).substituicao, undefined);
+  escala.pop();
+  escala[0].nome_parte = 'Oração Final';
+  assert.equal((await confirmar()).substituicao, undefined);
+});
+
 test('Muse e Assistente excluem publicador livre sem cargo do discurso de Tesouros, inclusive na escolha e revalidação', async () => {
   const data = '2030-01-09';
   const parte = 'Discurso fictício (10 min)';
