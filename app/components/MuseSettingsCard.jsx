@@ -8,6 +8,7 @@ import MuseAccessPanel from './MuseAccessPanel';
 const botao = 'inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50';
 const data = valor => new Date(valor).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const eventos = {
+  sugerir_vida_ministerio: 'Prévia de Vida e Ministério',
   pdf_designacoes: 'Link de PDF', download_pdf: 'Download de PDF',
   acesso: 'Verificação de acesso', ativacao: 'Chave gerada', permissoes: 'Permissões atualizadas',
   revogacao: 'Chave revogada', limite: 'Limite atingido', invalida: 'Pedido inválido',
@@ -90,6 +91,7 @@ export default function MuseSettingsCard() {
       'Crie ou atualize o conector personalizado usando ' + origem + '/muse-openapi.json. Preserve a chave no cofre, as tarefas e o cursor existente.',
       'Use somente as rotas documentadas no mesmo domínio com autenticação Bearer. Nunca troque designações em tarefas automáticas. Para cada troca, apresente a prévia e aguarde uma nova mensagem de confirmação explícita. Peça autorização específica para exceções.',
       'Ao conectar, envie {"operacao":"acesso"}. Consulte o acesso atual da API sem pedir que o usuário declare seu perfil ou suas áreas. Respeite o retorno 403.',
+      'Para montar escalas de Vida e Ministério use sugerir_vida_ministerio. A agenda só mostra partes já atribuídas. Não peça a apostila antes de consultar a programação importada.',
       'Para recomendar substitutos use sempre sugerirSubstitutos. Respeite o requisito da parte e indique apenas os nomes retornados. Nunca deduza elegibilidade pela escala ou histórico.',
       'Quando houver paginacao.proximaPagina, repita a consulta com esse número em pagina e mantenha os filtros. Reúna todas as páginas sem somar totais repetidos.',
       'Se houver dúvida sobre período, pessoa ou grupo, pergunte antes de consultar. Nunca amplie os filtros sem autorização.',

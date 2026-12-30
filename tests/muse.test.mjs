@@ -60,3 +60,16 @@ test('OpenAPI separa leitura, prévia e confirmação e o corpo é limitado', as
     body: JSON.stringify({ pessoa: 'a'.repeat(4096) }) });
   assert.equal(await lerPedidoMuse(req), null);
 });
+
+test('a prévia de Vida e Ministério recebe apenas o período e exige permissão própria', async () => {
+  const operacao = 'sugerir_vida_ministerio';
+  assert.deepEqual(plano({ operacao }), { acao: 'vida_ministerio', ...periodo });
+  assert.ok(plano({ operacao, fim: '2030-02-01' }).erro);
+  assert.ok(plano({ operacao, gravar: true }).erro);
+  assert.ok(planoMuse({ operacao, ...periodo }, '2030-02-01').erro);
+  const { acessoMuse } = await import('../app/lib/muse-server.js');
+  const titular = { super_admin: true, escopos: ['designacoes'] };
+  assert.ok(!(await acessoMuse(null, titular)).consultas.includes(operacao));
+  titular.escopos.push(operacao);
+  assert.ok((await acessoMuse(null, titular)).consultas.includes(operacao));
+});

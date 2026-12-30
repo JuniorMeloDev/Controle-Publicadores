@@ -948,3 +948,35 @@ test('confirmação de Vida e Ministério valida JWT, trocas e grava slots no ba
   });
   assert.equal(negado.status, 403);
 });
+
+test('prévia do Muse usa partes sem atribuição e respeita privilégios mecânicos da reunião', async () => {
+  const consultar = consultas({
+    lerRegrasVidaMinisterio: async (_, id, opcoes) => {
+      assert.equal(id, 7);
+      assert.equal(opcoes.somenteLeitura, true);
+      return null;
+    },
+    listarExclusoes: async () => [],
+  });
+  const data = '2030-01-09';
+  const db = { async query(sql, params) {
+    assert.match(sql.trim(), /^SELECT/);
+    if (sql.includes('FROM reunioes_registro r')) {
+      assert.deepEqual(Array.from(params), [data, data]);
+      return { rows: [{ id: 10, data, tipo: 'Meio de Semana', dados_json: { treasures: [{ title: 'Parte fictícia (10 min)' }] } }] };
+    }
+    if (sql.includes('FROM designacoes_reuniao d')) return { rows: [] };
+    if (sql.includes('FROM reunioes_privilegios rp')) return { rows: [{ reuniao_id: 10, publicador_id: 1 }] };
+    if (sql.includes('FROM publicadores p')) return { rows: ['Perfil Ocupado', 'Perfil Livre', 'Perfil Alternativo']
+      .map((nome_completo, i) => ({ id: i + 1, nome_completo, sexo: 'Masculino', privilegios: ['anciao'] })) };
+    assert.fail(sql);
+  } };
+  const resultado = await consultar(db, semSalvar, { acao: 'vida_ministerio', inicio: data, fim: data }, data,
+    { responsavelId: 7, somenteLeitura: true });
+  assert.deepEqual(Array.from(resultado.datas), [data]);
+  assert.match(resultado.texto, /Parte fictícia/);
+  assert.match(resultado.texto, /Perfil Livre/);
+  assert.doesNotMatch(resultado.texto, /Perfil Ocupado/);
+  assert.equal(resultado.edicao, undefined);
+  assert.equal(resultado.previa, undefined);
+});

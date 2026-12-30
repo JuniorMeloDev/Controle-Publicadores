@@ -67,7 +67,7 @@ export async function GET(request) {
       description: 'Descobre as consultas e áreas da conta conectada. Envie somente operacao acesso. Não solicite ao usuário nome, perfil, área ou permissões.',
       properties: { operacao: { type: 'string', enum: ['acesso'] } },
     },
-    consulta('designacoes', 'Escala de até 63 dias. Os nomes são agrupados por data, categoria e função.', {
+    consulta('designacoes', 'Apenas designações já preenchidas em até 63 dias. A ausência de nomes não indica falta de programação. Os nomes são agrupados por data, categoria e função.', {
       pessoa, pagina, parte: { type: 'string', maxLength: 100 },
     }),
     consulta('confirmacoes', 'Confirmações a partir de hoje, até 63 dias. Totais do período repetidos em cada página.', {
@@ -91,9 +91,10 @@ export async function GET(request) {
     consulta('pdf_designacoes', 'Para gerar o PDF oficial de uma escala salva em até 31 dias. Se faltar a área ou o período, pergunte. Entregue o link exato de download apenas ao solicitante e informe a validade. Quem tiver o link poderá baixar. Não envie a terceiros.', {
       area: { type: 'string', enum: ['vida_ministerio', 'privilegios_mecanicos', 'limpeza'] },
     }, ['area']),
+    consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Apresente as sugestões por data sem acrescentar nomes, sem pedir a apostila e sem gravar. Preserve as partes já preenchidas.', {}),
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.7.0' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.8.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
@@ -103,7 +104,7 @@ export async function GET(request) {
       '/api/muse/v1/substituicoes/confirmar': troca('confirmarSubstituicao'),
       '/api/muse/v1/consulta': { post: {
       operationId: 'consultar', summary: 'Consultar dados em modo de leitura',
-      description: 'Não use a escala para recomendar substitutos. Em pedidos de troca ou de sugestões, use sugerirSubstitutos. Ao conectar ou em caso de dúvida sobre permissões, consulte a operação acesso. Respeite o retorno 403. Datas inclusivas em America/Sao_Paulo. Esclareça filtros ambíguos e preserve os filtros.',
+      description: 'Não use a escala para recomendar substitutos. Em trocas individuais use sugerirSubstitutos. Para montar a escala de Vida e Ministério use sugerir_vida_ministerio, mesmo se designacoes não trouxer nomes. Ao conectar ou em caso de dúvida sobre permissões, consulte a operação acesso. Respeite o retorno 403. Datas inclusivas em America/Sao_Paulo. Esclareça filtros ambíguos e preserve os filtros.',
       requestBody: { required: true, content: { 'application/json': { schema: { oneOf } } } },
       responses: {
         200: { description: 'Resultado ou pedido de esclarecimento', content: { 'application/json': { schema: {

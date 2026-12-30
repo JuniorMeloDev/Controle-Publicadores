@@ -423,8 +423,8 @@ function publicadoresVidaMinisterio(client) {
       WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id`);
 }
 
-async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = false, responsavelId } = {}) {
-  const intervalo = plano.inicio && plano.fim && plano.inicio !== plano.fim;
+async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = false, responsavelId, somenteLeitura = false } = {}) {
+  const intervalo = plano.inicio && plano.fim && (somenteLeitura || plano.inicio !== plano.fim);
   const inicio = intervalo ? plano.inicio : calendarWeekStart(plano.inicio || plano.fim || hoje);
   const fim = intervalo ? plano.fim : addCalendarDays(inicio, 6);
   const duracao = daysBetween(inicio, fim);
@@ -439,7 +439,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       WHERE r.tipo = 'Meio de Semana' AND r.data BETWEEN $1::date AND $2::date
       ORDER BY r.data, r.id ${bloquearReunioes ? 'FOR UPDATE OF r' : ''}`, [inicio, fim]),
     getCalendarContext(client),
-    lerRegrasVidaMinisterio(client, responsavelId),
+    lerRegrasVidaMinisterio(client, responsavelId, { somenteLeitura }),
   ]);
   const estadoReunioes = reunioes.rows.map(reuniao => withCalendarState(reuniao, calendario))
     .filter(reuniao => reuniao.data >= hoje)
@@ -456,7 +456,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
     return `O período de ${semana} ainda está sem programação de Vida e Ministério no sistema. Importe o programa na tela de Designações para gerar a simulação.` + origem;
   }
 
-  const [publicadores, gravadas, historico, excluidos] = await Promise.all([
+  const [publicadores, gravadas, historico, excluidos, mecanicos] = await Promise.all([
     publicadoresVidaMinisterio(client),
     client.query(`SELECT d.id, d.data_reuniao, d.nome_parte, p.id AS publicador_id, p.nome_completo, p.nome_chamado
       FROM designacoes_reuniao d JOIN publicadores p ON p.id = d.publicador_id
@@ -467,6 +467,9 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       until: addCalendarDays(calendarWeekStart(fim), regras?.intervalo ? 13 : 6),
     }),
     responsavelId ? listarExclusoes(client, responsavelId) : [],
+    somenteLeitura ? client.query(`SELECT rp.reuniao_id, rp.publicador_id FROM reunioes_privilegios rp
+      JOIN privilegios_tipos t ON t.id=rp.privilegio_tipo_id AND t.ativo
+      WHERE rp.reuniao_id=ANY($1::int[])`, [programadas.map(r => r.id)]) : { rows: [] },
   ]);
   const bloqueados = idsDasExclusoes(excluidos);
   const candidatos = publicadores.rows.filter(pessoa => !bloqueados.has(String(pessoa.id)));
@@ -496,9 +499,10 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       }
     }
     const escolhidos = new Map();
+    const emPrivilegios = new Set(mecanicos.rows.filter(m => m.reuniao_id === reuniao.id).map(m => m.publicador_id));
     const sugestoes = suggestLifeMinistryAssignments({
       schedule,
-      publishers: candidatos,
+      publishers: candidatos.filter(p => !emPrivilegios.has(p.id)),
       history: simulatedHistory,
       existing,
       random: () => 0,
@@ -535,7 +539,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
         situacao,
       });
       if (situacao === 'Sugestão') {
-        elegiveis[`${reuniao.id}:${vaga}`] = candidatos
+        if (!somenteLeitura) elegiveis[`${reuniao.id}:${vaga}`] = candidatos
           .filter(pessoa => isEligibleForLifeMinistrySlot(pessoa, vaga, titulo, regras))
           .map(pessoa => pessoa.id);
         simulatedHistory.push({
@@ -563,6 +567,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
     (sugestoes.length
       ? '\n\nAs novas sugestões precisam de confirmação para entrar na escala.'
       : '\n\nNenhuma atribuição nova foi sugerida.') + origem;
+  if (somenteLeitura) return { texto, datas: programadas.map(r => r.data) };
   if (!sugestoes.length) return { texto, previa: null };
 
   const idsEditaveis = new Set(Object.values(elegiveis).flat());

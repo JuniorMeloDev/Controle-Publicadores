@@ -1,3 +1,4 @@
+import { responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { criarLinkPdf } from '@/app/lib/muse-link-pdf';
 import { dadosPdfMuse } from '@/app/lib/muse-pdf';
 import { sugerirParaAvisoMuse } from '@/app/lib/muse-substituicoes';
@@ -41,13 +42,18 @@ export async function POST(request) {
       return respostaMuse({ erro: 'Consulta não autorizada para esta conta e chave.', acesso }, 403);
     }
     const agenda = evento === 'designacoes' || evento === 'confirmacoes';
+    const simular = evento === 'sugerir_vida_ministerio';
     const permissoes = {
-      pages: { assistente: true, designacoes: agenda, relatorios: !agenda },
+      pages: { assistente: true, designacoes: agenda || simular, relatorios: !agenda && !simular },
       actions: { designacoes_confirmacoes: evento === 'confirmacoes', s21_visualizar: evento === 'horas' },
     };
     await db.query('BEGIN READ ONLY');
     await db.query("SET LOCAL statement_timeout = '8s'");
     const opcoes = agenda ? { paginaAgenda: dados.pagina ?? 1 } : {};
+    if (simular) {
+      opcoes.somenteLeitura = true;
+      opcoes.responsavelId = await responsavelDasRegrasDoAssistente(db);
+    }
     const sininho = evento === 'avisos_recusas';
     const sugerir = acesso.areasSugestao?.length
       ? (item, area) => acesso.areasSugestao.includes(area) ? sugerirParaAvisoMuse(db, piloto.publicador_id, item, hoje) : null
@@ -83,9 +89,17 @@ export async function POST(request) {
       await auditarMuse(db, evento, 200);
       return respostaMuse({ operacao: evento, acesso: atual, cursor: resultado.cursor, temMais: resultado.temMais, avisos: resultado.avisos });
     }
+    const instrucao = evento === 'designacoes'
+      ? '\n\nEsta agenda só inclui designações preenchidas. Pode haver programação importada sem nomes. ' +
+        (atual.consultas.includes('sugerir_vida_ministerio')
+          ? 'Para sugerir a escala de Vida e Ministério, consulte sugerir_vida_ministerio antes de pedir a apostila.'
+          : 'A chave não permite gerar a prévia de Vida e Ministério.')
+      : '';
     const texto = resultado.texto.replace(/\[.*?\]\(\/admin\/[^)]*\)/g, '').trim() +
-      (agenda ? '\n\n' + (atual.regraSubstituicao || 'A escala não valida substitutos. Não use estes registros para recomendar nomes.') : '');
+      instrucao + (agenda ? '\n\n' + (atual.regraSubstituicao || 'A escala não valida substitutos. Não use estes registros para recomendar nomes.') : '');
     await auditarMuse(db, evento, 200);
+    if (simular) return respostaMuse({ operacao: evento, acesso: atual, datas: resultado.datas ?? [],
+      texto: texto + '\n\nNada foi gravado. Preserve as partes já atribuídas e deixe as vagas sem candidato para revisão. Os comentários iniciais, finais e o cântico do meio acompanham a presidência.' });
     return respostaMuse({ operacao: evento, acesso: atual, texto, paginacao: resultado.paginacao });
   } catch {
     await db?.query('ROLLBACK').catch(() => {});

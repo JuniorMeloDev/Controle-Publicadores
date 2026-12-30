@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.7.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.8.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -46,3 +46,7 @@ A permissão `pdf_designacoes` é independente e vem desmarcada. Para o piloto, 
 O POST de consulta recebe `{"operacao":"pdf_designacoes","area":"vida_ministerio","inicio":"2030-01-07","fim":"2030-01-13"}`. Também aceita `privilegios_mecanicos` e `limpeza`. O período inclusivo é de até 31 dias. A resposta contém as datas com escalas salvas, `download` e `expiraEm`. Sem escalas disponíveis, retorna 404.
 
 O servidor gera o documento com os dados vigentes ao baixar. A URL usa APP_URL em HTTPS e uma assinatura vinculada à chave ativa. Quem tiver o link pode baixar durante até 10 minutos, sem login. Não compartilhe o link em grupos. Revogar a chave ou retirar a permissão bloqueia novos downloads. A API não armazena cópias dos PDFs.
+
+## Prévia de Vida e Ministério
+
+A consulta `designacoes` lista atribuições salvas. Para montar uma escala use a permissão independente **Sugerir a escala de Vida e Ministério** e envie `{"operacao":"sugerir_vida_ministerio","inicio":"2027-02-01","fim":"2027-02-28"}`. O intervalo é de até 31 dias. A simulação usa o programa importado, mantém as atribuições existentes e aplica o rodízio e as regras do Assistente. Exclui das novas sugestões quem já tem privilégio mecânico na mesma reunião. Retorna texto e datas, sem gravar designações nem emitir autorização de confirmação.

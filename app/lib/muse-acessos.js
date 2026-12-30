@@ -5,6 +5,7 @@ import { buildAllPermissions, normalizePermissions } from './access-control.js';
 export const areasMuse = Object.keys(REFUSAL_ASSIGNMENT_TYPES).filter(acaoParaSubstituirRecusa);
 export const recursosMuse = {
   designacoes: 'Consultar a escala da congregação',
+  sugerir_vida_ministerio: 'Sugerir a escala de Vida e Ministério, sem gravar',
   pdf_designacoes: 'Gerar PDFs das escalas por link temporário',
   confirmacoes: 'Ver confirmações e recusas de todas as áreas',
   assistencia: 'Ver assistência geral das reuniões',
@@ -27,6 +28,7 @@ export function recursosDisponiveis(conta) {
   if (conta.areas.length || permissoes.actions.designacoes_confirmacoes) disponiveis.push('avisos_recusas');
   for (const area of areasMuse) {
     if (!conta.super_admin && !conta.areas.includes(area)) continue;
+    if (area === 'vida_ministerio' && podeConsultar(permissoes, area)) disponiveis.push('sugerir_vida_ministerio');
     const acao = acaoParaSubstituirRecusa(area);
     if (podeConsultar(permissoes, acao)) disponiveis.push('sugerir:' + area);
     if (podeConfirmarSubstituicao(permissoes, acao)) disponiveis.push('substituir:' + area);

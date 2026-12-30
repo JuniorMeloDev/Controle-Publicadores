@@ -80,7 +80,8 @@ try {
   assert.equal((await perfil({ publicador_id: 2, super_admin: true })).status, 400);
   const agenda = await (await consulta('designacoes')).json();
   assert.deepEqual(agenda.acesso, inicial);
-  assert.match(agenda.texto, /^Resultado\n\nA escala não valida substitutos/);
+  assert.match(agenda.texto, /^Resultado\n\nEsta agenda só inclui designações preenchidas/);
+  assert.match(agenda.texto, /A escala não valida substitutos/);
   const avisos = apos => api.POST(req('POST', { operacao: 'avisos_recusas', apos }, chave));
   assert.equal((await avisos()).status, 403);
   const ampliados = ['designacoes', 'assistencia', 'avisos_recusas'];
