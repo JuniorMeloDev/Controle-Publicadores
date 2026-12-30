@@ -15,6 +15,11 @@ function consulta(operacao, description, campos, obrigatorios = []) {
 
 export async function GET(request) {
   const oneOf = [
+    {
+      type: 'object', additionalProperties: false, required: ['operacao'],
+      description: 'Descobre as consultas e áreas da conta conectada. Envie somente operacao acesso. Não solicite ao usuário nome, perfil, área ou permissões.',
+      properties: { operacao: { type: 'string', enum: ['acesso'] } },
+    },
     consulta('designacoes', 'Escala de até 63 dias. Os nomes são agrupados por data, categoria e função.', {
       pessoa, pagina, parte: { type: 'string', maxLength: 100 },
     }),
@@ -38,18 +43,22 @@ export async function GET(request) {
     },
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Consultas do piloto Muse', version: '1.2.0' },
+    openapi: '3.0.3', info: { title: 'Consultas do piloto Muse', version: '1.3.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
     paths: { '/api/muse/v1/consulta': { post: {
       operationId: 'consultar', summary: 'Consultar dados em modo de leitura',
-      description: 'Datas inclusivas em America/Sao_Paulo. Esclareça filtros ambíguos antes de consultar. Não descarte filtros. As permissões são verificadas a cada chamada e podem mudar sem troca de chave. Respeite o retorno 403.',
+      description: 'Ao conectar ou em caso de dúvida sobre permissões, consulte a operação acesso. Use sempre o acesso retornado pelo aplicativo, sem configurar perfis por conversa. Respeite o retorno 403. Datas inclusivas em America/Sao_Paulo. Esclareça filtros ambíguos e preserve os filtros.',
       requestBody: { required: true, content: { 'application/json': { schema: { oneOf } } } },
       responses: {
         200: { description: 'Resultado ou pedido de esclarecimento', content: { 'application/json': { schema: {
           type: 'object', properties: {
             operacao: { type: 'string' }, texto: { type: 'string' },
+            acesso: { type: 'object', properties: {
+              consultas: { type: 'array', items: { type: 'string' } },
+              areasRecusas: { type: 'array', items: { type: 'string' } },
+            } },
             cursor: { type: 'string' }, temMais: { type: 'boolean' },
             avisos: { type: 'array', items: { type: 'object', properties: {
               id: { type: 'string' }, criadoEm: { type: 'string', format: 'date-time' },

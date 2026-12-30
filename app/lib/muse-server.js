@@ -1,8 +1,25 @@
 import { Pool } from '@neondatabase/serverless';
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server.js';
+import { REFUSAL_ASSIGNMENT_TYPES, refusalRecipientCondition } from './assignment-refusal-responsibles.js';
+import { escoposMuse } from './muse.js';
 
 export const poolMuse = new Pool({ connectionString: process.env.POSTGRES_URL });
+
+// Recebe somente o titular autenticado pelo banco. A chave pode restringir o acesso, nunca ampliá-lo.
+export async function acessoMuse(db, titular) {
+  const consultas = Object.keys(escoposMuse).filter(op => titular.escopos.includes(op) &&
+    (titular.super_admin === true || op === 'avisos_recusas'));
+  if (!consultas.includes('avisos_recusas')) return { consultas, areasRecusas: [] };
+  const origens = Object.keys(REFUSAL_ASSIGNMENT_TYPES);
+  if (titular.super_admin === true) return { consultas, areasRecusas: Object.values(REFUSAL_ASSIGNMENT_TYPES) };
+  const { rows } = await db.query(`SELECT tipo.origem FROM publicadores p
+    LEFT JOIN acessos_app a ON a.publicador_id=p.id
+    LEFT JOIN grupos g ON g.id=p.grupo_id
+    CROSS JOIN unnest($2::text[]) AS tipo(origem)
+    WHERE p.id=$1 AND ${refusalRecipientCondition('tipo.origem')}`, [titular.publicador_id, origens]);
+  return { consultas: rows.length ? consultas : [], areasRecusas: rows.map(row => REFUSAL_ASSIGNMENT_TYPES[row.origem]) };
+}
 
 export const hashMuse = chave => createHash('sha256').update(chave).digest('hex');
 export const respostaMuse = (body, status = 200) => NextResponse.json(body, {

@@ -2,7 +2,7 @@ import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusalUpdates } from '@/app/lib/assignment-refusals';
 import { executarConsultaAssistente } from '@/app/lib/assistente/consultas';
 import { escoposValidos, planoMuse } from '@/app/lib/muse';
-import { auditarMuse, hashMuse, lerPedidoMuse, poolMuse, respostaMuse } from '@/app/lib/muse-server';
+import { acessoMuse, auditarMuse, hashMuse, lerPedidoMuse, poolMuse, respostaMuse } from '@/app/lib/muse-server';
 
 const invalida = () => respostaMuse({ erro: 'Chave ausente, inválida ou expirada.' }, 401);
 
@@ -18,22 +18,28 @@ export async function POST(request) {
       `UPDATE muse_piloto p SET minuto = date_trunc('minute', now()),
         consultas = CASE WHEN minuto = date_trunc('minute', now()) THEN consultas + 1 ELSE 1 END
        FROM acessos_app a WHERE a.publicador_id = p.publicador_id AND a.super_admin IS TRUE
-       AND p.chave_hash = $1 AND p.expira_em > now() RETURNING p.escopos, p.consultas, p.publicador_id`, [hash]);
+       AND p.chave_hash = $1 AND p.expira_em > now() RETURNING p.escopos, p.consultas, p.publicador_id, a.super_admin`, [hash]);
     if (!piloto) return invalida();
     if (piloto.consultas > 30) {
       if (piloto.consultas === 31) await auditarMuse(db, 'limite', 429);
       return respostaMuse({ erro: 'Limite de consultas atingido. Aguarde o próximo minuto.' }, 429);
     }
-    evento = escoposValidos([dados?.operacao]) ? dados.operacao : 'invalida';
+    const identificar = dados?.operacao === 'acesso' && Object.keys(dados).length === 1;
+    evento = identificar ? 'acesso' : escoposValidos([dados?.operacao]) ? dados.operacao : 'invalida';
+    const acesso = await acessoMuse(db, piloto);
+    if (identificar) {
+      await auditarMuse(db, evento, 200);
+      return respostaMuse({ operacao: evento, acesso });
+    }
     const hoje = todayInBrazil();
     const plano = planoMuse(dados, hoje);
     if (plano.erro) {
       await auditarMuse(db, evento, 400);
       return respostaMuse(plano, 400);
     }
-    if (!piloto.escopos.includes(evento)) {
+    if (!acesso.consultas.includes(evento)) {
       await auditarMuse(db, evento, 403);
-      return respostaMuse({ erro: 'Consulta não autorizada nesta chave.' }, 403);
+      return respostaMuse({ erro: 'Consulta não autorizada para esta conta e chave.', acesso }, 403);
     }
     const agenda = evento === 'designacoes' || evento === 'confirmacoes';
     const permissoes = {
@@ -48,23 +54,25 @@ export async function POST(request) {
       ? await getRefusalUpdates(db, piloto.publicador_id, hoje, plano.apos)
       : await executarConsultaAssistente(db, permissoes, plano, hoje, opcoes);
     await db.query('COMMIT');
-    const vigente = await db.query(`SELECT escopos FROM muse_piloto JOIN acessos_app USING (publicador_id)
+    const vigente = await db.query(`SELECT escopos, publicador_id, super_admin FROM muse_piloto JOIN acessos_app USING (publicador_id)
       WHERE super_admin IS TRUE AND chave_hash = $1 AND expira_em > now() AND publicador_id = $2`, [hash, piloto.publicador_id]);
     if (!vigente.rows.length) {
       await auditarMuse(db, evento, 401);
       return invalida();
     }
-    if (!vigente.rows[0].escopos.includes(evento)) {
+    const atual = await acessoMuse(db, vigente.rows[0]);
+    if (!atual.consultas.includes(evento) || (sininho && !vigente.rows[0].super_admin &&
+        resultado.avisos.some(aviso => !atual.areasRecusas.includes(aviso.area)))) {
       await auditarMuse(db, evento, 403);
       return respostaMuse({ erro: 'Permissão removida durante a consulta.' }, 403);
     }
     if (sininho) {
       await auditarMuse(db, evento, 200);
-      return respostaMuse({ operacao: evento, cursor: resultado.cursor, temMais: resultado.temMais, avisos: resultado.avisos });
+      return respostaMuse({ operacao: evento, acesso: atual, cursor: resultado.cursor, temMais: resultado.temMais, avisos: resultado.avisos });
     }
     const texto = resultado.texto.replace(/\[.*?\]\(\/admin\/[^)]*\)/g, '').trim();
     await auditarMuse(db, evento, 200);
-    return respostaMuse({ operacao: evento, texto, paginacao: resultado.paginacao });
+    return respostaMuse({ operacao: evento, acesso: atual, texto, paginacao: resultado.paginacao });
   } catch {
     await db?.query('ROLLBACK').catch(() => {});
     if (evento) await auditarMuse(db, evento, 503).catch(() => {});

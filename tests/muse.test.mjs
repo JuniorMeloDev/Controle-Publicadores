@@ -47,7 +47,8 @@ test('OpenAPI descreve apenas a rota autorizada e o corpo é limitado', async ()
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
   assert.deepEqual(Object.keys(spec.paths), ['/api/muse/v1/consulta']);
   const schema = spec.paths['/api/muse/v1/consulta'].post.requestBody.content['application/json'].schema;
-  assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), Object.keys(escoposMuse));
+  assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), ['acesso', ...Object.keys(escoposMuse)]);
+  assert.equal(escoposValidos(['acesso']), false);
   const req = new Request('https://example.test', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pessoa: 'a'.repeat(4096) }) });
   assert.equal(await lerPedidoMuse(req), null);
