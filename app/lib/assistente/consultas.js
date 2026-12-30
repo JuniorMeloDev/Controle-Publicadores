@@ -353,11 +353,12 @@ function ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) {
 }
 
 function linhaPreviaMuse(vaga, historico) {
-  const linha = textoSeguro(vaga.parte) + ' — ' + textoSeguro(vaga.nome);
+  const linha = '🔹 *' + textoSeguro(vaga.parte) + ' — ' + textoSeguro(vaga.nome) + '*';
   if (vaga.situacao !== 'Sugestão') return linha + ' (' + vaga.situacao + ')';
   const anteriores = historico[vaga.publicadorId] ?? [];
-  if (!anteriores.length) return linha + '\n\nSem designações anteriores registradas.';
-  return linha + '\n\n' + anteriores.map(item =>
+  const bloco = linha + '\n\n📋 _Últimas designações_\n\n';
+  if (!anteriores.length) return bloco + 'Sem designações anteriores registradas.';
+  return bloco + anteriores.map(item =>
     formatDateBR(item.data) + ' · ' + textoSeguro(item.parte)).join('\n');
 }
 
@@ -568,7 +569,8 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       return [parte, nomeExibicao, situacao];
     });
     ocupados[sem] = [...usadosNaSemana];
-    const cabecalho = (anteriores ? '' : '#### ') + 'Reunião de ' + formatDateBR(reuniao.data) + '\n\n';
+    const titulo = 'Reunião de ' + formatDateBR(reuniao.data);
+    const cabecalho = (anteriores ? '📅 *' + titulo + '*' : '#### ' + titulo) + '\n\n';
     return cabecalho + (anteriores ? linhas.join('\n\n') : tabela(['Parte ou função', 'Publicador', 'Situação'], linhas));
   });
 

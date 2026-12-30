@@ -101,7 +101,7 @@ export async function POST(request) {
       instrucao + (agenda ? '\n\n' + (atual.regraSubstituicao || 'A escala não valida substitutos. Não use estes registros para recomendar nomes.') : '');
     if (simular) {
       const resposta = { operacao: evento, acesso: atual, datas: resultado.datas ?? [], confirmada: false,
-        texto: (resultado.datas?.length ? 'Envie cada reunião em mensagem separada, copiando os blocos abaixo sem reformatar. Preserve as linhas em branco após o título, após cada nome e entre pessoas. Cada data do histórico deve começar em uma nova linha. Não junte datas na mesma linha, não use marcadores nem omita registros.\n\n' : '') +
+        texto: (resultado.datas?.length ? 'Envie cada reunião em mensagem separada, copiando os blocos abaixo sem reformatar. Mantenha 📅 e a reunião em negrito, 🔹 e a linha da parte e nome em negrito, e 📋 _Últimas designações_ em itálico. Preserve as linhas em branco entre esses blocos e antes do histórico. Mantenha cada data em sua própria linha, sem omitir registros.\n\n' : '') +
           texto + '\n\nNada foi gravado. As partes já atribuídas serão preservadas. Os comentários iniciais, finais e o cântico do meio acompanham a presidência nas vagas livres.' };
       if (opcoes.proporEscala && atual.acoes?.includes('confirmarEscalaVidaMinisterio')) {
         const oferta = resultado.previa ? { tipo: 'escala_vm', id: randomUUID(), inicio: plano.inicio, fim: plano.fim,
