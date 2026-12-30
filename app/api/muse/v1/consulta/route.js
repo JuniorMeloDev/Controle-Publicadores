@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { criarLinkPdf } from '@/app/lib/muse-link-pdf';
 import { dadosPdfMuse } from '@/app/lib/muse-pdf';
@@ -52,6 +53,7 @@ export async function POST(request) {
     const opcoes = agenda ? { paginaAgenda: dados.pagina ?? 1 } : {};
     if (simular) {
       opcoes.somenteLeitura = true;
+      opcoes.proporEscala = acesso.acoes?.includes('confirmarEscalaVidaMinisterio');
       opcoes.responsavelId = await responsavelDasRegrasDoAssistente(db);
     }
     const sininho = evento === 'avisos_recusas';
@@ -97,9 +99,28 @@ export async function POST(request) {
       : '';
     const texto = resultado.texto.replace(/\[.*?\]\(\/admin\/[^)]*\)/g, '').trim() +
       instrucao + (agenda ? '\n\n' + (atual.regraSubstituicao || 'A escala não valida substitutos. Não use estes registros para recomendar nomes.') : '');
+    if (simular) {
+      const resposta = { operacao: evento, acesso: atual, datas: resultado.datas ?? [], confirmada: false,
+        texto: texto + '\n\nNada foi gravado. As partes já atribuídas serão preservadas. Os comentários iniciais, finais e o cântico do meio acompanham a presidência nas vagas livres.' };
+      if (opcoes.proporEscala && atual.acoes?.includes('confirmarEscalaVidaMinisterio')) {
+        const oferta = resultado.previa ? { tipo: 'escala_vm', id: randomUUID(), inicio: plano.inicio, fim: plano.fim,
+          assinatura: hashMuse(JSON.stringify(resultado.previa)), expira: Date.now() + 900000 } : null;
+        const salvo = await db.query(`UPDATE muse_piloto p SET proposta=$1::jsonb FROM acessos_app a
+          WHERE a.publicador_id=p.publicador_id AND a.super_admin IS TRUE AND p.publicador_id=$2
+          AND p.chave_hash=$3 AND p.expira_em>clock_timestamp()
+          AND 'gravar_vida_ministerio'=ANY(p.escopos) AND 'sugerir_vida_ministerio'=ANY(p.escopos)`,
+        [oferta && JSON.stringify(oferta), piloto.publicador_id, hash]);
+        if (!salvo.rowCount) return respostaMuse({ erro: 'Permissão alterada durante a prévia.' }, 403);
+        if (oferta) {
+          resposta.propostaId = oferta.id;
+          resposta.expiraEm = new Date(oferta.expira).toISOString();
+          resposta.texto += '\n\nApresente todas as sugestões. Aguarde uma nova mensagem de confirmação explícita para chamar confirmarEscalaVidaMinisterio.';
+        }
+      }
+      await auditarMuse(db, evento, 200);
+      return respostaMuse(resposta);
+    }
     await auditarMuse(db, evento, 200);
-    if (simular) return respostaMuse({ operacao: evento, acesso: atual, datas: resultado.datas ?? [],
-      texto: texto + '\n\nNada foi gravado. Preserve as partes já atribuídas e deixe as vagas sem candidato para revisão. Os comentários iniciais, finais e o cântico do meio acompanham a presidência.' });
     return respostaMuse({ operacao: evento, acesso: atual, texto, paginacao: resultado.paginacao });
   } catch {
     await db?.query('ROLLBACK').catch(() => {});

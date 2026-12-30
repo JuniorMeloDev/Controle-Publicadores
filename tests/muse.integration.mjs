@@ -1,3 +1,4 @@
+import { gravarAtribuicoesVidaMinisterio } from '../app/lib/life-ministry-save.js';
 import * as planejados from '../app/lib/muse-acessos.js';
 // Executar com node --env-file=.env.local tests/muse.integration.mjs
 import assert from 'node:assert/strict';
@@ -266,5 +267,59 @@ try {
   assert.equal((await trocar({ ...aceitar, propostaId: expirada.propostaId }, true)).status, 409);
   assert.equal((await admin.DELETE(req('DELETE'))).status, 200);
   assert.equal((await trocar(aceitar, true)).status, 401);
+  // Gravação de escala com tabelas temporárias e proposta gerada pela consulta.
+  const cred = await (await criar()).json();
+  await db.query("ALTER TABLE reunioes_registro ADD COLUMN tipo text DEFAULT 'Meio de Semana'");
+  await db.query('CREATE TEMP TABLE configuracoes_gerais(ano int,dia_meio_semana int,dia_fim_semana int)');
+  await db.query('CREATE TEMP TABLE eventos_especiais(data date,tipo text,nome text)');
+  await db.query('CREATE TEMP TABLE reunioes_dados(data_reuniao date,reuniao_id int,dados_json jsonb)');
+  await db.query("INSERT INTO reunioes_dados VALUES ('2030-01-09',7,'{}')");
+  await db.query('CREATE TEMP TABLE designacoes_reuniao(id serial,data_reuniao date,reuniao_id int,publicador_id int,nome_parte text,descricao_semana text)');
+  const simulacao = { inicio: '2030-01-09', fim: '2030-01-09', vagas: [
+    { reuniaoId: 7, slot: 'presidente', publicadorId: 2, situacao: 'Sugestão' },
+    { reuniaoId: 7, slot: 'oracao_final', publicadorId: null, situacao: 'Sem candidato' },
+    { reuniaoId: 7, slot: 'oracao_inicial', publicadorId: 3, situacao: 'Já na escala' },
+  ] };
+  let falhar = false;
+  const contexto = { ...deps, ...politica, randomUUID, gravarAtribuicoesVidaMinisterio,
+    responsavelDasRegrasDoAssistente: async () => 1, bloquearRegrasDoResponsavel: async () => {},
+    getUserAccess: async () => ({ isSuperAdmin: true, permissions: buildAllPermissions() }),
+    executarConsultaAssistente: async (_, __, plano, ___, opcoes) => {
+      assert.equal(plano.acao, 'vida_ministerio');
+      assert.ok(opcoes.somenteLeitura);
+      return { texto: 'Prévia', previa: opcoes.proporEscala ? simulacao : null };
+    },
+    registerAuditLog: async () => { if (falhar) throw new Error('Falha de teste'); },
+  };
+  const gerar = loadRoute('../../app/api/muse/v1/consulta/route.js', contexto);
+  const salvarVm = loadRoute('../../app/api/muse/v1/vida-ministerio/confirmar/route.js', contexto);
+  const escalar = async () => (await gerar.POST(req('POST', { operacao: 'sugerir_vida_ministerio',
+    inicio: simulacao.inicio, fim: simulacao.fim }, cred.chave))).json();
+  const gravar = dados => salvarVm.POST(req('POST', dados, cred.chave));
+  const quantidade = async () => (await db.query('SELECT count(*)::int AS n FROM designacoes_reuniao')).rows[0].n;
+  const leitura = ['sugerir_vida_ministerio'];
+  const escrita = [...leitura, 'gravar_vida_ministerio'];
+  const alterar = async (anteriores, escopos) => assert.equal((await admin.PATCH(req('PATCH',
+    { anteriores, escopos, expira_em: cred.expira_em }))).status, 200);
+  await alterar(['designacoes'], leitura);
+  assert.equal((await escalar()).propostaId, undefined);
+  assert.equal((await gravar({ propostaId: randomUUID(), confirmar: true })).status, 403);
+  await alterar(leitura, escrita);
+  const proposta = { propostaId: (await escalar()).propostaId, confirmar: true };
+  assert.ok(proposta.propostaId);
+  assert.equal((await gravar({ ...proposta, confirmar: false })).status, 400);
+  assert.equal((await gravar({ ...proposta, vagas: [] })).status, 400);
+  simulacao.vagas[0].publicadorId = 3;
+  assert.equal((await gravar(proposta)).status, 409);
+  simulacao.vagas[0].publicadorId = 2;
+  falhar = true;
+  assert.equal((await gravar(proposta)).status, 503);
+  assert.equal(await quantidade(), 0);
+  falhar = false;
+  assert.equal((await (await gravar(proposta)).json()).total, 1);
+  assert.equal((await gravar(proposta)).status, 200);
+  assert.equal(await quantidade(), 4);
+  await alterar(escrita, leitura);
+  assert.equal((await gravar(proposta)).status, 403);
   console.log('Muse — integração com PostgreSQL concluída em tabelas temporárias.');
 } finally { await db.end(); }

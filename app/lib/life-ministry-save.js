@@ -35,6 +35,7 @@ export async function gravarAtribuicoesVidaMinisterio(client, vagas) {
     const presidente = itens.find(vaga => vaga.slot === 'presidente');
     if (presidente) {
       for (const slot of chairmanshipSlots) {
+        if (!presidente.substituida && (externas.has(slot) || salvas.has(slot))) continue;
         if (externas.has(slot)) return false;
         const explicita = itens.find(vaga => vaga.slot === slot);
         if (explicita) {

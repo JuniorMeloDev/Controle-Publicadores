@@ -12,7 +12,7 @@ export async function acessoMuse(db, titular) {
   const admin = titular.super_admin === true;
   const perfil = admin ? null : (await listarPerfisMuse(db, titular.publicador_id))[0];
   const permite = op => admin || (perfil?.salvos.includes(op) && perfil.disponiveis.includes(op));
-  const consultas = Object.keys(escoposMuse).filter(op => op !== 'substituir' && titular.escopos.includes(op) && permite(op));
+  const consultas = Object.keys(escoposMuse).filter(op => op !== 'substituir' && op !== 'gravar_vida_ministerio' && titular.escopos.includes(op) && permite(op));
   const acesso = { consultas, areasRecusas: [] };
   if (consultas.includes('avisos_recusas')) {
     if (admin) acesso.areasRecusas = Object.values(REFUSAL_ASSIGNMENT_TYPES);
@@ -24,12 +24,14 @@ export async function acessoMuse(db, titular) {
       acesso.areasRecusas = rows.map(row => REFUSAL_ASSIGNMENT_TYPES[row.origem]);
     }
   }
+  if (consultas.includes('sugerir_vida_ministerio') && titular.escopos.includes('gravar_vida_ministerio') &&
+      permite('gravar_vida_ministerio')) acesso.acoes = ['confirmarEscalaVidaMinisterio'];
   if (!titular.escopos.includes('substituir')) return acesso;
   const elegiveis = areasMuse.filter(area => permite('sugerir:' + area));
   if (!elegiveis.length) return acesso;
   acesso.areasSugestao = elegiveis.map(area => REFUSAL_ASSIGNMENT_TYPES[area]);
   acesso.areasTroca = elegiveis.filter(area => permite('substituir:' + area)).map(area => REFUSAL_ASSIGNMENT_TYPES[area]);
-  acesso.acoes = ['sugerirSubstitutos'];
+  acesso.acoes = [...(acesso.acoes ?? []), 'sugerirSubstitutos'];
   if (acesso.areasTroca.length) acesso.acoes.push('prepararSubstituicao', 'confirmarSubstituicao');
   acesso.regraSubstituicao = 'Use somente as alternativas validadas pelo aplicativo para a parte. Para atualizar a lista, use sugerirSubstitutos. Nunca deduza elegibilidade pela escala.';
   return acesso;

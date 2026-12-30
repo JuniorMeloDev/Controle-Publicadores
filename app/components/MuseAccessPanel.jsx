@@ -55,9 +55,11 @@ export default function MuseAccessPanel() {
     const lista = new Set(marcados);
     if (valor) {
       lista.add(op);
+      if (op === 'gravar_vida_ministerio') lista.add('sugerir_vida_ministerio');
       if (op.startsWith('substituir:')) lista.add(op.replace('substituir:', 'sugerir:'));
     } else {
       lista.delete(op);
+      if (op === 'sugerir_vida_ministerio') lista.delete('gravar_vida_ministerio');
       if (op.startsWith('sugerir:')) lista.delete(op.replace('sugerir:', 'substituir:'));
     }
     setMarcados([...lista]);

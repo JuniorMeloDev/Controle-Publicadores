@@ -7,12 +7,14 @@ export const escoposMuse = {
   horas: 'Horas de serviço de campo por grupo, sem nomes',
   avisos_recusas: 'Sininho — recusas das áreas sob minha responsabilidade, com nome, parte e data',
   pdf_designacoes: 'Gerar PDFs das escalas por link temporário. Quem receber o link poderá baixar por 10 minutos.',
-  sugerir_vida_ministerio: 'Sugerir a escala de Vida e Ministério com as partes importadas, sem gravar',
+  sugerir_vida_ministerio: 'Sugerir a escala de Vida e Ministério com as partes importadas',
+  gravar_vida_ministerio: 'Gravar as sugestões de Vida e Ministério após confirmar a prévia',
   substituir: 'Substituir publicadores em Vida e Ministério e privilégios mecânicos',
 };
 
 export function escoposValidos(lista) {
-  return Array.isArray(lista) && lista.length > 0 && lista.length === new Set(lista).size &&
+  return Array.isArray(lista) && lista.length > 0 &&
+    (!lista.includes('gravar_vida_ministerio') || lista.includes('sugerir_vida_ministerio')) && lista.length === new Set(lista).size &&
     lista.every(item => typeof item === 'string' && Object.hasOwn(escoposMuse, item));
 }
 

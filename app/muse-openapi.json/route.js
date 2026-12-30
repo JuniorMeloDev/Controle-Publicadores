@@ -91,14 +91,31 @@ export async function GET(request) {
     consulta('pdf_designacoes', 'Para gerar o PDF oficial de uma escala salva em até 31 dias. Se faltar a área ou o período, pergunte. Entregue o link exato de download apenas ao solicitante e informe a validade. Quem tiver o link poderá baixar. Não envie a terceiros.', {
       area: { type: 'string', enum: ['vida_ministerio', 'privilegios_mecanicos', 'limpeza'] },
     }, ['area']),
-    consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Apresente as sugestões por data sem acrescentar nomes, sem pedir a apostila e sem gravar. Preserve as partes já preenchidas.', {}),
+    consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Apresente as sugestões por data sem acrescentar nomes, sem pedir a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.8.0' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.9.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
     paths: {
+      '/api/muse/v1/vida-ministerio/confirmar': { post: {
+        operationId: 'confirmarEscalaVidaMinisterio', summary: 'Gravar a escala de Vida e Ministério após aprovação',
+        description: 'Use somente após nova mensagem explícita do titular aprovando a prévia completa gerada por sugerir_vida_ministerio. Nunca execute em tarefas agendadas ou com base no pedido inicial. Se o usuário pediu ajustes, não grave a prévia anterior. A última proposta vale por 15 minutos. Em conflito, gere nova prévia e peça nova aprovação.',
+        requestBody: { required: true, content: { 'application/json': { schema: {
+          type: 'object', additionalProperties: false, required: ['propostaId', 'confirmar'],
+          properties: { propostaId: { type: 'string', format: 'uuid' }, confirmar: { type: 'boolean', enum: [true] } },
+        } } } },
+        responses: {
+          200: { description: 'Gravada somente se confirmada for true', content: { 'application/json': { schema: {
+            type: 'object', properties: { confirmada: { type: 'boolean' }, texto: { type: 'string' }, total: { type: 'integer' } },
+          } } } },
+          400: { description: 'Confirmação inválida' }, 401: { description: 'Chave inválida' },
+          403: { description: 'Gravação não autorizada' }, 409: { description: 'Peça nova prévia e confirmação' },
+          429: { description: 'Limite de consultas' }, 503: { description: 'Confira a escala antes de repetir' },
+        },
+      } },
+
       '/api/muse/v1/substituicoes/sugerir': troca('sugerirSubstitutos'),
       '/api/muse/v1/substituicoes/preparar': troca('prepararSubstituicao'),
       '/api/muse/v1/substituicoes/confirmar': troca('confirmarSubstituicao'),
@@ -110,6 +127,7 @@ export async function GET(request) {
         200: { description: 'Resultado ou pedido de esclarecimento', content: { 'application/json': { schema: {
           type: 'object', properties: {
             operacao: { type: 'string' }, texto: { type: 'string' },
+            propostaId: { type: 'string', format: 'uuid' }, confirmada: { type: 'boolean' },
             download: { type: 'string', format: 'uri' }, expiraEm: { type: 'string', format: 'date-time' },
             datas: { type: 'array', items: { type: 'string', format: 'date' } },
             acesso: { type: 'object', properties: {

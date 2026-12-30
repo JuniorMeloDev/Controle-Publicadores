@@ -423,7 +423,7 @@ function publicadoresVidaMinisterio(client) {
       WHERE g.id IS NULL OR g.ativo = TRUE ORDER BY p.nome_completo, p.id`);
 }
 
-async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = false, responsavelId, somenteLeitura = false } = {}) {
+async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = false, responsavelId, somenteLeitura = false, proporEscala = false } = {}) {
   const intervalo = plano.inicio && plano.fim && (somenteLeitura || plano.inicio !== plano.fim);
   const inicio = intervalo ? plano.inicio : calendarWeekStart(plano.inicio || plano.fim || hoje);
   const fim = intervalo ? plano.fim : addCalendarDays(inicio, 6);
@@ -463,7 +463,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       WHERE d.data_reuniao = ANY($1::date[]) ORDER BY d.id`, [programadas.map(reuniao => reuniao.data)]),
     getPublisherAssignments(client, {
       origem: 'vida_ministerio',
-      includeMeetingStatus: !bloquearReunioes,
+      includeMeetingStatus: somenteLeitura || !bloquearReunioes,
       until: addCalendarDays(calendarWeekStart(fim), regras?.intervalo ? 13 : 6),
     }),
     responsavelId ? listarExclusoes(client, responsavelId) : [],
@@ -567,7 +567,10 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
     (sugestoes.length
       ? '\n\nAs novas sugestões precisam de confirmação para entrar na escala.'
       : '\n\nNenhuma atribuição nova foi sugerida.') + origem;
-  if (somenteLeitura) return { texto, datas: programadas.map(r => r.data) };
+  if (somenteLeitura) return {
+    texto, datas: programadas.map(r => r.data),
+    ...(proporEscala && sugestoes.length && { previa: { inicio, fim, vagas, cancelamentos, avisoSemPrograma } }),
+  };
   if (!sugestoes.length) return { texto, previa: null };
 
   const idsEditaveis = new Set(Object.values(elegiveis).flat());

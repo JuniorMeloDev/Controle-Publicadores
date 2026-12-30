@@ -973,6 +973,11 @@ test('prévia do Muse usa partes sem atribuição e respeita privilégios mecân
   } };
   const resultado = await consultar(db, semSalvar, { acao: 'vida_ministerio', inicio: data, fim: data }, data,
     { responsavelId: 7, somenteLeitura: true });
+  const proposta = bloquearReunioes => consultar(db, permissoes, { acao: 'vida_ministerio', inicio: data, fim: data }, data,
+    { responsavelId: 7, somenteLeitura: true, proporEscala: true, bloquearReunioes });
+  const { previa } = await proposta(false);
+  assert.ok(previa.vagas.some(v => v.situacao === 'Sugestão'));
+  assert.deepEqual((await proposta(true)).previa, previa);
   assert.deepEqual(Array.from(resultado.datas), [data]);
   assert.match(resultado.texto, /Parte fictícia/);
   assert.match(resultado.texto, /Perfil Livre/);

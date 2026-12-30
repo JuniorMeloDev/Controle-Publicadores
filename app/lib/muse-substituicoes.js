@@ -109,7 +109,7 @@ async function confirmar(db, titular, permissoes, pedido, oferta, hoje, politica
   if (!apenas(pedido, ['propostaId', 'confirmar', 'autorizarExcecao']) || pedido.confirmar !== true ||
       typeof pedido.propostaId !== 'string' || ('autorizarExcecao' in pedido && typeof pedido.autorizarExcecao !== 'boolean'))
     return erro('É necessário confirmar expressamente a proposta apresentada.');
-  if (!oferta || oferta.id !== pedido.propostaId) return erro(conflito, 409);
+  if (!oferta || oferta.tipo === 'escala_vm' || oferta.id !== pedido.propostaId) return erro(conflito, 409);
   if (oferta.confirmada) return sucesso({ confirmada: true, texto: 'A troca já foi registrada.' });
   if (oferta.expira <= Date.now() || oferta.previa.data < hoje) return erro(conflito, 409);
   if (oferta.previa.excecao !== (pedido.autorizarExcecao === true))
