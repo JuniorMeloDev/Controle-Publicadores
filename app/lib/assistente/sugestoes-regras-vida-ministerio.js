@@ -47,8 +47,8 @@ export async function prepararTabelasSugestoesRegras(db) {
   await tabelas.get(db);
 }
 
-export async function lerPoliticaVidaMinisterioCongregacao(db, { bloquear = false } = {}) {
-  await prepararTabelasSugestoesRegras(db);
+export async function lerPoliticaVidaMinisterioCongregacao(db, { bloquear = false, somenteLeitura = false } = {}) {
+  if (!somenteLeitura) await prepararTabelasSugestoesRegras(db);
   const { rows } = await db.query(
     `SELECT politica FROM assistente_regras_vm_congregacao WHERE id = 1${bloquear ? ' FOR UPDATE' : ''}`
   );

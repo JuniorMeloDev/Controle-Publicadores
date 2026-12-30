@@ -13,7 +13,7 @@ const refusalsForRecipient = `FROM designacoes_recusas_avisos n
 
 // A primeira leitura fixa o início do acompanhamento sem reenviar o histórico.
 // O cursor pertence ao consumidor e não altera a leitura do sininho no aplicativo.
-export async function getRefusalUpdates(client, userId, today, after) {
+export async function getRefusalUpdates(client, userId, today, after, sugerir) {
   if (after === undefined) {
     const { rows } = await client.query(`SELECT COALESCE(MAX(n.id), 0)::text AS cursor
       FROM designacoes_recusas_avisos n WHERE n.destinatario_id=$1`, [userId]);
@@ -25,15 +25,25 @@ export async function getRefusalUpdates(client, userId, today, after) {
     ${refusalsForRecipient} AND n.id > $2::bigint AND left(r.dados->>'data_reuniao', 10) >= $3
     ORDER BY n.id LIMIT 51`, [userId, after, today]);
   if (!rows.length) return { cursor: after, avisos: [], temMais: false };
-  const batch = rows.slice(0, 50);
+  const batch = rows.slice(0, sugerir ? 3 : 50);
   const dates = batch.map(row => row.data).sort();
   const active = await getActiveAssignments(client, { today: dates[0], until: dates.at(-1) });
-  const versions = new Set(active.map(assignmentVersion));
-  const avisos = batch.filter(row => versions.has(row.versao)).map(row => ({
-    id: 'recusa:' + row.id, criadoEm: new Date(row.criado_em).toISOString(),
-    area: Object.hasOwn(REFUSAL_ASSIGNMENT_TYPES, row.origem) ? REFUSAL_ASSIGNMENT_TYPES[row.origem] : 'Designações',
-    publicador: row.nome || 'Publicador', parte: row.parte, data: row.data, urgente: row.data === today,
-  }));
+  const versions = new Map(active.map(item => [assignmentVersion(item), item]));
+  const avisos = [];
+  for (const row of batch) {
+    const item = versions.get(row.versao);
+    if (!item) continue;
+    const aviso = {
+      id: 'recusa:' + row.id, criadoEm: new Date(row.criado_em).toISOString(),
+      area: Object.hasOwn(REFUSAL_ASSIGNMENT_TYPES, row.origem) ? REFUSAL_ASSIGNMENT_TYPES[row.origem] : 'Designações',
+      publicador: row.nome || 'Publicador', parte: row.parte, data: row.data, urgente: row.data === today,
+    };
+    if (sugerir && item.origem === row.origem) {
+      const sugestao = await sugerir(item, aviso.area);
+      if (sugestao) aviso.substituicao = sugestao;
+    }
+    avisos.push(aviso);
+  }
   return { cursor: String(batch.at(-1).id), temMais: rows.length > batch.length, avisos };
 }
 

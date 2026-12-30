@@ -398,10 +398,10 @@ export async function lerRegrasVidaMinisterioLegadas(db, responsavelId) {
   return rows[0]?.politica || null;
 }
 
-export async function lerRegrasVidaMinisterio(db, responsavelId) {
+export async function lerRegrasVidaMinisterio(db, responsavelId, opcoes) {
   if (!responsavelId) return null;
   const [congregacao, pessoal] = await Promise.all([
-    lerPoliticaVidaMinisterioCongregacao(db),
+    lerPoliticaVidaMinisterioCongregacao(db, opcoes),
     lerRegrasVidaMinisterioLegadas(db, responsavelId),
   ]);
   const temPoliticaCompartilhada = congregacao.textos?.length || congregacao.intervalo ||

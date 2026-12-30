@@ -35,6 +35,7 @@ export function canAccessRoute(access, pathname, method = 'GET') {
   if (!access) return false;
   const { permissions, isSuperAdmin } = access;
   if (pathname === '/api/admin/muse') return isSuperAdmin && ['GET', 'POST', 'PATCH', 'DELETE'].includes(method);
+  if (pathname === '/api/admin/muse/acessos') return isSuperAdmin && ['GET', 'PUT'].includes(method);
   if (pathname === '/admin/gestao-acessos' || pathname === '/api/admin/gestao-acessos') return isSuperAdmin;
   if (pathname === '/api/admin/notificacoes/avisos-gerais') return isSuperAdmin && method === 'POST';
   if (pathname === '/admin/gerenciar/atualizacoes' || pathname === '/api/admin/atualizacoes-cadastrais') return isSuperAdmin;

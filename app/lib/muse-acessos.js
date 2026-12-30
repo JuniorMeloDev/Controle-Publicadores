@@ -1,0 +1,53 @@
+import { REFUSAL_ASSIGNMENT_TYPES } from './assignment-refusal-responsibles.js';
+import { acaoParaSubstituirRecusa, podeConfirmarSubstituicao, podeConsultar } from './assistente/politica.js';
+import { buildAllPermissions, normalizePermissions } from './access-control.js';
+
+export const areasMuse = Object.keys(REFUSAL_ASSIGNMENT_TYPES).filter(acaoParaSubstituirRecusa);
+export const recursosMuse = {
+  designacoes: 'Consultar a escala da congregação',
+  confirmacoes: 'Ver confirmações e recusas de todas as áreas',
+  assistencia: 'Ver assistência geral das reuniões',
+  horas: 'Ver horas por grupo, sem nomes',
+  avisos_recusas: 'Receber as recusas destinadas à conta',
+  ...Object.fromEntries(areasMuse.flatMap(area => [
+    ['sugerir:' + area, REFUSAL_ASSIGNMENT_TYPES[area] + ' · Sugerir substitutos'],
+    ['substituir:' + area, REFUSAL_ASSIGNMENT_TYPES[area] + ' · Preparar e confirmar trocas'],
+  ])),
+};
+
+export function recursosDisponiveis(conta) {
+  if (!conta.ativa) return [];
+  const permissoes = conta.super_admin ? buildAllPermissions() : normalizePermissions(conta.permissoes);
+  const disponiveis = [];
+  for (const op of ['designacoes', 'confirmacoes', 'assistencia', 'horas']) {
+    if (podeConsultar(permissoes, op === 'horas' ? 'horas-servico' : op)) disponiveis.push(op);
+  }
+  if (conta.areas.length || permissoes.actions.designacoes_confirmacoes) disponiveis.push('avisos_recusas');
+  for (const area of areasMuse) {
+    if (!conta.super_admin && !conta.areas.includes(area)) continue;
+    const acao = acaoParaSubstituirRecusa(area);
+    if (podeConsultar(permissoes, acao)) disponiveis.push('sugerir:' + area);
+    if (podeConfirmarSubstituicao(permissoes, acao)) disponiveis.push('substituir:' + area);
+  }
+  return disponiveis;
+}
+
+export function selecaoValida(selecao, disponiveis) {
+  return Array.isArray(selecao) && new Set(selecao).size === selecao.length &&
+    selecao.every(op => disponiveis.includes(op) && (!op.startsWith('substituir:') ||
+      selecao.includes(op.replace('substituir:', 'sugerir:'))));
+}
+
+export async function listarPerfisMuse(db, id = null) {
+  const { rows } = await db.query(`SELECT p.id, p.nome_completo, p.nome_chamado, a.super_admin, a.permissoes,
+    (a.publicador_id IS NOT NULL AND (g.id IS NULL OR g.ativo IS TRUE)) AS ativa,
+    ARRAY(SELECT x.origem FROM designacoes_recusas_responsaveis x WHERE x.publicador_id=p.id ORDER BY x.origem) AS areas,
+    COALESCE(m.recursos,'{}'::text[]) AS salvos, COALESCE(m.revisao,0) AS revisao
+    FROM publicadores p LEFT JOIN acessos_app a ON a.publicador_id=p.id
+    LEFT JOIN grupos g ON g.id=p.grupo_id LEFT JOIN muse_acessos_planejados m ON m.publicador_id=p.id
+    WHERE ($1::int IS NULL OR p.id=$1) ORDER BY p.nome_completo,p.id`, [id]);
+  return rows.map(conta => ({
+    id: conta.id, nome: conta.nome_completo, apelido: conta.nome_chamado, ativa: conta.ativa,
+    areas: conta.areas, disponiveis: recursosDisponiveis(conta), salvos: conta.salvos, revisao: conta.revisao,
+  }));
+}

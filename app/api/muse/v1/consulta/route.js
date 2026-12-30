@@ -1,3 +1,4 @@
+import { sugerirParaAvisoMuse } from '@/app/lib/muse-substituicoes';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusalUpdates } from '@/app/lib/assignment-refusals';
 import { executarConsultaAssistente } from '@/app/lib/assistente/consultas';
@@ -46,8 +47,11 @@ export async function POST(request) {
     await db.query("SET LOCAL statement_timeout = '8s'");
     const opcoes = agenda ? { paginaAgenda: dados.pagina ?? 1 } : {};
     const sininho = evento === 'avisos_recusas';
+    const sugerir = acesso.areasSugestao?.length
+      ? (item, area) => acesso.areasSugestao.includes(area) ? sugerirParaAvisoMuse(db, piloto.publicador_id, item, hoje) : null
+      : undefined;
     const resultado = sininho
-      ? await getRefusalUpdates(db, piloto.publicador_id, hoje, plano.apos)
+      ? await getRefusalUpdates(db, piloto.publicador_id, hoje, plano.apos, sugerir)
       : await executarConsultaAssistente(db, permissoes, plano, hoje, opcoes);
     await db.query('COMMIT');
     const vigente = await db.query(`SELECT escopos, publicador_id, super_admin FROM muse_piloto JOIN acessos_app USING (publicador_id)
@@ -57,8 +61,9 @@ export async function POST(request) {
       return invalida();
     }
     const atual = await acessoMuse(db, vigente.rows[0]);
-    if (!atual.consultas.includes(evento) || (sininho && !vigente.rows[0].super_admin &&
-        resultado.avisos.some(aviso => !atual.areasRecusas.includes(aviso.area)))) {
+    if (!atual.consultas.includes(evento) || (sininho &&
+        resultado.avisos.some(aviso => !atual.areasRecusas.includes(aviso.area) ||
+          (aviso.substituicao && !atual.areasSugestao?.includes(aviso.area))))) {
       await auditarMuse(db, evento, 403);
       return respostaMuse({ erro: 'Permissão removida durante a consulta.' }, 403);
     }
@@ -66,7 +71,8 @@ export async function POST(request) {
       await auditarMuse(db, evento, 200);
       return respostaMuse({ operacao: evento, acesso: atual, cursor: resultado.cursor, temMais: resultado.temMais, avisos: resultado.avisos });
     }
-    const texto = resultado.texto.replace(/\[.*?\]\(\/admin\/[^)]*\)/g, '').trim();
+    const texto = resultado.texto.replace(/\[.*?\]\(\/admin\/[^)]*\)/g, '').trim() +
+      (agenda ? '\n\n' + (atual.regraSubstituicao || 'A escala não valida substitutos. Não use estes registros para recomendar nomes.') : '');
     await auditarMuse(db, evento, 200);
     return respostaMuse({ operacao: evento, acesso: atual, texto, paginacao: resultado.paginacao });
   } catch {

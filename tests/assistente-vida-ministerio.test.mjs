@@ -544,6 +544,56 @@ test('a edição recebe até três designações anteriores de Vida e Ministéri
   });
 });
 
+test('Muse e Assistente excluem publicador livre sem cargo do discurso de Tesouros, inclusive na escolha e revalidação', async () => {
+  const data = '2030-01-09';
+  const parte = 'Discurso fictício (10 min)';
+  const pessoas = [
+    ['Titular Fictício', ['anciao']], ['Livre Fictício', []], ['Ancião Fictício', ['anciao']], ['Servo Fictício', ['servo_ministerial']],
+  ].map(([nome_completo, privilegios], i) => ({ id: i + 1, nome_completo, privilegios, sexo: 'Masculino' }));
+  const designacao = { id: 'vida-51', publicador_id: 1, reuniao_id: 10, data_reuniao: data, nome_parte: parte,
+    nome_completo: pessoas[0].nome_completo, origem: 'vida_ministerio', categoria: 'Vida e Ministério' };
+  const db = { async query(sql) {
+    if (sql.includes('FROM reunioes_registro r')) return { rows: [{ id: 10, data, tipo: 'Meio de Semana',
+      dados_json: { treasures: [{ title: parte }], designacoes_slots: { 51: 'tesouro_0' } } }] };
+    if (sql.includes('FROM designacoes_reuniao d')) return { rows: [{ ...designacao, id: 51 }] };
+    if (sql.includes('FROM publicadores p')) return { rows: pessoas };
+    if (sql.includes('SAVEPOINT sugestao_muse')) return {};
+    if (sql.startsWith('UPDATE muse_piloto')) return { rows: [] };
+    assert.fail(sql);
+  } };
+  let regrasAtivas = null;
+  const executarConsultaAssistente = consultas({ listarExclusoes: async () => [], lerRegrasVidaMinisterio: async () => regrasAtivas });
+  const planoDaSubstituicao = consultas({}, 'planoDaSubstituicao');
+  const fonte = readFileSync(new URL('../app/lib/muse-substituicoes.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
+  const { preparar, sugerirParaAvisoMuse } = vm.runInNewContext(fonte + '\n({ preparar, sugerirParaAvisoMuse })', {
+    REFUSAL_ASSIGNMENT_TYPES: { vida_ministerio: designacao.categoria }, getUserAccess: async () => ({ permissions: permissoes }),
+    ...politica, executarConsultaAssistente, planoDaSubstituicao, getRefusedAssignment: async () => designacao,
+    responsavelDasRegrasDoAssistente: async () => 99,
+  });
+  const politicaMuse = { areasSugestao: [designacao.categoria], areasTroca: [designacao.categoria] };
+  const aviso = await sugerirParaAvisoMuse(db, 99, designacao, data);
+  assert.deepEqual(Array.from(aviso.alternativas).sort(), ['Ancião Fictício', 'Servo Fictício']);
+  const pedido = { recusaId: 'recusa:1' };
+  assert.equal((await preparar(db, 99, permissoes, pedido, data, true, {})).status, 403);
+  const sugerir = async () => (await preparar(db, 99, permissoes, pedido, data, true, politicaMuse)).body;
+  const lista = await sugerir();
+  assert.match(lista.requisito, /Anciãos ou servos ministeriais/);
+  assert.deepEqual(Array.from(lista.alternativas).sort(), ['Ancião Fictício', 'Servo Fictício']);
+  assert.doesNotMatch(lista.texto, /Livre Fictício/);
+  const invalida = await preparar(db, 99, permissoes, { ...pedido, substituto: 'Livre Fictício' }, data, false, politicaMuse);
+  assert.equal(invalida.body.propostaId, undefined);
+  assert.match(invalida.body.texto, /não está entre os candidatos/);
+  const validar = publicadorId => executarConsultaAssistente(db, permissoes, planoDaSubstituicao(designacao), data,
+    { responsavelId: 99, designacaoRecusada: designacao, pedidoSubstituicao: { publicadorId } });
+  assert.equal((await validar(2)).substituicao, undefined);
+  assert.equal((await validar(4)).substituicao.publicadorId, 4);
+  pessoas[3].privilegios = [];
+  assert.equal((await validar(4)).substituicao, undefined);
+  regrasAtivas = { listas: { tesouros: { ids: ['2'] } } };
+  assert.equal((await sugerir()).alternativas.length, 0);
+});
+
 test('substitutos de Vida e Ministério ranqueia candidatos elegíveis para a parte solicitada', async () => {
   let gravadas = [];
   let regra = null;

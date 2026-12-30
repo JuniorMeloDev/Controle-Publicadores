@@ -604,6 +604,7 @@ function responderSubstituicao({ candidatos, vaga, pedido, cabecalho, link, exce
       texto: cabecalho + aviso + '\n\n' + tabela(['Candidato', 'Última designação registrada'],
         alternativas.map(item => [item.nome, item.ultima_designacao ? formatDateBR(item.ultima_designacao) : 'Sem registro anterior'])) +
         '\n\nDigite o nome de um candidato. O primeiro nome basta se identificar uma só pessoa.' + rodape,
+      excecao,
       alternativas: alternativas.map(item => item.nome),
       candidatosExibidos: alternativas.map(item => item.id),
     };
@@ -635,7 +636,7 @@ function responderSubstituicao({ candidatos, vaga, pedido, cabecalho, link, exce
     substituicao: { ...vaga, publicadorId: candidato.id, nome: candidato.nome, excecao } };
 }
 
-async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, designacaoRecusada, pedidoSubstituicao, redistribuir }) {
+async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, designacaoRecusada, pedidoSubstituicao, redistribuir, somenteLeitura }) {
   const inicio = plano.inicio || hoje;
   const fim = plano.fim || (plano.inicio ? plano.inicio : addCalendarDays(inicio, 13));
   const duracao = daysBetween(inicio, fim);
@@ -651,7 +652,7 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
       WHERE r.tipo = 'Meio de Semana' AND r.data BETWEEN $1::date AND $2::date
       ORDER BY r.data, r.id`, [inicio, fim]),
     getCalendarContext(client),
-    lerRegrasVidaMinisterio(client, responsavelId),
+    lerRegrasVidaMinisterio(client, responsavelId, { somenteLeitura }),
   ]);
   const programadas = reunioes.rows
     .map(reuniao => withCalendarState(reuniao, calendario))
@@ -753,13 +754,16 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
       tabela(['Data', 'Parte'], vagas.slice(0, 12).map(item => [formatDateBR(item.reuniao.data), item.rotulo])) + origem;
   }
 
-  const { reuniao, slot, rotulo } = vagas[0];
+  const { reuniao, slot, rotulo, titulo } = vagas[0];
   const candidatos = candidatosDaVaga(vagas[0]);
-  const cabecalho = `### Substitutos para ${textoSeguro(rotulo)}\n\n${formatDateBR(reuniao.data)}`;
+  const requisito = requisitoParaParteVidaMinisterio(slot, titulo, regras);
+  const cabecalho = `### Substitutos para ${textoSeguro(rotulo)}\n\n${formatDateBR(reuniao.data)}` +
+    (requisito ? '\n\nRequisito da parte — ' + textoSeguro(requisito) + '.' : '');
   const semCandidatos = 'Não encontrei candidatos disponíveis para essa parte com as regras da escala.';
   if (designacaoRecusada) {
-    return responderSubstituicao({ candidatos, vaga: { reuniaoId: reuniao.id, slot }, pedido: pedidoSubstituicao,
+    const resultado = responderSubstituicao({ candidatos, vaga: { reuniaoId: reuniao.id, slot }, pedido: pedidoSubstituicao,
       cabecalho, link: origem, semCandidatos });
+    return { ...(typeof resultado === 'string' ? { texto: resultado } : resultado), requisito };
   }
   if (!candidatos.length) return cabecalho + '\n\n' + semCandidatos + origem;
   return cabecalho + '\n\n' +

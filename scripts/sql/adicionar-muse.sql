@@ -23,3 +23,11 @@ CREATE TABLE IF NOT EXISTS muse_auditoria (
   evento text NOT NULL,
   status integer NOT NULL
 );
+
+-- Planejamento de permissões. Não emite credenciais nem habilita conexões.
+CREATE TABLE IF NOT EXISTS muse_acessos_planejados (
+  publicador_id integer PRIMARY KEY REFERENCES publicadores(id) ON DELETE CASCADE,
+  recursos text[] NOT NULL DEFAULT '{}',
+  revisao integer NOT NULL DEFAULT 1,
+  atualizado_em timestamptz NOT NULL DEFAULT now()
+);

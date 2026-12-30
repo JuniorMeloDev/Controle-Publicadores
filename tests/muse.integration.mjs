@@ -1,3 +1,4 @@
+import * as planejados from '../app/lib/muse-acessos.js';
 // Executar com node --env-file=.env.local tests/muse.integration.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -22,6 +23,7 @@ try {
   await db.query('SET search_path TO pg_temp');
   await db.query('CREATE TEMP TABLE acessos_app(publicador_id int PRIMARY KEY, super_admin boolean)');
   await db.query('INSERT INTO acessos_app VALUES (1,true), (2,false)');
+  await db.query('CREATE TEMP TABLE publicadores(id int PRIMARY KEY, grupo_id int, nome_chamado text, nome_completo text)');
   const sql = readFileSync(new URL('../scripts/sql/adicionar-muse.sql', import.meta.url), 'utf8').replaceAll('CREATE TABLE', 'CREATE TEMP TABLE');
   await db.query(sql);
   await db.query('UPDATE acessos_app SET super_admin = true');
@@ -76,7 +78,9 @@ try {
   const inicial = { consultas: ['designacoes'], areasRecusas: [] };
   assert.deepEqual(await (await perfil()).json(), { operacao: 'acesso', acesso: inicial });
   assert.equal((await perfil({ publicador_id: 2, super_admin: true })).status, 400);
-  assert.deepEqual(await (await consulta('designacoes')).json(), { operacao: 'designacoes', texto: 'Resultado', acesso: inicial });
+  const agenda = await (await consulta('designacoes')).json();
+  assert.deepEqual(agenda.acesso, inicial);
+  assert.match(agenda.texto, /^Resultado\n\nA escala não valida substitutos/);
   const avisos = apos => api.POST(req('POST', { operacao: 'avisos_recusas', apos }, chave));
   assert.equal((await avisos()).status, 403);
   const ampliados = ['designacoes', 'assistencia', 'avisos_recusas'];
@@ -90,7 +94,6 @@ try {
   assert.equal((await editar(['horas'])).status, 409);
   assert.equal((await consulta('assistencia')).status, 200);
   await db.query('ALTER TABLE acessos_app ADD COLUMN permissoes jsonb');
-  await db.query('CREATE TEMP TABLE publicadores(id int, grupo_id int, nome_chamado text, nome_completo text)');
   await db.query("INSERT INTO publicadores VALUES (1,NULL,NULL,'Perfil A'), (2,NULL,NULL,'Perfil B')");
   await db.query('CREATE TEMP TABLE grupos(id int, ativo boolean)');
   await db.query('CREATE TEMP TABLE designacoes_recusas_responsaveis(publicador_id int, origem text)');
@@ -129,14 +132,46 @@ try {
   assert.deepEqual(await areas(3), ['Privilégios mecânicos', 'Limpeza semanal e geral']);
   assert.deepEqual(await areas(4), []);
   assert.deepEqual(await areas(5), Object.values(REFUSAL_ASSIGNMENT_TYPES));
+  const comSugestoes = await getRefusalUpdates(db, 1, '2030-01-07', lote.cursor,
+    async item => item.origem === 'vida_ministerio' ? { alternativas: ['Perfil fictício'] } : null);
+  assert.equal(comSugestoes.temMais, true);
+  assert.equal(comSugestoes.avisos.length, 3);
+  assert.equal(comSugestoes.avisos.filter(a => a.substituicao).length, 1);
+  assert.equal((await getRefusalUpdates(db, 1, '2030-01-07', comSugestoes.cursor)).avisos.length, 1);
+  const planos = loadRoute('../../app/api/admin/muse/acessos/route.js', {
+    ...deps, ...planejados, registerAuditLog: async () => {},
+  });
+  const salvar = (id, recursos, revisao = 0) => planos.PUT(req('PUT', { id, recursos, revisao }));
+  await db.query(`UPDATE acessos_app SET permissoes='{"pages":{"assistente":true,"designacoes":true}}' WHERE publicador_id=2`);
+  await db.query(`UPDATE acessos_app SET permissoes='{"pages":{"assistente":true,"designacoes":true},"actions":{"privilegios_mecanicos_editar":true,"designacoes_salvar":true}}' WHERE publicador_id=3`);
+  id = 2;
+  assert.equal((await planos.GET(req('GET'))).status, 403);
+  assert.equal((await salvar(3, [])).status, 403);
+  id = 1;
+  assert.equal((await salvar(1, [])).status, 400);
+  const lista = (await (await planos.GET(req('GET'))).json()).perfis;
+  assert.ok(lista.every(p => p.id !== 1));
+  assert.equal((await salvar(2, ['sugerir:privilegios_mecanicos'])).status, 400);
+  assert.equal((await salvar(2, ['sugerir:vida_ministerio','substituir:vida_ministerio'])).status, 400);
+  assert.equal((await salvar(3, ['substituir:privilegios_mecanicos'])).status, 400);
+  assert.equal((await salvar(2, ['avisos_recusas','sugerir:vida_ministerio'])).status, 200);
+  assert.equal((await salvar(2, [])).status, 409);
+  assert.equal((await salvar(3, ['avisos_recusas','sugerir:privilegios_mecanicos','substituir:privilegios_mecanicos'])).status, 200);
+  assert.equal((await salvar(5, ['avisos_recusas'])).status, 200);
+  assert.deepEqual((await (await perfil()).json()).acesso.consultas, ampliados);
   const futuroPerfil = publicador_id => server.acessoMuse(db, { publicador_id, super_admin: false, escopos: Object.keys(muse.escoposMuse) });
-  assert.deepEqual(await futuroPerfil(2), { consultas: ['avisos_recusas'], areasRecusas: ['Vida e Ministério'] });
+  assert.deepEqual((await futuroPerfil(2)).areasRecusas, ['Vida e Ministério']);
+  assert.deepEqual((await futuroPerfil(2)).areasSugestao, ['Vida e Ministério']);
+  assert.deepEqual((await futuroPerfil(2)).areasTroca, []);
+  assert.deepEqual((await futuroPerfil(3)).areasTroca, ['Privilégios mecânicos']);
   assert.deepEqual((await futuroPerfil(3)).areasRecusas.sort(), (await areas(3)).sort());
   assert.deepEqual((await futuroPerfil(5)).areasRecusas.sort(), (await areas(5)).sort());
   assert.deepEqual(await futuroPerfil(4), { consultas: [], areasRecusas: [] });
   await db.query('UPDATE designacoes_recusas_responsaveis SET publicador_id = 3 WHERE publicador_id = 2');
   assert.deepEqual(await areas(2), []);
   assert.deepEqual(await futuroPerfil(2), { consultas: [], areasRecusas: [] });
+  assert.deepEqual((await futuroPerfil(3)).areasTroca, ['Privilégios mecânicos']);
+  assert.equal((await salvar(2, [], 1)).status, 200);
   assert.ok((await futuroPerfil(3)).areasRecusas.includes('Vida e Ministério'));
   assert.equal((await editar(['designacoes'], ampliados)).status, 200);
   assert.equal((await avisos(lote.cursor)).status, 403);
@@ -155,7 +190,7 @@ try {
   assert.equal((await consulta('designacoes', nova.chave)).status, 401);
   assert.deepEqual((await db.query('SELECT evento FROM muse_auditoria ORDER BY id')).rows.map(x => x.evento),
     ['ativacao', 'assistencia', 'invalida', 'acesso', 'invalida', 'designacoes', 'avisos_recusas', 'permissoes', 'acesso', 'assistencia',
-      'avisos_recusas', 'avisos_recusas', 'avisos_recusas', 'avisos_recusas', 'permissoes', 'avisos_recusas', 'assistencia',
+      'avisos_recusas', 'avisos_recusas', 'avisos_recusas', 'avisos_recusas', 'acesso', 'permissoes', 'avisos_recusas', 'assistencia',
       'limite', 'ativacao', 'revogacao']);
   const fonteTroca = readFileSync(new URL('../app/lib/muse-substituicoes.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
@@ -167,7 +202,7 @@ try {
     nome_completo: 'Perfil Fictício', data_reuniao: '2030-01-09', nome_parte: 'Função fictícia', reuniao_id: 7 };
   let candidato = 11, falha = false, excecao = false, vida = 0, ambiguo = false;
   const processar = vm.runInNewContext(fonteTroca + '\nprocessarTrocaMuse', {
-    ...deps, ...calendar, ...politica, assignmentVersion, randomUUID, dateKey, substituirAtribuicaoMecanica,
+    ...deps, REFUSAL_ASSIGNMENT_TYPES, ...calendar, ...politica, assignmentVersion, randomUUID, dateKey, substituirAtribuicaoMecanica,
     todayInBrazil: () => '2030-01-07',
     getUserAccess: async () => ({ isSuperAdmin: true, permissions: buildAllPermissions() }),
     getActiveAssignments: async () => ambiguo ? [atual, atual] : [atual],
@@ -198,6 +233,11 @@ try {
   assert.equal((await (await trocar({ ...pedido, alternativas: true })).json()).propostaId, undefined);
   const previa = await (await trocar({ ...pedido, substituto: 'Perfil Alternativo' })).json();
   assert.equal(previa.confirmada, false);
+  const sugerir = dados => processar(req('POST', dados, credencial.chave), false, true);
+  const sugestoes = await (await sugerir(pedido)).json();
+  assert.deepEqual(sugestoes.alternativas, ['Perfil Alternativo']);
+  assert.equal(sugestoes.propostaId, undefined);
+  assert.equal((await sugerir({ ...pedido, substituto: 'Perfil Alternativo' })).status, 400);
   assert.equal(await responsavel(), 10);
   const confirmar = { propostaId: previa.propostaId, confirmar: true };
   assert.equal((await trocar({ propostaId: previa.propostaId }, true)).status, 400);

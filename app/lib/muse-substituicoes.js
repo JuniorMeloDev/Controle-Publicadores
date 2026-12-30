@@ -1,5 +1,6 @@
+import { REFUSAL_ASSIGNMENT_TYPES } from './assignment-refusal-responsibles.js';
 import { randomUUID } from 'node:crypto';
-import { auditarMuse, autenticarMuse, hashMuse, lerPedidoMuse, poolMuse, respostaMuse } from './muse-server.js';
+import { acessoMuse, auditarMuse, autenticarMuse, hashMuse, lerPedidoMuse, poolMuse, respostaMuse } from './muse-server.js';
 import { dateKey, todayInBrazil } from './alerts.js';
 import { getActiveAssignments } from './alert-service.js';
 import { getRefusedAssignment } from './assignment-refusals.js';
@@ -7,7 +8,7 @@ import { assignmentVersion } from './assignment-response.js';
 import { getUserAccess } from './server-access.js';
 import { addCalendarDays, calendarWeekStart, isCalendarDate } from './meeting-calendar.js';
 import { executarConsultaAssistente, planoDaSubstituicao } from './assistente/consultas.js';
-import { acaoParaSubstituirRecusa, normalizarEscolhaSubstituto, podeConfirmarSubstituicao } from './assistente/politica.js';
+import { acaoParaSubstituirRecusa, normalizarEscolhaSubstituto, podeConsultar, podeConfirmarSubstituicao } from './assistente/politica.js';
 import { bloquearRegrasDoResponsavel, responsavelDasRegrasDoAssistente } from './assistente/regras.js';
 import { substituirAtribuicaoMecanica } from './mechanical-assignment-save.js';
 import { gravarAtribuicoesVidaMinisterio } from './life-ministry-save.js';
@@ -42,7 +43,32 @@ async function localizar(db, titular, pedido, hoje) {
   return opcoes[0];
 }
 
-async function preparar(db, titular, permissoes, pedido, hoje) {
+export async function sugerirParaAvisoMuse(db, titular, atual, hoje) {
+  await db.query('SAVEPOINT sugestao_muse');
+  try {
+    const acesso = await getUserAccess(db, titular);
+    const acao = acaoParaSubstituirRecusa(atual.origem);
+    if (!acao || !acesso || !podeConsultar(acesso.permissions, acao)) return null;
+    const responsavelId = await responsavelDasRegrasDoAssistente(db);
+    if (!responsavelId) return null;
+    const resultado = await executarConsultaAssistente(db, acesso.permissions, planoDaSubstituicao(atual), hoje, {
+      responsavelId, designacaoRecusada: atual, pedidoSubstituicao: { tipo: 'alternativas' }, somenteLeitura: true,
+    });
+    return { requisito: resultado.requisito || undefined, alternativas: resultado.alternativas ?? [], excecao: Boolean(resultado.excecao) };
+  } catch {
+    // Uma falha na consulta de candidatos não deve impedir o alerta de recusa.
+    await db.query('ROLLBACK TO SAVEPOINT sugestao_muse');
+    return null;
+  } finally {
+    await db.query('RELEASE SAVEPOINT sugestao_muse');
+  }
+}
+
+async function preparar(db, titular, permissoes, pedido, hoje, somenteSugestoes, politica) {
+  if (somenteSugestoes) {
+    if ('substituto' in pedido || 'alternativas' in pedido) return erro('Para validar um nome, use prepararSubstituicao.');
+    pedido = { ...pedido, alternativas: true };
+  }
   if (('substituto' in pedido && !nomeValido(pedido.substituto)) ||
       ('alternativas' in pedido && (typeof pedido.alternativas !== 'boolean' || (pedido.alternativas && pedido.substituto))))
     return erro('Deseja uma lista de alternativas ou a prévia de um substituto específico?');
@@ -50,7 +76,9 @@ async function preparar(db, titular, permissoes, pedido, hoje) {
   if (atual.status) return atual;
   const acao = acaoParaSubstituirRecusa(atual.origem);
   if (!acao) return erro('A troca está disponível para Vida e Ministério e privilégios mecânicos.', 422);
-  if (!podeConfirmarSubstituicao(permissoes, acao)) return erro(negado, 403);
+  const areas = pedido.alternativas ? politica.areasSugestao : politica.areasTroca;
+  const permitido = pedido.alternativas ? podeConsultar : podeConfirmarSubstituicao;
+  if (!areas?.includes(REFUSAL_ASSIGNMENT_TYPES[atual.origem]) || !permitido(permissoes, acao)) return erro(negado, 403);
   const responsavelId = await responsavelDasRegrasDoAssistente(db);
   if (!responsavelId) return erro('Não foi possível verificar as regras.', 503);
   const pedidoSubstituicao = pedido.alternativas ? { tipo: 'alternativas' } : pedido.substituto
@@ -59,8 +87,11 @@ async function preparar(db, titular, permissoes, pedido, hoje) {
   const resultado = await executarConsultaAssistente(db, permissoes, plano, hoje,
     { responsavelId, designacaoRecusada: atual, pedidoSubstituicao });
   const vaga = resultado.substituicao;
-  const resumo = { data: plano.inicio, parte: atual.nome_parte, area: atual.categoria,
+  const resumo = { data: plano.inicio, parte: atual.nome_parte, area: atual.categoria, requisito: resultado.requisito,
     anterior: atual.nome_completo || atual.nome_chamado };
+  if (somenteSugestoes || pedido.alternativas) {
+    return sucesso({ ...resumo, texto: limpar(resultado.texto), alternativas: resultado.alternativas ?? [], confirmada: false });
+  }
   if (!vaga) {
     await db.query('UPDATE muse_piloto SET proposta = NULL WHERE publicador_id = $1', [titular]);
     return sucesso({ ...resumo, texto: limpar(resultado.texto), alternativas: resultado.alternativas, confirmada: false });
@@ -74,7 +105,7 @@ async function preparar(db, titular, permissoes, pedido, hoje) {
     texto: limpar(resultado.texto) + '\n\nMostre a prévia e aguarde uma nova mensagem de confirmação antes de gravar.' });
 }
 
-async function confirmar(db, titular, permissoes, pedido, oferta, hoje) {
+async function confirmar(db, titular, permissoes, pedido, oferta, hoje, politica) {
   if (!apenas(pedido, ['propostaId', 'confirmar', 'autorizarExcecao']) || pedido.confirmar !== true ||
       typeof pedido.propostaId !== 'string' || ('autorizarExcecao' in pedido && typeof pedido.autorizarExcecao !== 'boolean'))
     return erro('É necessário confirmar expressamente a proposta apresentada.');
@@ -96,7 +127,7 @@ async function confirmar(db, titular, permissoes, pedido, oferta, hoje) {
   if (!atual || assignmentVersion(atual) !== oferta.versao || dateKey(atual.data_reuniao) !== data ||
       (atual.nome_completo || atual.nome_chamado) !== oferta.previa.anterior) return erro(conflito, 409);
   const acao = acaoParaSubstituirRecusa(atual.origem);
-  if (!podeConfirmarSubstituicao(permissoes, acao)) return erro(negado, 403);
+  if (!politica.areasTroca?.includes(REFUSAL_ASSIGNMENT_TYPES[atual.origem]) || !podeConfirmarSubstituicao(permissoes, acao)) return erro(negado, 403);
   const { substituicao } = await executarConsultaAssistente(db, permissoes, planoDaSubstituicao(atual), hoje,
     { responsavelId, designacaoRecusada: atual, pedidoSubstituicao: { publicadorId: oferta.vaga.publicadorId } });
   if (!substituicao || ['reuniaoId', 'tipoId', 'slot', 'publicadorId', 'nome', 'excecao']
@@ -116,13 +147,13 @@ async function confirmar(db, titular, permissoes, pedido, oferta, hoje) {
   return sucesso({ ...oferta.previa, confirmada: true, texto: 'Substituição confirmada na escala.' });
 }
 
-export async function processarTrocaMuse(request, gravar) {
+export async function processarTrocaMuse(request, gravar, somenteSugestoes = false) {
   const auth = request.headers.get('authorization') || '';
   if (!/^Bearer muse_[0-9a-f]{64}$/.test(auth)) return respostaMuse({ erro: 'Chave inválida.' }, 401);
   const hash = hashMuse(auth.slice(7));
   const pedido = await lerPedidoMuse(request);
   if (!pedido || typeof pedido !== 'object' || Array.isArray(pedido)) return respostaMuse({ erro: 'Pedido inválido.' }, 400);
-  const evento = gravar ? 'confirmar_troca' : 'preparar_troca';
+  const evento = gravar ? 'confirmar_troca' : somenteSugestoes ? 'sugerir_troca' : 'preparar_troca';
   let db, autenticado = false;
   try {
     db = await poolMuse.connect();
@@ -137,10 +168,11 @@ export async function processarTrocaMuse(request, gravar) {
       WHERE publicador_id = $1 AND a.super_admin IS TRUE AND chave_hash = $2 AND expira_em > clock_timestamp()
       AND 'substituir' = ANY(escopos) FOR UPDATE OF p FOR SHARE OF a`, [titular, hash]);
     const acesso = controle && await getUserAccess(db, titular);
+    const politica = controle && await acessoMuse(db, piloto);
     const hoje = todayInBrazil();
     let resultado = !acesso?.isSuperAdmin ? erro(negado, 403) : gravar
-      ? await confirmar(db, titular, acesso.permissions, pedido, controle.proposta, hoje)
-      : await preparar(db, titular, acesso.permissions, pedido, hoje);
+      ? await confirmar(db, titular, acesso.permissions, pedido, controle.proposta, hoje, politica)
+      : await preparar(db, titular, acesso.permissions, pedido, hoje, somenteSugestoes, politica);
     if (resultado.status === 200 && !(await db.query('SELECT 1 FROM muse_piloto WHERE publicador_id=$1 AND expira_em > clock_timestamp()', [titular])).rows.length)
       resultado = erro('Chave expirada.', 401);
     if (resultado.status !== 200) await db.query('ROLLBACK');

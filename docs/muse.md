@@ -9,9 +9,19 @@ O piloto aceita apenas a chave do super admin vinculado em `muse_piloto`. A auto
 - O super admin e quem tem a permissão geral de gerenciar confirmações recebem as recusas de todas as áreas no sininho. Os demais responsáveis recebem as das áreas atribuídas no aplicativo. A leitura confere novamente a responsabilidade e a validade da designação.
 - O agendamento periódico no Muse é independente da autorização. No piloto, a tarefa externa deve ser confirmada no Muse. A primeira leitura sem cursor não reenvia o histórico. Guardar o cursor por conta e conexão.
 
+## Acessos ao Muse
+
+Em Configurações → Integrações → Muse → Acessos ao Muse, o titular pesquisa por nome ou apelido e salva um planejamento por pessoa. A seleção é armazenada em `muse_acessos_planejados`. Salvar ou limpar o planejamento não cria uma conexão, não envia convites e não modifica a chave do piloto. A API administrativa rejeita edições concorrentes da mesma revisão.
+
+As opções dependem das permissões do aplicativo e das áreas atribuídas em Alertas. Receber recusas não autoriza sugerir nem gravar trocas. A opção de confirmar trocas inclui a de sugerir na mesma área. A prévia considera apenas recursos ainda disponíveis. Antes de abrir o piloto, será necessário habilitar autenticação individual, consentimento por conta e revogação por conexão. O servidor deve continuar validando as permissões sem depender de instruções pessoais ao Muse.
+
+Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente para as áreas de `areasSugestao`, em lotes de até três registros. O campo opcional `substituicao` informa alternativas, eventual requisito da parte e exceção de intervalo. Uma falha na seleção preserva o aviso sem sugerir nomes. Apenas `areasTroca` permite preparar e confirmar uma alteração.
+
 ## Substituições no piloto
 
-O contrato 1.4.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.6.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+
+Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
 Em Configurações → Integrações → Muse, habilite **Alterar escala** apenas para uma chave de confiança. Atualize o conector a partir de `/muse-openapi.json` preservando a chave, as tarefas e o cursor. A operação `acesso` informa as ações habilitadas em `acesso.acoes`.
 

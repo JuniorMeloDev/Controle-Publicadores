@@ -3,25 +3,36 @@ import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server.js';
 import { REFUSAL_ASSIGNMENT_TYPES, refusalRecipientCondition } from './assignment-refusal-responsibles.js';
 import { escoposMuse } from './muse.js';
+import { areasMuse, listarPerfisMuse } from './muse-acessos.js';
 
 export const poolMuse = new Pool({ connectionString: process.env.POSTGRES_URL });
 
-// Recebe somente o titular autenticado pelo banco. A chave pode restringir o acesso, nunca ampliá-lo.
+// O piloto autentica apenas o titular. Para os demais perfis, calcula somente uma prévia.
 export async function acessoMuse(db, titular) {
-  const consultas = Object.keys(escoposMuse).filter(op => op !== 'substituir' && titular.escopos.includes(op) &&
-    (titular.super_admin === true || op === 'avisos_recusas'));
-  if (titular.super_admin === true) return {
-    consultas, areasRecusas: consultas.includes('avisos_recusas') ? Object.values(REFUSAL_ASSIGNMENT_TYPES) : [],
-    ...(titular.escopos.includes('substituir') && { acoes: ['prepararSubstituicao', 'confirmarSubstituicao'] }),
-  };
-  if (!consultas.includes('avisos_recusas')) return { consultas, areasRecusas: [] };
-  const origens = Object.keys(REFUSAL_ASSIGNMENT_TYPES);
-  const { rows } = await db.query(`SELECT tipo.origem FROM publicadores p
-    LEFT JOIN acessos_app a ON a.publicador_id=p.id
-    LEFT JOIN grupos g ON g.id=p.grupo_id
-    CROSS JOIN unnest($2::text[]) AS tipo(origem)
-    WHERE p.id=$1 AND ${refusalRecipientCondition('tipo.origem')}`, [titular.publicador_id, origens]);
-  return { consultas: rows.length ? consultas : [], areasRecusas: rows.map(row => REFUSAL_ASSIGNMENT_TYPES[row.origem]) };
+  const admin = titular.super_admin === true;
+  const perfil = admin ? null : (await listarPerfisMuse(db, titular.publicador_id))[0];
+  const permite = op => admin || (perfil?.salvos.includes(op) && perfil.disponiveis.includes(op));
+  const consultas = Object.keys(escoposMuse).filter(op => op !== 'substituir' && titular.escopos.includes(op) && permite(op));
+  const acesso = { consultas, areasRecusas: [] };
+  if (consultas.includes('avisos_recusas')) {
+    if (admin) acesso.areasRecusas = Object.values(REFUSAL_ASSIGNMENT_TYPES);
+    else {
+      const { rows } = await db.query(`SELECT tipo.origem FROM publicadores p
+        LEFT JOIN acessos_app a ON a.publicador_id=p.id LEFT JOIN grupos g ON g.id=p.grupo_id
+        CROSS JOIN unnest($2::text[]) AS tipo(origem)
+        WHERE p.id=$1 AND ${refusalRecipientCondition('tipo.origem')}`, [titular.publicador_id, Object.keys(REFUSAL_ASSIGNMENT_TYPES)]);
+      acesso.areasRecusas = rows.map(row => REFUSAL_ASSIGNMENT_TYPES[row.origem]);
+    }
+  }
+  if (!titular.escopos.includes('substituir')) return acesso;
+  const elegiveis = areasMuse.filter(area => permite('sugerir:' + area));
+  if (!elegiveis.length) return acesso;
+  acesso.areasSugestao = elegiveis.map(area => REFUSAL_ASSIGNMENT_TYPES[area]);
+  acesso.areasTroca = elegiveis.filter(area => permite('substituir:' + area)).map(area => REFUSAL_ASSIGNMENT_TYPES[area]);
+  acesso.acoes = ['sugerirSubstitutos'];
+  if (acesso.areasTroca.length) acesso.acoes.push('prepararSubstituicao', 'confirmarSubstituicao');
+  acesso.regraSubstituicao = 'Use somente as alternativas validadas pelo aplicativo para a parte. Para atualizar a lista, use sugerirSubstitutos. Nunca deduza elegibilidade pela escala.';
+  return acesso;
 }
 
 export const hashMuse = chave => createHash('sha256').update(chave).digest('hex');

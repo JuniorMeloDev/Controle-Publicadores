@@ -9,6 +9,11 @@ const periodo = { inicio: '2030-01-01', fim: '2030-01-31' };
 const plano = dados => planoMuse({ ...periodo, ...dados }, '2030-01-01');
 
 test('Muse restringe configuração a super admin e escopos explícitos', () => {
+  for (const method of ['GET', 'PUT']) {
+    for (const isSuperAdmin of [false, true]) {
+      assert.equal(canAccessRoute({ isSuperAdmin, permissions: {} }, '/api/admin/muse/acessos', method), isSuperAdmin);
+    }
+  }
   for (const method of ['GET', 'POST', 'PATCH', 'DELETE']) {
     for (const isSuperAdmin of [false, true]) {
       assert.equal(canAccessRoute({ isSuperAdmin, permissions: {} }, '/api/admin/muse', method), isSuperAdmin);
@@ -45,7 +50,8 @@ test('sininho não aceita destinatário, datas nem cursores inválidos', () => {
 
 test('OpenAPI separa leitura, prévia e confirmação e o corpo é limitado', async () => {
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
-  assert.deepEqual(Object.keys(spec.paths).sort(), ['/api/muse/v1/consulta', '/api/muse/v1/substituicoes/confirmar', '/api/muse/v1/substituicoes/preparar']);
+  assert.deepEqual(Object.keys(spec.paths).sort(), ['/api/muse/v1/consulta', '/api/muse/v1/substituicoes/confirmar', '/api/muse/v1/substituicoes/preparar', '/api/muse/v1/substituicoes/sugerir']);
+  assert.equal(spec.paths['/api/muse/v1/substituicoes/sugerir'].post.operationId, 'sugerirSubstitutos');
   const schema = spec.paths['/api/muse/v1/consulta'].post.requestBody.content['application/json'].schema;
   assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), ['acesso', ...Object.keys(escoposMuse).filter(op => op !== 'substituir')]);
   assert.ok(plano({ operacao: 'substituir' }).erro);
