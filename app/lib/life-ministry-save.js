@@ -1,4 +1,4 @@
-import { getPartTitles, matchLifeMinistrySlots } from './life-ministry-parts.js';
+import { chairmanshipSlots, getPartTitles, matchLifeMinistrySlots } from './life-ministry-parts.js';
 import { lockAssignmentMeeting } from './meeting-calendar-service.js';
 
 export async function gravarAtribuicoesVidaMinisterio(client, vagas) {
@@ -31,10 +31,29 @@ export async function gravarAtribuicoesVidaMinisterio(client, vagas) {
     const slots = { ...(schedule.designacoes_slots || {}) };
     const semana = schedule.weekDate || 'Semana';
 
+    // Mesma regra da edição manual. Grave os vínculos na transação da presidência.
+    const presidente = itens.find(vaga => vaga.slot === 'presidente');
+    if (presidente) {
+      for (const slot of chairmanshipSlots) {
+        if (externas.has(slot)) return false;
+        const explicita = itens.find(vaga => vaga.slot === slot);
+        if (explicita) {
+          if (String(explicita.publicadorId) !== String(presidente.publicadorId)) return false;
+          continue;
+        }
+        const atual = salvas.get(slot);
+        if (atual && String(atual.publicador_id) === String(presidente.publicadorId) &&
+            atual.nome_parte === titulos[slot]) continue;
+        itens.push({ slot, publicadorId: presidente.publicadorId,
+          substituida: atual && { id: 'vida-' + atual.id, publicador_id: atual.publicador_id } });
+      }
+    }
+
     for (const vaga of itens) {
       const atual = salvas.get(vaga.slot);
       if (externas.has(vaga.slot) || Boolean(atual) !== Boolean(vaga.substituida)) return false;
-      const nomeParte = atual?.nome_parte || titulos[vaga.slot];
+      const nomeParte = presidente && chairmanshipSlots.includes(vaga.slot)
+        ? titulos[vaga.slot] : atual?.nome_parte || titulos[vaga.slot];
       if (!nomeParte) return false;
       if (atual) {
         if (`vida-${atual.id}` !== vaga.substituida.id || String(atual.publicador_id) !== String(vaga.substituida.publicador_id)) return false;

@@ -88,9 +88,12 @@ export async function GET(request) {
         apos: { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})$' },
       },
     },
+    consulta('pdf_designacoes', 'Para gerar o PDF oficial de uma escala salva em até 31 dias. Se faltar a área ou o período, pergunte. Entregue o link exato de download apenas ao solicitante e informe a validade. Quem tiver o link poderá baixar. Não envie a terceiros.', {
+      area: { type: 'string', enum: ['vida_ministerio', 'privilegios_mecanicos', 'limpeza'] },
+    }, ['area']),
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.6.0' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.7.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
@@ -106,6 +109,8 @@ export async function GET(request) {
         200: { description: 'Resultado ou pedido de esclarecimento', content: { 'application/json': { schema: {
           type: 'object', properties: {
             operacao: { type: 'string' }, texto: { type: 'string' },
+            download: { type: 'string', format: 'uri' }, expiraEm: { type: 'string', format: 'date-time' },
+            datas: { type: 'array', items: { type: 'string', format: 'date' } },
             acesso: { type: 'object', properties: {
               consultas: { type: 'array', items: { type: 'string' } },
               acoes: { type: 'array', items: { type: 'string' } },
@@ -132,6 +137,7 @@ export async function GET(request) {
         400: { description: 'Peça esclarecimento conforme o campo erro' },
         401: { description: 'Verifique a credencial no cofre' },
         403: { description: 'Consulta sem permissão' },
+        404: { description: 'Nenhuma escala disponível para o PDF solicitado' },
         429: { description: 'Limite de 30 consultas por minuto' },
         503: { description: 'Serviço indisponível' },
       },

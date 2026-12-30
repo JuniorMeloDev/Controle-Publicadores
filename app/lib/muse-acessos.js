@@ -5,6 +5,7 @@ import { buildAllPermissions, normalizePermissions } from './access-control.js';
 export const areasMuse = Object.keys(REFUSAL_ASSIGNMENT_TYPES).filter(acaoParaSubstituirRecusa);
 export const recursosMuse = {
   designacoes: 'Consultar a escala da congregação',
+  pdf_designacoes: 'Gerar PDFs das escalas por link temporário',
   confirmacoes: 'Ver confirmações e recusas de todas as áreas',
   assistencia: 'Ver assistência geral das reuniões',
   horas: 'Ver horas por grupo, sem nomes',
@@ -22,6 +23,7 @@ export function recursosDisponiveis(conta) {
   for (const op of ['designacoes', 'confirmacoes', 'assistencia', 'horas']) {
     if (podeConsultar(permissoes, op === 'horas' ? 'horas-servico' : op)) disponiveis.push(op);
   }
+  if (disponiveis.includes('designacoes') && permissoes.actions.designacoes_pdf) disponiveis.push('pdf_designacoes');
   if (conta.areas.length || permissoes.actions.designacoes_confirmacoes) disponiveis.push('avisos_recusas');
   for (const area of areasMuse) {
     if (!conta.super_admin && !conta.areas.includes(area)) continue;

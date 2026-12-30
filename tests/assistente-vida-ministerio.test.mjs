@@ -898,6 +898,7 @@ test('confirmação de Vida e Ministério valida JWT, trocas e grava slots no ba
 
   // Gravação no banco atualiza designacoes_reuniao e designacoes_slots
   const queries = [];
+  let proximoId = 901;
   const client = {
     async query(sql, params) {
       queries.push({ sql, params });
@@ -910,7 +911,7 @@ test('confirmação de Vida e Ministério valida JWT, trocas e grava slots no ba
         return { rows: [{ dados_json: { weekDate: '7-13 de Janeiro', treasures: [], ministry: [], living: [] } }] };
       }
       if (sql.includes('FROM designacoes_reuniao')) return { rows: [] };
-      if (sql.includes('INSERT INTO designacoes_reuniao')) return { rows: [{ id: 901 }] };
+      if (sql.includes('INSERT INTO designacoes_reuniao')) return { rows: [{ id: proximoId++ }] };
       if (sql.includes('UPDATE reunioes_dados')) return { rows: [] };
       return { rows: [] };
     },
@@ -923,7 +924,8 @@ test('confirmação de Vida e Ministério valida JWT, trocas e grava slots no ba
   const atualizacao = queries.find(q => q.sql.includes('UPDATE reunioes_dados'));
   assert.match(atualizacao.sql, /WHERE data_reuniao = \$3/);
   assert.deepEqual(atualizacao.params.slice(1), [10, '2030-01-09']);
-  assert.equal(JSON.parse(atualizacao.params[0]).designacoes_slots[901], 'oracao_inicial');
+  assert.deepEqual(Object.values(JSON.parse(atualizacao.params[0]).designacoes_slots).sort(),
+    ['cantico_meio', 'comentarios_finais', 'comentarios_iniciais', 'oracao_inicial', 'presidente']);
 
   // Rota exige permissão designacoes_salvar
   const route = loadRoute('../../app/api/admin/assistente/confirmar-vida-ministerio/route.js', {

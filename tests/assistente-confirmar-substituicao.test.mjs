@@ -137,3 +137,38 @@ test('a troca de Vida e Ministério preserva o vínculo da parte ao gerar a nova
   assert.deepEqual(chamadas.find(c => c.sql.startsWith('INSERT')).params, [19, '2030-01-09', 'Semana original', 'Leitura da Bíblia', 7]);
   assert.deepEqual(JSON.parse(chamadas.at(-1).params[0]).designacoes_slots, { 23: 'tesouro_0' });
 });
+
+test('a troca de presidente sincroniza comentários e cântico, cria a parte que falta e preserva as orações', async () => {
+  const schedule = { openingComments: 'Comentários Iniciais (1 min)', middleSong: 'Cântico 42',
+    finalComments: 'Comentários Finais (3 min)', designacoes_slots: {
+      1: 'presidente', 2: 'comentarios_iniciais', 3: 'comentarios_finais', 4: 'oracao_inicial', 5: 'oracao_final',
+    } };
+  const anteriores = ['Presidente', schedule.openingComments, schedule.finalComments, 'Oração Inicial', 'Oração Final']
+    .map((nome_parte, i) => ({ id: i + 1, nome_parte, publicador_id: i === 4 ? 32 : 13 }));
+  const removidas = [];
+  const inseridas = [];
+  let salvo;
+  const db = { async query(sql, params) {
+    if (sql.includes('FROM reunioes_registro')) return { rows: [{ id: 7, data: '2030-01-09', tipo: 'Meio de Semana' }] };
+    if (sql.includes('FROM reunioes_dados')) return { rows: [{ dados_json: schedule }] };
+    if (sql.startsWith('DELETE')) { removidas.push(params[0]); return { rowCount: 1 }; }
+    if (sql.includes('FROM designacoes_reuniao')) return { rows: anteriores };
+    if (sql.startsWith('INSERT')) {
+      inseridas.push([params[0], params[3]]);
+      return { rows: [{ id: 10 + inseridas.length }] };
+    }
+    if (sql.includes('UPDATE reunioes_dados')) salvo = JSON.parse(params[0]);
+    return { rows: [] };
+  } };
+  const trocar = () => gravarAtribuicoesVidaMinisterio(db, [{
+    reuniaoId: 7, slot: 'presidente', publicadorId: 19, substituida: { id: 'vida-1', publicador_id: 13 },
+  }]);
+  assert.equal(await trocar(), true);
+  assert.deepEqual(removidas, [1, 2, 3]);
+  assert.deepEqual(inseridas, [[19, 'Presidente'], [19, schedule.openingComments], [19, schedule.finalComments], [19, schedule.middleSong]]);
+  assert.deepEqual(salvo.designacoes_slots, { 4: 'oracao_inicial', 5: 'oracao_final', 11: 'presidente',
+    12: 'comentarios_iniciais', 13: 'comentarios_finais', 14: 'cantico_meio' });
+  schedule.participantes_externos = [{ parte_id: 'cantico_meio' }];
+  assert.equal(await trocar(), false);
+  assert.equal(inseridas.length, 4);
+});

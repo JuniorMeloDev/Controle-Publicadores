@@ -144,7 +144,10 @@ async function confirmar(db, titular, permissoes, pedido, oferta, hoje, politica
   });
   await db.query('UPDATE muse_piloto SET proposta = $1::jsonb WHERE publicador_id = $2',
     [JSON.stringify({ id: oferta.id, confirmada: true }), titular]);
-  return sucesso({ ...oferta.previa, confirmada: true, texto: 'Substituição confirmada na escala.' });
+  const texto = substituicao.slot === 'presidente'
+    ? 'Presidente, comentários iniciais e finais e cântico do meio atualizados para a mesma pessoa. As orações foram mantidas.'
+    : 'Substituição confirmada na escala.';
+  return sucesso({ ...oferta.previa, confirmada: true, texto });
 }
 
 export async function processarTrocaMuse(request, gravar, somenteSugestoes = false) {

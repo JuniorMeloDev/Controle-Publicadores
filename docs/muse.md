@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.6.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.7.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -38,3 +38,11 @@ O servidor identifica a chave e confere os dados da proposta. A confirmação hu
 3. Usar um único contrato de conector. Novas funções e mudanças de responsáveis devem valer pela configuração do aplicativo, sem exigir prompts individuais para habilitar recursos. Confirmar suporte da Meta ao fluxo de conexão e agendamento antes de prometer ativação automática.
 4. Testar duas chaves simultâneas, troca e remoção de responsáveis, revogação de uma chave sem afetar a outra, isolamento dos avisos e tentativa de declarar outra identidade pelo cliente.
 
+
+## PDFs de designações
+
+A permissão `pdf_designacoes` é independente e vem desmarcada. Para o piloto, marque **Gerar PDFs das escalas** e salve as permissões da chave. Na atualização do conector, preserve a credencial e o cursor do sininho.
+
+O POST de consulta recebe `{"operacao":"pdf_designacoes","area":"vida_ministerio","inicio":"2030-01-07","fim":"2030-01-13"}`. Também aceita `privilegios_mecanicos` e `limpeza`. O período inclusivo é de até 31 dias. A resposta contém as datas com escalas salvas, `download` e `expiraEm`. Sem escalas disponíveis, retorna 404.
+
+O servidor gera o documento com os dados vigentes ao baixar. A URL usa APP_URL em HTTPS e uma assinatura vinculada à chave ativa. Quem tiver o link pode baixar durante até 10 minutos, sem login. Não compartilhe o link em grupos. Revogar a chave ou retirar a permissão bloqueia novos downloads. A API não armazena cópias dos PDFs.

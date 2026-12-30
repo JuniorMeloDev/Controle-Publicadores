@@ -1,3 +1,5 @@
+import { criarLinkPdf } from '@/app/lib/muse-link-pdf';
+import { dadosPdfMuse } from '@/app/lib/muse-pdf';
 import { sugerirParaAvisoMuse } from '@/app/lib/muse-substituicoes';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusalUpdates } from '@/app/lib/assignment-refusals';
@@ -50,7 +52,8 @@ export async function POST(request) {
     const sugerir = acesso.areasSugestao?.length
       ? (item, area) => acesso.areasSugestao.includes(area) ? sugerirParaAvisoMuse(db, piloto.publicador_id, item, hoje) : null
       : undefined;
-    const resultado = sininho
+    const pdf = evento === 'pdf_designacoes';
+    const resultado = pdf ? await dadosPdfMuse(db, plano) : sininho
       ? await getRefusalUpdates(db, piloto.publicador_id, hoje, plano.apos, sugerir)
       : await executarConsultaAssistente(db, permissoes, plano, hoje, opcoes);
     await db.query('COMMIT');
@@ -66,6 +69,15 @@ export async function POST(request) {
           (aviso.substituicao && !atual.areasSugestao?.includes(aviso.area))))) {
       await auditarMuse(db, evento, 403);
       return respostaMuse({ erro: 'Permissão removida durante a consulta.' }, 403);
+    }
+    if (pdf) {
+      if (!resultado.length) {
+        await auditarMuse(db, evento, 404);
+        return respostaMuse({ erro: 'Nenhuma escala salva para esta área no período. Qual outro período deseja consultar?' }, 404);
+      }
+      const arquivo = criarLinkPdf(plano, hash, resultado);
+      await auditarMuse(db, evento, 200);
+      return respostaMuse({ operacao: evento, acesso: atual, ...arquivo });
     }
     if (sininho) {
       await auditarMuse(db, evento, 200);

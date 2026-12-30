@@ -6,6 +6,7 @@ export const escoposMuse = {
   assistencia: 'Assistência das reuniões em números gerais',
   horas: 'Horas de serviço de campo por grupo, sem nomes',
   avisos_recusas: 'Sininho — recusas das áreas sob minha responsabilidade, com nome, parte e data',
+  pdf_designacoes: 'Gerar PDFs das escalas por link temporário. Quem receber o link poderá baixar por 10 minutos.',
   substituir: 'Substituir publicadores em Vida e Ministério e privilégios mecânicos',
 };
 
@@ -20,6 +21,7 @@ const campos = {
   assistencia: ['tipo'],
   horas: ['grupo', 'modo'],
   avisos_recusas: ['apos'],
+  pdf_designacoes: ['area'],
 };
 
 export function planoMuse(dados, hoje) {
@@ -38,6 +40,12 @@ export function planoMuse(dados, hoje) {
   const { inicio, fim } = dados;
   if (![inicio, fim].every(d => isCalendarDate(d) && d >= '1900-01-01' && d < '9999-01-01') || fim < inicio)
     return { erro: 'Quais são as datas inicial e final em AAAA-MM-DD?' };
+  if (op === 'pdf_designacoes') {
+    if (!['vida_ministerio', 'privilegios_mecanicos', 'limpeza'].includes(dados.area))
+      return { erro: 'Qual PDF deseja gerar? Vida e Ministério, privilégios mecânicos ou limpeza?' };
+    if (fim > addCalendarDays(inicio, 30)) return { erro: 'Qual período de até 31 dias deseja exportar?' };
+    return { acao: op, inicio, fim, area: dados.area };
+  }
   if (['designacoes', 'confirmacoes'].includes(op)) {
     if ('pagina' in dados && (!Number.isSafeInteger(dados.pagina) || dados.pagina < 1))
       return { erro: 'Qual página deseja consultar? Informe um número inteiro a partir de 1.' };

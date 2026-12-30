@@ -12,7 +12,7 @@ export function mechanicalPdfSections({ week, types, assignments, publishers }) 
   }));
 }
 
-export function writeMechanicalPdf(doc, input) {
+export function writeMechanicalPdf(doc, input, finalizar = true) {
   const sections = mechanicalPdfSections(input);
   const width = doc.internal.pageSize.getWidth();
   const height = doc.internal.pageSize.getHeight();
@@ -65,10 +65,16 @@ export function writeMechanicalPdf(doc, input) {
     if (!section.rows.length) { font(10, false, muted); doc.text('Nenhum privilégio cadastrado para esta reunião.', margin + 4, y + 8); y += 15; }
     y += 12;
   }
+  if (finalizar) rodapeMecanico(doc);
+  return doc;
+}
+
+export function rodapeMecanico(doc) {
+  const width = doc.internal.pageSize.getWidth(), height = doc.internal.pageSize.getHeight(), margin = 16;
   const pages = doc.getNumberOfPages();
   for (let page = 1; page <= pages; page++) {
     doc.setPage(page); doc.setDrawColor(229, 229, 236); doc.line(margin, height - 17, width - margin, height - 17);
-    font(8, false, muted); doc.text('Controle de Publicadores · Privilégios mecânicos', margin, height - 11);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(105, 105, 119); doc.text('Controle de Publicadores · Privilégios mecânicos', margin, height - 11);
     doc.text(`${page} / ${pages}`, width - margin, height - 11, { align: 'right' });
   }
   return doc;

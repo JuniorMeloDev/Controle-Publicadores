@@ -10,7 +10,7 @@ import { getPublisherAssignments } from '../publisher-assignments.js';
 import { consultaNaoPermitida, normalizarEscolhaSubstituto, podeConsultar } from './politica.js';
 import { alterarExclusao, listarExclusoes } from './regras.js';
 import { compilarRegrasMecanicas, lerRegrasMecanicas, renomearTituloRegraMecanica, salvarRegrasMecanicas } from './regras-mecanicas.js';
-import { getPartTitles, isChairmanshipPart, matchLifeMinistrySlots } from '../life-ministry-parts.js';
+import { chairmanshipSlots, getPartTitles, isChairmanshipPart, matchLifeMinistrySlots } from '../life-ministry-parts.js';
 import { isEligibleForLifeMinistrySlot, rankLifeMinistryCandidates, requisitoParaParteVidaMinisterio, suggestLifeMinistryAssignments } from '../life-ministry-suggestions.js';
 import { atualizarTituloRegraVidaMinisterio, campoDoTipoDeCadastro, compilarRegrasVidaMinisterio, lerRegrasVidaMinisterio, lerRegrasVidaMinisterioLegadas, nomeDoTipoDeCadastro, publicadorTemTipoDeCadastro, salvarRegrasVidaMinisterio } from './regras-vida-ministerio.js';
 import { relatorioDeAssistencia } from './assistencia.js';
@@ -721,7 +721,7 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
     // Na escolha e na revalidação, o presidente pode também fazer a oração inicial.
     // Só desconsidere as tarefas da presidência dele. As demais ocupações continuam bloqueando.
     const acumular = slot === 'oracao_inicial' && escolhaExplicita && presidente?.publicador_id != null;
-    const tarefasPresidencia = ['presidente', 'comentarios_iniciais', 'comentarios_finais', 'cantico_meio'];
+    const tarefasPresidencia = ['presidente', ...chairmanshipSlots];
     const existing = Object.fromEntries([...salvas]
       .filter(([chave, item]) => !(acumular && tarefasPresidencia.includes(chave) &&
         String(item.publicador_id) === String(presidente.publicador_id)))
@@ -772,7 +772,11 @@ async function substitutosVidaMinisterio(client, plano, hoje, { responsavelId, d
   if (designacaoRecusada) {
     const resultado = responderSubstituicao({ candidatos, vaga: { reuniaoId: reuniao.id, slot }, pedido: pedidoSubstituicao,
       cabecalho, link: origem, semCandidatos });
-    return { ...(typeof resultado === 'string' ? { texto: resultado } : resultado), requisito };
+    const resposta = { ...(typeof resultado === 'string' ? { texto: resultado } : resultado), requisito };
+    if (slot === 'presidente' && resposta.substituicao) {
+      resposta.texto += '\n\nA troca de presidente também atribui ao substituto os comentários iniciais, os comentários finais e o cântico do meio. As orações permanecem como estão.';
+    }
+    return resposta;
   }
   if (!candidatos.length) return cabecalho + '\n\n' + semCandidatos + origem;
   return cabecalho + '\n\n' +

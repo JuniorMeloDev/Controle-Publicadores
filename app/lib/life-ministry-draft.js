@@ -1,8 +1,10 @@
+import { chairmanshipSlots } from './life-ministry-parts.js';
+
 export function updateDraftAssignments(assignments, partId, name) {
   const changes = typeof partId === 'object' && partId !== null ? partId : { [partId]: name };
   const next = { ...assignments, ...changes };
   if (Object.hasOwn(changes, 'presidente')) {
-    for (const key of ['comentarios_iniciais', 'comentarios_finais', 'cantico_meio']) next[key] = changes.presidente;
+    for (const key of chairmanshipSlots) next[key] = changes.presidente;
   }
   return next;
 }

@@ -144,7 +144,7 @@ test('clearing an external student also clears the stored guest entry', async ()
 
 test('restoring an external student keeps student and assistant in the correct slots', () => {
     const source = readFileSync(new URL('../app/components/designacoes/LifeMinistryTab.jsx', import.meta.url), 'utf8');
-    const truncate = source.slice(source.indexOf('function truncatePartTitle('), source.indexOf('function getShortName('));
+    const truncate = source.slice(source.indexOf('function truncatePartTitle('), source.indexOf('function getGroupLabel('));
     const mapping = source.slice(source.indexOf('const mapSavedToAssignments ='), source.indexOf('const generateWhatsAppText ='));
     const context = vm.createContext({});
     vm.runInContext(truncate + mapping + '\nglobalThis.map = mapSavedToAssignments;', context);
@@ -164,7 +164,7 @@ test('restoring an external student keeps student and assistant in the correct s
 
 test('special participants return to renamed Living parts and prayers after reload', () => {
     const source = readFileSync(new URL('../app/components/designacoes/LifeMinistryTab.jsx', import.meta.url), 'utf8');
-    const truncate = source.slice(source.indexOf('function truncatePartTitle('), source.indexOf('function getShortName('));
+    const truncate = source.slice(source.indexOf('function truncatePartTitle('), source.indexOf('function getGroupLabel('));
     const mapping = source.slice(source.indexOf('const mapSavedToAssignments ='), source.indexOf('const generateWhatsAppText ='));
     const context = vm.createContext({});
     vm.runInContext(truncate + mapping + '\nglobalThis.map = mapSavedToAssignments;', context);

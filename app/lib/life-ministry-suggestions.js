@@ -1,4 +1,4 @@
-import { getPartTitles, normalizePartTitle } from './life-ministry-parts.js';
+import { chairmanshipSlots, getPartTitles, normalizePartTitle } from './life-ministry-parts.js';
 import { ehJoiasEspirituais, grupoDoSlotVidaMinisterio, nomeDoTipoDeCadastro, publicadorTemTipoDeCadastro, slotDeAjudanteVidaMinisterio } from './assistente/regras-vida-ministerio.js';
 
 const anciao = pessoa => pessoa.privilegios?.includes('anciao') === true;
@@ -194,7 +194,7 @@ export function suggestLifeMinistryAssignments({
 
   fill('presidente');
   if (assignments.presidente) {
-    for (const slot of ['comentarios_iniciais', 'comentarios_finais', 'cantico_meio']) {
+    for (const slot of chairmanshipSlots) {
       assignments[slot] ||= assignments.presidente;
     }
   } else delete assignments.presidente;

@@ -8,6 +8,7 @@ import MuseAccessPanel from './MuseAccessPanel';
 const botao = 'inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50';
 const data = valor => new Date(valor).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
 const eventos = {
+  pdf_designacoes: 'Link de PDF', download_pdf: 'Download de PDF',
   acesso: 'Verificação de acesso', ativacao: 'Chave gerada', permissoes: 'Permissões atualizadas',
   revogacao: 'Chave revogada', limite: 'Limite atingido', invalida: 'Pedido inválido',
   designacoes: 'Designações', confirmacoes: 'Confirmações', horas: 'Horas', assistencia: 'Assistência',

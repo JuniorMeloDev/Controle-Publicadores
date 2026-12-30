@@ -1,3 +1,5 @@
+export const chairmanshipSlots = ['comentarios_iniciais', 'comentarios_finais', 'cantico_meio'];
+
 export function normalizePartTitle(value) {
     return String(value || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
 }
