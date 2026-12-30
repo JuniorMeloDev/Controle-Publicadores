@@ -60,6 +60,47 @@ function troca(operacao) {
   } };
 }
 
+function presencas(confirmar) {
+  const schema = confirmar ? {
+    type: 'object', additionalProperties: false, required: ['propostaId', 'confirmar'],
+    properties: { propostaId: { type: 'string', format: 'uuid' }, confirmar: { type: 'boolean', enum: [true] } },
+  } : {
+    type: 'object', additionalProperties: false, required: ['data', 'pessoas'],
+    properties: {
+      data: { type: 'string', format: 'date', description: 'Data da reunião em São Paulo, hoje ou no passado.' },
+      pessoas: { type: 'array', minItems: 1, maxItems: 200, items: {
+        type: 'object', additionalProperties: false, required: ['nome', 'modalidade'],
+        properties: { nome: { type: 'string', maxLength: 150 }, modalidade: { type: 'string', enum: ['Presencial', 'Zoom'] } },
+      } },
+    },
+  };
+  return { post: {
+    operationId: confirmar ? 'confirmarPresencas' : 'prepararPresencas',
+    summary: confirmar ? 'Gravar as presenças aprovadas' : 'Preparar registro individual ou em lote de presenças',
+    description: confirmar
+      ? 'Use apenas após nova mensagem explícita do titular aprovando a lista completa. Nunca execute automaticamente. Use o propostaId da última prévia de presenças, válido por 15 minutos. Se algo mudou, refaça a prévia e aguarde nova confirmação. Informe o total acrescentado. A lista da reunião não é encerrada.'
+      : 'Para marcar presença de publicadores, pergunte a data e a modalidade de cada pessoa se faltarem. Não deduza presença pela escala. Envie todos juntos. Se houver dúvidas, pergunte, preserve os demais nomes e refaça a prévia completa. Mostre data, reunião, nomes e modalidades, distinguindo os já presentes. Só peça confirmação se houver propostaId. Não altera registros anteriores nem visitantes.',
+    requestBody: { required: true, content: { 'application/json': { schema } } },
+    responses: {
+      200: { description: 'Somente confirmada igual a true indica gravação.', content: { 'application/json': { schema: {
+        type: 'object', properties: {
+          texto: { type: 'string' }, confirmada: { type: 'boolean' }, propostaId: { type: 'string', format: 'uuid' },
+          expiraEm: { type: 'string', format: 'date-time' }, total: { type: 'integer' }, data: { type: 'string', format: 'date' },
+          reuniao: { type: 'string' }, pessoas: { type: 'array', items: { type: 'object', properties: {
+            nome: { type: 'string' }, modalidade: { type: 'string' }, existente: { type: 'boolean' },
+          } } },
+        },
+      } } } },
+      400: { description: 'Pergunte pelo dado ausente ou inválido' }, 401: { description: 'Chave inválida' },
+      403: { description: 'Registro de presenças não autorizado' }, 409: { description: 'Gere nova prévia e peça confirmação' },
+      422: { description: 'Esclareça a dúvida antes de tentar novamente', content: { 'application/json': { schema: {
+        type: 'object', properties: { erro: { type: 'string' }, opcoes: { type: 'array', items: { type: 'string' } } },
+      } } } },
+      429: { description: 'Limite de consultas' }, 503: { description: 'Verifique a reunião antes de repetir' },
+    },
+  } };
+}
+
 export async function GET(request) {
   const oneOf = [
     {
@@ -94,11 +135,13 @@ export async function GET(request) {
     consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Envie uma mensagem por reunião. Preserve a formatação do WhatsApp com 📅 *Reunião de DD/MM/AAAA*, 🔹 *Parte — Nome* e 📋 _Últimas designações_. Deixe uma linha em branco entre esses blocos, antes do histórico e entre pessoas. Cada data deve iniciar uma linha própria. Abaixo de cada pessoa sugerida, inclusive ajudantes e leitores, mantenha as últimas três designações com data e parte ou a indicação de histórico ausente. Use apenas os dados retornados. Não peça a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.9.3' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.10.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
     paths: {
+      '/api/muse/v1/presencas/preparar': presencas(false),
+      '/api/muse/v1/presencas/confirmar': presencas(true),
       '/api/muse/v1/vida-ministerio/confirmar': { post: {
         operationId: 'confirmarEscalaVidaMinisterio', summary: 'Gravar a escala de Vida e Ministério após aprovação',
         description: 'Use somente após nova mensagem explícita do titular aprovando a prévia completa gerada por sugerir_vida_ministerio. Nunca execute em tarefas agendadas ou com base no pedido inicial. Se o usuário pediu ajustes, não grave a prévia anterior. A última proposta vale por 15 minutos. Em conflito, gere nova prévia e peça nova aprovação.',

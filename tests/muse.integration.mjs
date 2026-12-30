@@ -1,3 +1,4 @@
+import { getCalendarContext, withCalendarState } from '../app/lib/meeting-calendar-service.js';
 import { gravarAtribuicoesVidaMinisterio } from '../app/lib/life-ministry-save.js';
 import * as planejados from '../app/lib/muse-acessos.js';
 // Executar com node --env-file=.env.local tests/muse.integration.mjs
@@ -321,5 +322,48 @@ try {
   assert.equal(await quantidade(), 4);
   await alterar(escrita, leitura);
   assert.equal((await gravar(proposta)).status, 403);
+  const fontePresencas = readFileSync(new URL('../app/lib/muse-presencas.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
+  const presencas = vm.runInNewContext(fontePresencas + '\nprocessarPresencasMuse', {
+    ...contexto, randomUUID, getCalendarContext, withCalendarState, ...calendar, todayInBrazil: () => '2030-01-09',
+  });
+  const chamar = (dados, confirmar = false) => presencas(req('POST', dados, cred.chave), confirmar);
+  await db.query('UPDATE muse_piloto SET consultas=0');
+  await db.query('ALTER TABLE reunioes_registro ADD COLUMN cancelada boolean DEFAULT false, ADD COLUMN motivo_cancelamento text');
+  await db.query('CREATE TEMP TABLE assistencia_detalhe(reuniao_id int,publicador_id int,modalidade text,UNIQUE(reuniao_id,publicador_id))');
+  await db.query("INSERT INTO assistencia_detalhe VALUES (7,1,'Zoom'),(7,4,'Presencial')");
+  const listaVm = { data: '2030-01-09', pessoas: [
+    { nome: 'Perfil A', modalidade: 'Zoom' }, { nome: 'Perfil B', modalidade: 'Presencial' },
+    { nome: 'Perfil 3', modalidade: 'Zoom' },
+  ] };
+  const contar = async () => (await db.query('SELECT count(*)::int AS n FROM assistencia_detalhe')).rows[0].n;
+  assert.equal((await chamar(listaVm)).status, 403);
+  await alterar(leitura, ['registrar_presencas']);
+  assert.equal((await chamar({ ...listaVm, data: '2030-01-10' })).status, 400);
+  assert.equal((await chamar({ ...listaVm, pessoas: [{ nome: 'Perfil', modalidade: 'Zoom' }] })).status, 422);
+  assert.equal((await chamar({ ...listaVm, pessoas: [{ nome: 'Perfil A', modalidade: 'Presencial' }] })).status, 422);
+  const prepararLista = async () => (await chamar(listaVm)).json();
+  const primeira = await prepararLista();
+  assert.equal(primeira.total, 2);
+  assert.equal(primeira.pessoas[0].existente, true);
+  assert.equal(await contar(), 2);
+  const aprovar = { propostaId: primeira.propostaId, confirmar: true };
+  assert.equal((await chamar({ ...aprovar, pessoas: [] }, true)).status, 400);
+  await db.query('UPDATE reunioes_registro SET cancelada=true');
+  assert.equal((await chamar(aprovar, true)).status, 409);
+  await db.query('UPDATE reunioes_registro SET cancelada=false');
+  await db.query("UPDATE muse_piloto SET proposta=jsonb_set(proposta,'{expira}','0')");
+  assert.equal((await chamar(aprovar, true)).status, 409);
+  aprovar.propostaId = (await prepararLista()).propostaId;
+  falhar = true;
+  assert.equal((await chamar(aprovar, true)).status, 503);
+  assert.equal(await contar(), 2);
+  falhar = false;
+  assert.equal((await (await chamar(aprovar, true)).json()).total, 2);
+  assert.equal((await chamar(aprovar, true)).status, 200);
+  assert.equal(await contar(), 4);
+  assert.deepEqual((await db.query('SELECT modalidade FROM assistencia_detalhe ORDER BY publicador_id')).rows.map(r => r.modalidade),
+    ['Zoom', 'Presencial', 'Zoom', 'Presencial']);
+  assert.equal((await prepararLista()).propostaId, undefined);
   console.log('Muse — integração com PostgreSQL concluída em tabelas temporárias.');
 } finally { await db.end(); }

@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.9.3 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.10.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -54,3 +54,13 @@ A consulta `designacoes` lista atribuições salvas. Para montar uma escala use 
 A permissão adicional **Gravar as sugestões de Vida e Ministério** (`gravar_vida_ministerio`) habilita `confirmarEscalaVidaMinisterio`. Quando houver sugestões, a prévia inclui `propostaId` e `expiraEm`. Apresente a escala inteira e aguarde uma nova mensagem explícita do titular. Nunca grave em tarefas agendadas. A API valida a proposta e a credencial. A verificação da mensagem humana depende do Muse.
 
 Em até 15 minutos, envie `propostaId` e `confirmar: true` por POST para `/api/muse/v1/vida-ministerio/confirmar`. A última proposta substitui a anterior, inclusive entre escalas e trocas individuais. A API recalcula a escala, verifica a assinatura e grava apenas as vagas sugeridas. O total conta sugestões, sem somar comentários e cântico vinculados à presidência. Em conflito, obtenha nova prévia e nova aprovação. Repetir a última confirmação não duplica registros.
+
+## Registro de presenças
+
+A permissão independente `registrar_presencas` vem desmarcada. O planejamento de outros perfis requer a página Reuniões e a ação Editar Reuniões e Assistência. O piloto continua restrito ao titular.
+
+1. Envie a data e até 200 pessoas em `POST /api/muse/v1/presencas/preparar`. Cada item de `pessoas` exige `nome` e `modalidade` (Presencial ou Zoom). Use somente pessoas indicadas pelo titular.
+2. Esclareça nomes ambíguos, modalidades conflitantes ou datas sem reunião ativa. Confira a lista completa com o titular. A última proposta de qualquer operação substitui a anterior e vale por 15 minutos.
+3. Só após nova mensagem de aprovação, envie `propostaId` e `confirmar: true` em `POST /api/muse/v1/presencas/confirmar`. Exija aprovação da ação no Muse. A API verifica a chave e a proposta, sem acesso à conversa.
+
+A gravação acrescenta apenas presenças novas, sem apagar nomes, mudar modalidades ou alterar visitantes. Só o salvamento da lista completa na tela de Reuniões conclui o lançamento para o fluxo de alertas de faltas. Os relatórios que usam presenças individuais já refletem registros parciais.

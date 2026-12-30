@@ -12,7 +12,7 @@ export async function acessoMuse(db, titular) {
   const admin = titular.super_admin === true;
   const perfil = admin ? null : (await listarPerfisMuse(db, titular.publicador_id))[0];
   const permite = op => admin || (perfil?.salvos.includes(op) && perfil.disponiveis.includes(op));
-  const consultas = Object.keys(escoposMuse).filter(op => op !== 'substituir' && op !== 'gravar_vida_ministerio' && titular.escopos.includes(op) && permite(op));
+  const consultas = Object.keys(escoposMuse).filter(op => op !== 'substituir' && op !== 'gravar_vida_ministerio' && op !== 'registrar_presencas' && titular.escopos.includes(op) && permite(op));
   const acesso = { consultas, areasRecusas: [] };
   if (consultas.includes('avisos_recusas')) {
     if (admin) acesso.areasRecusas = Object.values(REFUSAL_ASSIGNMENT_TYPES);
@@ -26,6 +26,9 @@ export async function acessoMuse(db, titular) {
   }
   if (consultas.includes('sugerir_vida_ministerio') && titular.escopos.includes('gravar_vida_ministerio') &&
       permite('gravar_vida_ministerio')) acesso.acoes = ['confirmarEscalaVidaMinisterio'];
+  if (titular.escopos.includes('registrar_presencas') && permite('registrar_presencas')) {
+    acesso.acoes = [...(acesso.acoes ?? []), 'prepararPresencas', 'confirmarPresencas'];
+  }
   if (!titular.escopos.includes('substituir')) return acesso;
   const elegiveis = areasMuse.filter(area => permite('sugerir:' + area));
   if (!elegiveis.length) return acesso;
@@ -55,11 +58,11 @@ export async function auditarMuse(db, evento, status) {
   await db.query('INSERT INTO muse_auditoria (evento, status) VALUES ($1, $2)', [evento, status]);
 }
 
-export async function lerPedidoMuse(request) {
+export async function lerPedidoMuse(request, limite = 4096) {
   if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') return null;
   const reader = request.body?.getReader();
   if (!reader) return null;
-  const bytes = Buffer.alloc(4096);
+  const bytes = Buffer.alloc(limite);
   let size = 0;
   try {
     while (true) {

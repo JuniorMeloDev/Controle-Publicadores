@@ -7,8 +7,9 @@ import MuseAccessPanel from './MuseAccessPanel';
 
 const botao = 'inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50';
 const data = valor => new Date(valor).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const alteraEscala = id => ['substituir', 'gravar_vida_ministerio'].includes(id);
+const permiteGravacao = id => ['substituir', 'gravar_vida_ministerio', 'registrar_presencas'].includes(id);
 const eventos = {
+  registrar_presencas: 'Registro de presenças', preparar_presencas: 'Prévia de presenças', confirmar_presencas: 'Confirmação de presenças',
   gravar_vida_ministerio: 'Gravação da escala de Vida e Ministério',
   sugerir_vida_ministerio: 'Prévia de Vida e Ministério',
   pdf_designacoes: 'Link de PDF', download_pdf: 'Download de PDF',
@@ -93,6 +94,7 @@ export default function MuseSettingsCard() {
       'Crie ou atualize o conector personalizado usando ' + origem + '/muse-openapi.json. Preserve a chave no cofre, as tarefas e o cursor existente.',
       'Use somente as rotas documentadas no mesmo domínio com autenticação Bearer. Nunca troque designações em tarefas automáticas. Para cada troca, apresente a prévia e aguarde uma nova mensagem de confirmação explícita. Peça autorização específica para exceções.',
       'Ao conectar, envie {"operacao":"acesso"}. Consulte o acesso atual da API sem pedir que o usuário declare seu perfil ou suas áreas. Respeite o retorno 403.',
+      'Para registrar presenças use prepararPresencas. Confira data, nomes e modalidade, apresente a prévia completa e aguarde nova mensagem explícita antes de confirmarPresencas. Nunca registre presenças automaticamente.',
       'Para montar escalas de Vida e Ministério use sugerir_vida_ministerio. A agenda só mostra partes já atribuídas. Não peça a apostila antes de consultar a programação importada.',
       'Para gravar a escala, apresente a prévia completa e aguarde uma nova mensagem de aprovação explícita. Só então use confirmarEscalaVidaMinisterio com o propostaId recebido. Nunca grave automaticamente.',
       'Para recomendar substitutos use sempre sugerirSubstitutos. Respeite o requisito da parte e indique apenas os nomes retornados. Nunca deduza elegibilidade pela escala ou histórico.',
@@ -129,7 +131,7 @@ export default function MuseSettingsCard() {
     <header className="flex flex-wrap items-center gap-3">
       <ShieldCheck className="text-purple-600" aria-hidden="true" />
       <h2 className="text-lg font-semibold">Muse</h2>
-      <span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-medium text-purple-900">Piloto · {ativa && estado.escopos.some(alteraEscala) ? 'Alterações habilitadas' : 'Somente leitura'}</span>
+      <span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-medium text-purple-900">Piloto · {ativa && estado.escopos.some(permiteGravacao) ? 'Alterações habilitadas' : 'Somente leitura'}</span>
       {estado && <span className="ml-auto font-medium">{ativa ? 'Chave válida até ' + data(estado.expira_em) : 'Sem chave ativa'}</span>}
     </header>
     {erro && <p role="alert" className="text-red-600">{erro}</p>}
@@ -140,7 +142,7 @@ export default function MuseSettingsCard() {
       <fieldset disabled={ocupado} className="grid gap-2 sm:grid-cols-2">
         <legend className="mb-2 font-semibold">Permissões do Muse{alterado && ' · Alterações pendentes'}</legend>
         <p className="sm:col-span-2">Como super admin, você recebe no sininho as recusas de todos os publicadores em todas as áreas. Selecione a opção do sininho para permitir que o Muse consulte esses avisos.</p>
-        {Object.entries(escoposMuse).map(([id, label]) => <label key={id} className={`flex items-center gap-3 rounded-lg border p-3 ${alteraEscala(id) ? 'border-amber-500' : ''}`}>
+        {Object.entries(escoposMuse).map(([id, label]) => <label key={id} className={`flex items-center gap-3 rounded-lg border p-3 ${permiteGravacao(id) ? 'border-amber-500' : ''}`}>
           <input type="checkbox" className="accent-purple-700" checked={escopos.includes(id)}
             onChange={e => { setAviso(''); const lista = new Set(escopos);
               if (e.target.checked) {
@@ -151,10 +153,10 @@ export default function MuseSettingsCard() {
                 if (id === 'sugerir_vida_ministerio') lista.delete('gravar_vida_ministerio');
               }
               setRascunho([...lista]); }} />
-          {alteraEscala(id) ? <span><strong>Alterar escala</strong><br />{label}</span> : label}
+          {permiteGravacao(id) ? <span><strong>{id === 'registrar_presencas' ? 'Editar assistência' : 'Alterar escala'}</strong><br />{label}</span> : label}
         </label>)}
-        {escopos.some(alteraEscala) && <p className="sm:col-span-2 rounded-lg border border-amber-500 p-3">
-          Esta chave poderá alterar a escala. Configure o Muse para sempre pedir sua aprovação antes de confirmar. O aplicativo valida a proposta, mas não vê quem respondeu na conversa. Cada prévia vale por 15 minutos e substitui a anterior.
+        {escopos.some(permiteGravacao) && <p className="sm:col-span-2 rounded-lg border border-amber-500 p-3">
+          Esta chave poderá gravar as alterações selecionadas. Configure o Muse para sempre pedir sua aprovação antes de confirmar. O aplicativo valida a proposta, mas não vê quem respondeu na conversa. Cada prévia vale por 15 minutos e substitui a anterior.
         </p>}
       </fieldset>
       {ativa ? <>
