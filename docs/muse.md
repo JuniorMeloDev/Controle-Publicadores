@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.9.1 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.9.2 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -49,7 +49,7 @@ O servidor gera o documento com os dados vigentes ao baixar. A URL usa APP_URL e
 
 ## Prévia e gravação de Vida e Ministério
 
-A consulta `designacoes` lista atribuições salvas. Para montar uma escala use a permissão independente **Sugerir a escala de Vida e Ministério** e envie `{"operacao":"sugerir_vida_ministerio","inicio":"2027-02-01","fim":"2027-02-28"}`. O intervalo é de até 31 dias. A simulação usa o programa importado, mantém as atribuições existentes e aplica o rodízio e as regras do Assistente. Exclui das novas sugestões quem já tem privilégio mecânico na mesma reunião. A consulta retorna texto e datas sem gravar designações. Cada sugestão inclui até três designações de Vida e Ministério registradas até hoje, da mais recente à mais antiga, conforme o histórico do Assistente. Apresente cada reunião separadamente, mantenha os históricos individuais nas duplas e peça uma única confirmação depois de mostrar o período inteiro.
+A consulta `designacoes` lista atribuições salvas. Para montar uma escala use a permissão independente **Sugerir a escala de Vida e Ministério** e envie `{"operacao":"sugerir_vida_ministerio","inicio":"2027-02-01","fim":"2027-02-28"}`. O intervalo é de até 31 dias. A simulação usa o programa importado, mantém as atribuições existentes e aplica o rodízio e as regras do Assistente. Exclui das novas sugestões quem já tem privilégio mecânico na mesma reunião. A consulta retorna texto e datas sem gravar designações. Cada sugestão inclui até três designações de Vida e Ministério registradas até hoje, da mais recente à mais antiga, conforme o histórico do Assistente. Envie uma mensagem por reunião. Preserve as linhas em branco após o título, após cada nome e entre pessoas. Cada registro do histórico começa em uma nova linha com a data. Não use marcadores. Mantenha os históricos individuais nas duplas e peça uma única confirmação depois de mostrar o período inteiro.
 
 A permissão adicional **Gravar as sugestões de Vida e Ministério** (`gravar_vida_ministerio`) habilita `confirmarEscalaVidaMinisterio`. Quando houver sugestões, a prévia inclui `propostaId` e `expiraEm`. Apresente a escala inteira e aguarde uma nova mensagem explícita do titular. Nunca grave em tarefas agendadas. A API valida a proposta e a credencial. A verificação da mensagem humana depende do Muse.
 

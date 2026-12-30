@@ -91,10 +91,10 @@ export async function GET(request) {
     consulta('pdf_designacoes', 'Para gerar o PDF oficial de uma escala salva em até 31 dias. Se faltar a área ou o período, pergunte. Entregue o link exato de download apenas ao solicitante e informe a validade. Quem tiver o link poderá baixar. Não envie a terceiros.', {
       area: { type: 'string', enum: ['vida_ministerio', 'privilegios_mecanicos', 'limpeza'] },
     }, ['area']),
-    consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Apresente por reunião, em mensagens separadas se necessário. Abaixo de cada pessoa sugerida, inclusive ajudantes e leitores, mantenha as últimas três designações com data e parte ou a indicação de histórico ausente. Use apenas os dados retornados. Não peça a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
+    consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Envie uma mensagem por reunião. Preserve o formato do texto sem marcadores, com uma linha em branco depois do título, depois de cada nome e entre pessoas. Cada data deve iniciar uma linha própria. Abaixo de cada pessoa sugerida, inclusive ajudantes e leitores, mantenha as últimas três designações com data e parte ou a indicação de histórico ausente. Use apenas os dados retornados. Não peça a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.9.1' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.9.2' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],

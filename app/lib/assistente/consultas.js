@@ -353,12 +353,12 @@ function ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) {
 }
 
 function linhaPreviaMuse(vaga, historico) {
-  const linha = '• ' + textoSeguro(vaga.parte) + ' — ' + textoSeguro(vaga.nome);
+  const linha = textoSeguro(vaga.parte) + ' — ' + textoSeguro(vaga.nome);
   if (vaga.situacao !== 'Sugestão') return linha + ' (' + vaga.situacao + ')';
   const anteriores = historico[vaga.publicadorId] ?? [];
-  if (!anteriores.length) return linha + '\n  Sem designações anteriores registradas.';
-  return linha + '\n  Últimas designações\n' + anteriores.map(item =>
-    '  ' + formatDateBR(item.data) + ' · ' + textoSeguro(item.parte)).join('\n');
+  if (!anteriores.length) return linha + '\n\nSem designações anteriores registradas.';
+  return linha + '\n\n' + anteriores.map(item =>
+    formatDateBR(item.data) + ' · ' + textoSeguro(item.parte)).join('\n');
 }
 
 // Funções de referência para o rodízio. A prévia verifica novamente o programa de cada reunião.
@@ -568,7 +568,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       return [parte, nomeExibicao, situacao];
     });
     ocupados[sem] = [...usadosNaSemana];
-    const cabecalho = '#### Reunião de ' + formatDateBR(reuniao.data) + '\n\n';
+    const cabecalho = (anteriores ? '' : '#### ') + 'Reunião de ' + formatDateBR(reuniao.data) + '\n\n';
     return cabecalho + (anteriores ? linhas.join('\n\n') : tabela(['Parte ou função', 'Publicador', 'Situação'], linhas));
   });
 
@@ -577,7 +577,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
     ? '\n\nReuniões sem programação importada: ' + semPrograma.map(item => formatDateBR(item.data)).join(', ') + '.'
     : '';
   const sugestoes = vagas.filter(vaga => vaga.situacao === 'Sugestão');
-  const texto = `### Prévia de Vida e Ministério\n\n${semana}\n\n` + tabelas.join('\n\n') +
+  const texto = (anteriores ? '' : '### ') + `Prévia de Vida e Ministério\n\n${semana}\n\n` + tabelas.join('\n\n') +
     mostrarCancelamentos(cancelamentos) + avisoSemPrograma +
     (sugestoes.length
       ? '\n\nAs novas sugestões precisam de confirmação para entrar na escala.'

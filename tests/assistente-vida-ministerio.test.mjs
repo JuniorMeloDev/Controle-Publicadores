@@ -992,9 +992,10 @@ test('prévia do Muse usa partes sem atribuição e respeita privilégios mecân
   assert.deepEqual((await proposta(true)).previa, previa);
   assert.deepEqual(Array.from(resultado.datas), [data]);
   assert.match(resultado.texto, /Parte fictícia/);
-  assert.match(resultado.texto, /Perfil Livre/);
-  assert.match(resultado.texto, /Perfil Livre\n  Últimas designações\n  26\/12\/2029 · Parte C\n  19\/12\/2029 · Parte B\n  12\/12\/2029 · Parte A/);
-  assert.match(resultado.texto, /Perfil Alternativo\n  Sem designações anteriores registradas/);
+  assert.match(resultado.texto, /\n\nReunião de 09\/01\/2030\n\nPresidente — /);
+  assert.doesNotMatch(resultado.texto, /•|Últimas designações|####/);
+  assert.match(resultado.texto, / — Perfil Livre\n\n26\/12\/2029 · Parte C\n19\/12\/2029 · Parte B\n12\/12\/2029 · Parte A\n\n/);
+  assert.match(resultado.texto, /Perfil Alternativo\n\nSem designações anteriores registradas/);
   assert.doesNotMatch(resultado.texto, /Perfil Ocupado|Mais antiga|Parte cancelada|Comentários finais|Parte futura|Histórico de outra pessoa/);
   assert.doesNotMatch(JSON.stringify(previa), /Parte C/);
   assert.equal(resultado.edicao, undefined);
