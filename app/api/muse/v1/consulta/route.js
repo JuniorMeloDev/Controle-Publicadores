@@ -2,7 +2,7 @@ import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusalUpdates } from '@/app/lib/assignment-refusals';
 import { executarConsultaAssistente } from '@/app/lib/assistente/consultas';
 import { escoposValidos, planoMuse } from '@/app/lib/muse';
-import { acessoMuse, auditarMuse, hashMuse, lerPedidoMuse, poolMuse, respostaMuse } from '@/app/lib/muse-server';
+import { acessoMuse, autenticarMuse, auditarMuse, hashMuse, lerPedidoMuse, poolMuse, respostaMuse } from '@/app/lib/muse-server';
 
 const invalida = () => respostaMuse({ erro: 'Chave ausente, inválida ou expirada.' }, 401);
 
@@ -14,11 +14,7 @@ export async function POST(request) {
   let db, evento;
   try {
     db = await poolMuse.connect();
-    const { rows: [piloto] } = await db.query(
-      `UPDATE muse_piloto p SET minuto = date_trunc('minute', now()),
-        consultas = CASE WHEN minuto = date_trunc('minute', now()) THEN consultas + 1 ELSE 1 END
-       FROM acessos_app a WHERE a.publicador_id = p.publicador_id AND a.super_admin IS TRUE
-       AND p.chave_hash = $1 AND p.expira_em > now() RETURNING p.escopos, p.consultas, p.publicador_id, a.super_admin`, [hash]);
+    const piloto = await autenticarMuse(db, hash);
     if (!piloto) return invalida();
     if (piloto.consultas > 30) {
       if (piloto.consultas === 31) await auditarMuse(db, 'limite', 429);

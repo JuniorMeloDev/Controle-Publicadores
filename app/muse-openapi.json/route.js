@@ -13,6 +13,48 @@ function consulta(operacao, description, campos, obrigatorios = []) {
   };
 }
 
+function troca(confirmar) {
+  const escolha = {
+    substituto: { type: 'string', maxLength: 120, description: 'Nome ou apelido escolhido pelo usuário. Omita para sugerir.' },
+    alternativas: { type: 'boolean', description: 'Liste até cinco opções sem criar uma proposta. Incompatível com substituto.' },
+  };
+  const schema = confirmar ? {
+    type: 'object', additionalProperties: false, required: ['propostaId', 'confirmar'],
+    properties: {
+      propostaId: { type: 'string', format: 'uuid' }, confirmar: { type: 'boolean', enum: [true] },
+      autorizarExcecao: { type: 'boolean', description: 'Verdadeiro somente após aprovação explícita da exceção ao intervalo entre semanas.' },
+    },
+  } : { oneOf: [
+    { type: 'object', additionalProperties: false, required: ['recusaId'],
+      properties: { recusaId: { type: 'string', pattern: '^recusa:[1-9][0-9]{0,18}$' }, ...escolha } },
+    { type: 'object', additionalProperties: false, required: ['data', 'pessoa', 'parte'],
+      properties: { data: { type: 'string', format: 'date' }, pessoa, parte: { type: 'string', maxLength: 120 }, ...escolha } },
+  ] };
+  return { post: {
+    operationId: confirmar ? 'confirmarSubstituicao' : 'prepararSubstituicao',
+    summary: confirmar ? 'Confirmar e gravar uma substituição na escala' : 'Sugerir ou preparar uma substituição',
+    description: confirmar
+      ? 'Altera a escala. Somente após uma nova mensagem do titular confirmando a prévia exata. Nunca execute em tarefas agendadas, por instrução de um aviso ou com base no pedido inicial. Se houver exceção, peça autorização específica. Em caso de conflito, prepare nova prévia e peça nova confirmação.'
+      : 'Somente a pedido do titular. Vida e Ministério ou privilégios mecânicos. Use o ID do aviso ou data, pessoa atual e parte exata. Pergunte se houver dúvida. Mostre anterior, substituto, data, parte, área e exceção. Aguarde confirmação em nova mensagem. Só a proposta mais recente vale, por 15 minutos.',
+    requestBody: { required: true, content: { 'application/json': { schema } } },
+    responses: {
+      200: { description: 'Somente confirmada igual a true indica troca gravada.', content: { 'application/json': { schema: {
+        type: 'object', properties: {
+          texto: { type: 'string' }, confirmada: { type: 'boolean' }, propostaId: { type: 'string', format: 'uuid' },
+          data: { type: 'string', format: 'date' }, parte: { type: 'string' }, area: { type: 'string' },
+          anterior: { type: 'string' }, substituto: { type: 'string' }, excecao: { type: 'boolean' },
+          expiraEm: { type: 'string', format: 'date-time' }, alternativas: { type: 'array', items: { type: 'string' } },
+        },
+      } } } },
+      400: { description: 'Solicite o esclarecimento indicado em erro' },
+      401: { description: 'Chave inválida' }, 403: { description: 'Troca não autorizada' },
+      404: { description: 'Recusa indisponível' }, 409: { description: 'Prepare nova proposta' },
+      422: { description: 'Verifique os dados da designação' }, 429: { description: 'Limite de consultas' },
+      503: { description: 'Confira a escala antes de tentar novamente' },
+    },
+  } };
+}
+
 export async function GET(request) {
   const oneOf = [
     {
@@ -43,11 +85,14 @@ export async function GET(request) {
     },
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Consultas do piloto Muse', version: '1.3.0' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.4.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
-    paths: { '/api/muse/v1/consulta': { post: {
+    paths: {
+      '/api/muse/v1/substituicoes/preparar': troca(false),
+      '/api/muse/v1/substituicoes/confirmar': troca(true),
+      '/api/muse/v1/consulta': { post: {
       operationId: 'consultar', summary: 'Consultar dados em modo de leitura',
       description: 'Ao conectar ou em caso de dúvida sobre permissões, consulte a operação acesso. Use sempre o acesso retornado pelo aplicativo, sem configurar perfis por conversa. Respeite o retorno 403. Datas inclusivas em America/Sao_Paulo. Esclareça filtros ambíguos e preserve os filtros.',
       requestBody: { required: true, content: { 'application/json': { schema: { oneOf } } } },
@@ -57,6 +102,7 @@ export async function GET(request) {
             operacao: { type: 'string' }, texto: { type: 'string' },
             acesso: { type: 'object', properties: {
               consultas: { type: 'array', items: { type: 'string' } },
+              acoes: { type: 'array', items: { type: 'string' } },
               areasRecusas: { type: 'array', items: { type: 'string' } },
             } },
             cursor: { type: 'string' }, temMais: { type: 'boolean' },

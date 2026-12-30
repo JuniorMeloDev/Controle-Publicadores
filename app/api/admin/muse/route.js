@@ -36,7 +36,7 @@ async function gerenciar(request, metodo) {
         return respostaMuse({ erro: 'A chave ou as permissões mudaram. As alterações não foram salvas.' }, 409);
       }
       if (!jaSalvo) {
-        const { rows: [salvo] } = await db.query('UPDATE muse_piloto SET escopos = $1::text[] WHERE publicador_id = $2 RETURNING escopos', [escopos, titular]);
+        const { rows: [salvo] } = await db.query('UPDATE muse_piloto SET escopos = $1::text[], proposta = NULL WHERE publicador_id = $2 RETURNING escopos', [escopos, titular]);
         piloto.escopos = salvo.escopos;
         await auditarMuse(db, 'permissoes', 200);
       }
@@ -44,7 +44,7 @@ async function gerenciar(request, metodo) {
       if (metodo === 'POST') chave = 'muse_' + randomBytes(32).toString('hex');
       const { rows: [estado] } = await db.query(`UPDATE muse_piloto SET chave_hash = $1, escopos = $2,
         expira_em = CASE WHEN $1::text IS NULL THEN NULL ELSE now() + interval '30 days' END,
-        minuto = NULL, consultas = 0 RETURNING escopos, expira_em, chave_hash IS NOT NULL AS ativa`,
+        minuto = NULL, consultas = 0, proposta = NULL RETURNING escopos, expira_em, chave_hash IS NOT NULL AS ativa`,
       [chave ? hashMuse(chave) : null, escopos]);
       Object.assign(piloto, estado);
       await auditarMuse(db, chave ? 'ativacao' : 'revogacao', 200);

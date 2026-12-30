@@ -6,6 +6,7 @@ export const escoposMuse = {
   assistencia: 'Assistência das reuniões em números gerais',
   horas: 'Horas de serviço de campo por grupo, sem nomes',
   avisos_recusas: 'Sininho — recusas das áreas sob minha responsabilidade, com nome, parte e data',
+  substituir: 'Substituir publicadores em Vida e Ministério e privilégios mecânicos',
 };
 
 export function escoposValidos(lista) {
@@ -23,7 +24,7 @@ const campos = {
 
 export function planoMuse(dados, hoje) {
   const op = dados?.operacao;
-  if (!escoposValidos([op])) return { erro: 'Qual consulta deseja fazer? Escolha ' + Object.keys(escoposMuse).join(', ') + '.' };
+  if (!escoposValidos([op]) || !Object.hasOwn(campos, op)) return { erro: 'Qual consulta deseja fazer? Escolha ' + Object.keys(campos).join(', ') + '.' };
   if (op === 'avisos_recusas') {
     if (Object.keys(dados).some(k => k !== 'operacao' && k !== 'apos') ||
         ('apos' in dados && (typeof dados.apos !== 'string' || !/^(0|[1-9]\d{0,18})$/.test(dados.apos) ||

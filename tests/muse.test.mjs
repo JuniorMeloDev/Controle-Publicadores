@@ -43,11 +43,12 @@ test('sininho não aceita destinatário, datas nem cursores inválidos', () => {
     assert.ok(pedido(dados).erro);
 });
 
-test('OpenAPI descreve apenas a rota autorizada e o corpo é limitado', async () => {
+test('OpenAPI separa leitura, prévia e confirmação e o corpo é limitado', async () => {
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
-  assert.deepEqual(Object.keys(spec.paths), ['/api/muse/v1/consulta']);
+  assert.deepEqual(Object.keys(spec.paths).sort(), ['/api/muse/v1/consulta', '/api/muse/v1/substituicoes/confirmar', '/api/muse/v1/substituicoes/preparar']);
   const schema = spec.paths['/api/muse/v1/consulta'].post.requestBody.content['application/json'].schema;
-  assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), ['acesso', ...Object.keys(escoposMuse)]);
+  assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), ['acesso', ...Object.keys(escoposMuse).filter(op => op !== 'substituir')]);
+  assert.ok(plano({ operacao: 'substituir' }).erro);
   assert.equal(escoposValidos(['acesso']), false);
   const req = new Request('https://example.test', { method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pessoa: 'a'.repeat(4096) }) });

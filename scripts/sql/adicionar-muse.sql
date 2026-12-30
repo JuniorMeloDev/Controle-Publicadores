@@ -8,6 +8,9 @@ CREATE TABLE IF NOT EXISTS muse_piloto (
   consultas integer NOT NULL DEFAULT 0
 );
 
+-- A proposta é vinculada à chave atual e substituída a cada nova escolha.
+ALTER TABLE muse_piloto ADD COLUMN IF NOT EXISTS proposta jsonb;
+
 -- Fixar o titular uma única vez. A remoção da conta não transfere o piloto.
 INSERT INTO muse_piloto (publicador_id)
 SELECT min(publicador_id) FROM acessos_app WHERE super_admin IS TRUE

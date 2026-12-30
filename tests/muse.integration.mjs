@@ -1,7 +1,12 @@
 // Executar com node --env-file=.env.local tests/muse.integration.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import * as politica from '../app/lib/assistente/politica.js';
+import * as calendar from '../app/lib/meeting-calendar.js';
+import { buildAllPermissions } from '../app/lib/access-control.js';
+import { substituirAtribuicaoMecanica } from '../app/lib/mechanical-assignment-save.js';
+import { dateKey } from '../app/lib/alerts.js';
 import pg from 'pg';
 import vm from 'node:vm';
 import { REFUSAL_ASSIGNMENT_TYPES, refusalRecipientCondition } from '../app/lib/assignment-refusal-responsibles.js';
@@ -152,5 +157,73 @@ try {
     ['ativacao', 'assistencia', 'invalida', 'acesso', 'invalida', 'designacoes', 'avisos_recusas', 'permissoes', 'acesso', 'assistencia',
       'avisos_recusas', 'avisos_recusas', 'avisos_recusas', 'avisos_recusas', 'permissoes', 'avisos_recusas', 'assistencia',
       'limite', 'ativacao', 'revogacao']);
+  const fonteTroca = readFileSync(new URL('../app/lib/muse-substituicoes.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
+  await db.query('CREATE TEMP TABLE reunioes_registro(id int,data date)');
+  await db.query("INSERT INTO reunioes_registro VALUES (7,'2030-01-09')");
+  await db.query('CREATE TEMP TABLE reunioes_privilegios(id serial, reuniao_id int, privilegio_tipo_id int, publicador_id int)');
+  await db.query('INSERT INTO reunioes_privilegios VALUES (22,7,3,10)');
+  const atual = { id: 'mecanico-22', origem: 'privilegios_mecanicos', categoria: 'Privilégios mecânicos', publicador_id: 10,
+    nome_completo: 'Perfil Fictício', data_reuniao: '2030-01-09', nome_parte: 'Função fictícia', reuniao_id: 7 };
+  let candidato = 11, falha = false, excecao = false, vida = 0, ambiguo = false;
+  const processar = vm.runInNewContext(fonteTroca + '\nprocessarTrocaMuse', {
+    ...deps, ...calendar, ...politica, assignmentVersion, randomUUID, dateKey, substituirAtribuicaoMecanica,
+    todayInBrazil: () => '2030-01-07',
+    getUserAccess: async () => ({ isSuperAdmin: true, permissions: buildAllPermissions() }),
+    getActiveAssignments: async () => ambiguo ? [atual, atual] : [atual],
+    getRefusedAssignment: async (_, titular, aviso) => titular === 1 && aviso === '10' ? atual : null,
+    responsavelDasRegrasDoAssistente: async () => 1, bloquearRegrasDoResponsavel: async () => {},
+    planoDaSubstituicao: item => ({ inicio: item.data_reuniao }),
+    executarConsultaAssistente: async (_, __, ___, ____, { pedidoSubstituicao: escolha }) => {
+      if (escolha?.tipo === 'alternativas') return { texto: 'Opções', alternativas: ['Perfil Alternativo'] };
+      if (escolha?.tipo === 'escolher') assert.equal(escolha.nome, 'perfil alternativo');
+      return { texto: 'Prévia', substituicao: { reuniaoId: 7, publicadorId: candidato, nome: 'Perfil Alternativo', excecao,
+        ...(atual.origem === 'vida_ministerio' ? { slot: 'tesouro_0' } : { tipoId: 3 }) } };
+    },
+    gravarAtribuicoesVidaMinisterio: async (_, [vaga]) => { assert.equal(vaga.substituida.id, 'vida-23'); vida++; return true; },
+    registerAuditLog: async (_, registro) => { assert.equal(registro.details.origem, 'muse'); if (falha) throw new Error('teste'); },
+  });
+  const credencial = await (await criar()).json();
+  const trocar = (dados, confirmar = false) => processar(req('POST', dados, credencial.chave), confirmar);
+  const pedido = { data: atual.data_reuniao, pessoa: atual.nome_completo, parte: atual.nome_parte };
+  const responsavel = async () => (await db.query('SELECT publicador_id FROM reunioes_privilegios')).rows[0].publicador_id;
+  assert.equal((await trocar(pedido)).status, 403);
+  const permitir = escopos => admin.PATCH(req('PATCH', { escopos, anteriores: ['designacoes'], expira_em: credencial.expira_em }));
+  assert.equal((await permitir(['designacoes', 'substituir'])).status, 200);
+  assert.equal((await trocar({ ...pedido, confirmar: true })).status, 400);
+  ambiguo = true;
+  assert.equal((await trocar(pedido)).status, 422);
+  ambiguo = false;
+  assert.equal((await trocar({ recusaId: 'recusa:99' })).status, 404);
+  assert.equal((await (await trocar({ ...pedido, alternativas: true })).json()).propostaId, undefined);
+  const previa = await (await trocar({ ...pedido, substituto: 'Perfil Alternativo' })).json();
+  assert.equal(previa.confirmada, false);
+  assert.equal(await responsavel(), 10);
+  const confirmar = { propostaId: previa.propostaId, confirmar: true };
+  assert.equal((await trocar({ propostaId: previa.propostaId }, true)).status, 400);
+  assert.equal((await trocar({ ...confirmar, publicadorId: 12 }, true)).status, 400);
+  candidato = 12;
+  assert.equal((await trocar(confirmar, true)).status, 409);
+  candidato = 11;
+  falha = true;
+  assert.equal((await trocar(confirmar, true)).status, 503);
+  assert.equal(await responsavel(), 10);
+  falha = false;
+  assert.equal((await trocar(confirmar, true)).status, 200);
+  assert.equal(await responsavel(), 11);
+  assert.equal((await trocar(confirmar, true)).status, 200);
+  Object.assign(atual, { origem: 'vida_ministerio', id: 'vida-23' });
+  excecao = true;
+  const outra = await (await trocar({ recusaId: 'recusa:10' })).json();
+  const aceitar = { propostaId: outra.propostaId, confirmar: true };
+  assert.equal((await trocar(confirmar, true)).status, 409);
+  assert.equal((await trocar(aceitar, true)).status, 400);
+  assert.equal((await trocar({ ...aceitar, autorizarExcecao: true }, true)).status, 200);
+  assert.equal(vida, 1);
+  const expirada = await (await trocar(pedido)).json();
+  await db.query("UPDATE muse_piloto SET proposta=jsonb_set(proposta,'{expira}','0')");
+  assert.equal((await trocar({ ...aceitar, propostaId: expirada.propostaId }, true)).status, 409);
+  assert.equal((await admin.DELETE(req('DELETE'))).status, 200);
+  assert.equal((await trocar(aceitar, true)).status, 401);
   console.log('Muse — integração com PostgreSQL concluída em tabelas temporárias.');
 } finally { await db.end(); }

@@ -6,7 +6,12 @@ import { escoposMuse } from '@/app/lib/muse';
 
 const botao = 'inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50';
 const data = valor => new Date(valor).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const eventos = { acesso: 'Verificação de acesso', ativacao: 'Chave gerada', permissoes: 'Permissões atualizadas', revogacao: 'Chave revogada', limite: 'Limite atingido', invalida: 'Pedido inválido', designacoes: 'Designações', confirmacoes: 'Confirmações', horas: 'Horas', assistencia: 'Assistência', avisos_recusas: 'Sininho · Recusas' };
+const eventos = {
+  acesso: 'Verificação de acesso', ativacao: 'Chave gerada', permissoes: 'Permissões atualizadas',
+  revogacao: 'Chave revogada', limite: 'Limite atingido', invalida: 'Pedido inválido',
+  designacoes: 'Designações', confirmacoes: 'Confirmações', horas: 'Horas', assistencia: 'Assistência',
+  avisos_recusas: 'Sininho · Recusas', substituir: 'Substituições', preparar_troca: 'Prévia de troca', confirmar_troca: 'Confirmação de troca',
+};
 
 async function configurar(method, dados, signal) {
   const resposta = await fetch('/api/admin/muse', {
@@ -80,8 +85,8 @@ export default function MuseSettingsCard() {
   async function copiar(chave) {
     const origem = window.location.origin;
     const texto = chave || [
-      'Crie um conector personalizado de consulta usando ' + origem + '/muse-openapi.json.',
-      'Use somente POST em ' + origem + '/api/muse/v1/consulta com autenticação Bearer pelo cofre de credenciais.',
+      'Crie ou atualize o conector personalizado usando ' + origem + '/muse-openapi.json. Preserve a chave no cofre, as tarefas e o cursor existente.',
+      'Use somente as rotas documentadas no mesmo domínio com autenticação Bearer. Nunca troque designações em tarefas automáticas. Para cada troca, apresente a prévia e aguarde uma nova mensagem de confirmação explícita. Peça autorização específica para exceções.',
       'Ao conectar, envie {"operacao":"acesso"}. Consulte o acesso atual da API sem pedir que o usuário declare seu perfil ou suas áreas. Respeite o retorno 403.',
       'Quando houver paginacao.proximaPagina, repita a consulta com esse número em pagina e mantenha os filtros. Reúna todas as páginas sem somar totais repetidos.',
       'Se houver dúvida sobre período, pessoa ou grupo, pergunte antes de consultar. Nunca amplie os filtros sem autorização.',
@@ -116,7 +121,7 @@ export default function MuseSettingsCard() {
     <header className="flex flex-wrap items-center gap-3">
       <ShieldCheck className="text-purple-600" aria-hidden="true" />
       <h2 className="text-lg font-semibold">Muse</h2>
-      <span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-medium text-purple-900">Piloto · Somente leitura</span>
+      <span className="rounded-full bg-purple-100 px-3 py-1 text-xs font-medium text-purple-900">Piloto · {ativa && estado.escopos.includes('substituir') ? 'Substituições habilitadas' : 'Somente leitura'}</span>
       {estado && <span className="ml-auto font-medium">{ativa ? 'Chave válida até ' + data(estado.expira_em) : 'Sem chave ativa'}</span>}
     </header>
     {erro && <p role="alert" className="text-red-600">{erro}</p>}
@@ -125,20 +130,23 @@ export default function MuseSettingsCard() {
       {local && <p className="rounded-lg border border-amber-400 p-3">{ativa ? 'Você pode editar as permissões aqui. Para copiar as instruções, use o endereço público com HTTPS.' : 'Para conectar o Muse, abra esta tela no endereço público do aplicativo com HTTPS.'}</p>}
       <p>O Muse poderá receber os dados das consultas selecionadas, inclusive nomes nas designações e confirmações. {ativa ? 'As alterações valem assim que você salvar, sem trocar a chave.' : 'A chave vale por 30 dias.'}</p>
       <fieldset disabled={ocupado} className="grid gap-2 sm:grid-cols-2">
-        <legend className="mb-2 font-semibold">Consultas permitidas{alterado && ' · Alterações pendentes'}</legend>
+        <legend className="mb-2 font-semibold">Permissões do Muse{alterado && ' · Alterações pendentes'}</legend>
         <p className="sm:col-span-2">Como super admin, você recebe no sininho as recusas de todos os publicadores em todas as áreas. Selecione a opção do sininho para permitir que o Muse consulte esses avisos.</p>
-        {Object.entries(escoposMuse).map(([id, label]) => <label key={id} className="flex items-center gap-3 rounded-lg border p-3">
+        {Object.entries(escoposMuse).map(([id, label]) => <label key={id} className={`flex items-center gap-3 rounded-lg border p-3 ${id === 'substituir' ? 'border-amber-500' : ''}`}>
           <input type="checkbox" className="accent-purple-700" checked={escopos.includes(id)}
             onChange={e => { setAviso(''); setRascunho(e.target.checked ? [...escopos, id] : escopos.filter(x => x !== id)); }} />
-          {label}
+          {id === 'substituir' ? <span><strong>Alterar escala</strong><br />{label}</span> : label}
         </label>)}
+        {escopos.includes('substituir') && <p className="sm:col-span-2 rounded-lg border border-amber-500 p-3">
+          Esta chave poderá gravar trocas. Configure o Muse para sempre pedir sua aprovação antes de confirmar. O aplicativo valida a proposta, mas não vê quem respondeu na conversa. Cada prévia vale por 15 minutos e substitui a anterior.
+        </p>}
       </fieldset>
       {ativa ? <>
         {alterado && <p>Última configuração confirmada — {estado.escopos.map(id => eventos[id]).join(', ')}.</p>}
         <div className="flex flex-wrap items-center gap-3">
           <button type="button" className={botao + ' bg-purple-700 text-white'} disabled={!alterado || !escopos.length || ocupado} onClick={() => alterar('PATCH')}>Salvar permissões</button>
           {alterado && <button type="button" className={botao} disabled={ocupado} onClick={() => setRascunho(null)}>Cancelar</button>}
-          {!escopos.length && <span>Selecione ao menos uma consulta ou revogue a chave para remover todo o acesso.</span>}
+          {!escopos.length && <span>Selecione ao menos uma permissão ou revogue a chave para remover todo o acesso.</span>}
         </div>
         {estado.escopos.includes('avisos_recusas') && <div className="space-y-3 rounded-lg border p-4">
           <h3 className="font-semibold">Monitorar recusas do sininho</h3>
@@ -160,7 +168,7 @@ export default function MuseSettingsCard() {
           <button type="button" className={botao + ' bg-purple-700 text-white'} onClick={() => copiar(estado.chave)}>Copiar chave</button>
           <button type="button" className="ml-4 underline" onClick={() => { setEstado({ ...estado, chave: undefined }); setAviso(''); }}>Concluir</button>
         </div>}
-      </> : <button type="button" className={botao + ' bg-purple-700 text-white'} disabled={local || !escopos.length || ocupado} onClick={() => alterar('POST')}>Gerar chave de consulta</button>}
+      </> : <button type="button" className={botao + ' bg-purple-700 text-white'} disabled={local || !escopos.length || ocupado} onClick={() => alterar('POST')}>Gerar chave</button>}
       <p role="status">{aviso}</p>
       <h3 className="border-t pt-4 font-semibold">Atividade recente</h3>
       {!estado.historico.length && <p>Nenhuma atividade registrada.</p>}
