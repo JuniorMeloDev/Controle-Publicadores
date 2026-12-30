@@ -12,7 +12,7 @@ export async function acessoMuse(db, titular) {
   const admin = titular.super_admin === true;
   const perfil = admin ? null : (await listarPerfisMuse(db, titular.publicador_id))[0];
   const permite = op => admin || (perfil?.salvos.includes(op) && perfil.disponiveis.includes(op));
-  const consultas = Object.keys(escoposMuse).filter(op => op !== 'substituir' && op !== 'gravar_vida_ministerio' && op !== 'registrar_presencas' && titular.escopos.includes(op) && permite(op));
+  const consultas = Object.keys(escoposMuse).filter(op => op !== 'substituir' && op !== 'gravar_vida_ministerio' && op !== 'registrar_presencas' && op !== 'registrar_visitantes' && titular.escopos.includes(op) && permite(op));
   const acesso = { consultas, areasRecusas: [] };
   if (consultas.includes('avisos_recusas')) {
     if (admin) acesso.areasRecusas = Object.values(REFUSAL_ASSIGNMENT_TYPES);
@@ -26,7 +26,9 @@ export async function acessoMuse(db, titular) {
   }
   if (consultas.includes('sugerir_vida_ministerio') && titular.escopos.includes('gravar_vida_ministerio') &&
       permite('gravar_vida_ministerio')) acesso.acoes = ['confirmarEscalaVidaMinisterio'];
-  if (titular.escopos.includes('registrar_presencas') && permite('registrar_presencas')) {
+  const registros = ['registrar_presencas', 'registrar_visitantes'].filter(op => titular.escopos.includes(op) && permite(op));
+  if (registros.length) {
+    acesso.registros = registros;
     acesso.acoes = [...(acesso.acoes ?? []), 'prepararPresencas', 'confirmarPresencas'];
   }
   if (!titular.escopos.includes('substituir')) return acesso;

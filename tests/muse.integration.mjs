@@ -1,3 +1,4 @@
+import { meetingVisitors, validateMeetingVisitors } from '../app/lib/meeting-visitors.js';
 import { getCalendarContext, withCalendarState } from '../app/lib/meeting-calendar-service.js';
 import { gravarAtribuicoesVidaMinisterio } from '../app/lib/life-ministry-save.js';
 import * as planejados from '../app/lib/muse-acessos.js';
@@ -325,11 +326,12 @@ try {
   const fontePresencas = readFileSync(new URL('../app/lib/muse-presencas.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const presencas = vm.runInNewContext(fontePresencas + '\nprocessarPresencasMuse', {
-    ...contexto, randomUUID, getCalendarContext, withCalendarState, ...calendar, todayInBrazil: () => '2030-01-09',
+    ...contexto, meetingVisitors, validateMeetingVisitors, randomUUID, getCalendarContext, withCalendarState, ...calendar, todayInBrazil: () => '2030-01-09',
   });
   const chamar = (dados, confirmar = false) => presencas(req('POST', dados, cred.chave), confirmar);
   await db.query('UPDATE muse_piloto SET consultas=0');
   await db.query('ALTER TABLE reunioes_registro ADD COLUMN cancelada boolean DEFAULT false, ADD COLUMN motivo_cancelamento text');
+  await db.query('ALTER TABLE reunioes_registro ADD COLUMN visitantes int DEFAULT 3, ADD COLUMN visitantes_presencial int, ADD COLUMN visitantes_zoom int DEFAULT 0');
   await db.query('CREATE TEMP TABLE assistencia_detalhe(reuniao_id int,publicador_id int,modalidade text,UNIQUE(reuniao_id,publicador_id))');
   await db.query("INSERT INTO assistencia_detalhe VALUES (7,1,'Zoom'),(7,4,'Presencial')");
   const listaVm = { data: '2030-01-09', pessoas: [
@@ -365,5 +367,36 @@ try {
   assert.deepEqual((await db.query('SELECT modalidade FROM assistencia_detalhe ORDER BY publicador_id')).rows.map(r => r.modalidade),
     ['Zoom', 'Presencial', 'Zoom', 'Presencial']);
   assert.equal((await prepararLista()).propostaId, undefined);
+  await db.query('UPDATE muse_piloto SET consultas=0');
+  const visitantes = { data: listaVm.data, visitantes: { modo: 'acrescentar', zoom: 2 } };
+  assert.equal((await chamar(visitantes)).status, 403);
+  await alterar(['registrar_presencas'], ['registrar_visitantes']);
+  assert.equal((await chamar(listaVm)).status, 403);
+  const prepararVisitas = async pedido => (await (await chamar(pedido)).json());
+  const verVisitas = async () => (await db.query('SELECT visitantes, visitantes_presencial, visitantes_zoom FROM reunioes_registro WHERE id=7')).rows[0];
+  const propostaVisitas = await prepararVisitas(visitantes);
+  assert.equal(propostaVisitas.visitantes.anterior.visitantes_presencial, 3);
+  assert.equal(propostaVisitas.visitantes.depois.visitantes, 5);
+  const confirmarVisitas = propostaId => chamar({ propostaId, confirmar: true }, true);
+  await db.query('UPDATE reunioes_registro SET visitantes=4 WHERE id=7');
+  assert.equal((await confirmarVisitas(propostaVisitas.propostaId)).status, 409);
+  const novaVisita = await prepararVisitas(visitantes);
+  assert.equal((await confirmarVisitas(novaVisita.propostaId)).status, 200);
+  assert.equal((await confirmarVisitas(novaVisita.propostaId)).status, 200);
+  assert.deepEqual(await verVisitas(), { visitantes: 6, visitantes_presencial: 4, visitantes_zoom: 2 });
+  assert.equal(await contar(), 4);
+  await alterar(['registrar_visitantes'], ['registrar_visitantes','registrar_presencas']);
+  const mista = { data: listaVm.data, visitantes: { modo: 'total', presencial: 0 },
+    pessoas: [{ nome: 'Perfil 5', modalidade: 'Zoom' }] };
+  const loteMisto = await prepararVisitas(mista);
+  falhar = true;
+  assert.equal((await confirmarVisitas(loteMisto.propostaId)).status, 503);
+  assert.equal(await contar(), 4);
+  assert.equal((await verVisitas()).visitantes, 6);
+  falhar = false;
+  assert.equal((await confirmarVisitas(loteMisto.propostaId)).status, 200);
+  assert.equal(await contar(), 5);
+  assert.deepEqual(await verVisitas(), { visitantes: 2, visitantes_presencial: 0, visitantes_zoom: 2 });
+  assert.equal((await prepararVisitas(mista)).propostaId, undefined);
   console.log('Muse — integração com PostgreSQL concluída em tabelas temporárias.');
 } finally { await db.end(); }

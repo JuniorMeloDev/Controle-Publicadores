@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.10.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.11.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -63,4 +63,14 @@ A permissão independente `registrar_presencas` vem desmarcada. O planejamento d
 2. Esclareça nomes ambíguos, modalidades conflitantes ou datas sem reunião ativa. Confira a lista completa com o titular. A última proposta de qualquer operação substitui a anterior e vale por 15 minutos.
 3. Só após nova mensagem de aprovação, envie `propostaId` e `confirmar: true` em `POST /api/muse/v1/presencas/confirmar`. Exija aprovação da ação no Muse. A API verifica a chave e a proposta, sem acesso à conversa.
 
-A gravação acrescenta apenas presenças novas, sem apagar nomes, mudar modalidades ou alterar visitantes. Só o salvamento da lista completa na tela de Reuniões conclui o lançamento para o fluxo de alertas de faltas. Os relatórios que usam presenças individuais já refletem registros parciais.
+A gravação de publicadores acrescenta apenas presenças novas, sem apagar nomes ou mudar modalidades. Sem o campo `visitantes`, as contagens permanecem inalteradas. Só o salvamento da lista completa na tela de Reuniões conclui o lançamento para o fluxo de alertas de faltas. Os relatórios que usam presenças individuais já refletem registros parciais.
+
+### Visitantes
+
+Marque **Registrar visitantes presenciais e pelo Zoom**. A permissão `registrar_visitantes` funciona sozinha ou em conjunto com `registrar_presencas`. Confira `acesso.registros`. Use as mesmas operações de prévia e confirmação, sem informar nomes de visitantes.
+
+- Para definir quantidades, envie `{"data":"2030-01-09","visitantes":{"modo":"total","presencial":8,"zoom":3}}`.
+- Para somar dois visitantes presenciais, envie `{"data":"2030-01-09","visitantes":{"modo":"acrescentar","presencial":2}}`. O Zoom será mantido.
+- Para zerar uma modalidade, use `total` com zero explícito. Em caso de dúvida, pergunte a modalidade e se a quantidade é o total ou um acréscimo.
+
+Apresente `visitantes.anterior` e `visitantes.depois` antes de confirmar. O campo `total` na raiz conta só os novos publicadores. Uma prévia mista salva as duas alterações na mesma transação. Repetir a confirmação da mesma proposta não soma novamente.

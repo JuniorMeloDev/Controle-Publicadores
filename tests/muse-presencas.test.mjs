@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { identificarPresencas, validarPresencas } from '../app/lib/muse-presencas.js';
+import { identificarPresencas, validarPresencas, previaVisitantes } from '../app/lib/muse-presencas.js';
 import { recursosDisponiveis } from '../app/lib/muse-acessos.js';
 import { acessoMuse } from '../app/lib/muse-server.js';
 import { GET } from '../app/muse-openapi.json/route.js';
@@ -41,4 +41,27 @@ test('a consulta geral não autoriza lançamentos e o planejamento exige ediçã
   assert.deepEqual(acesso.consultas, ['assistencia']);
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
   assert.deepEqual(acesso.acoes, ['preparar', 'confirmar'].map(op => spec.paths['/api/muse/v1/presencas/' + op].post.operationId));
+});
+
+test('visitantes exigem modalidade, modo e quantidades inteiras não negativas', () => {
+  const data = '2030-01-09';
+  const validar = visitantes => validarPresencas({ data, visitantes }, data);
+  for (const invalido of [null, {}, { zoom: 2 }, { modo: 'total' }, { modo: 'total', sala: 3 },
+    { modo: 'total', presencial: -1 }, { modo: 'total', zoom: 1.2 }, { modo: 'acrescentar', zoom: '1' }])
+    assert.ok(validar(invalido));
+  assert.equal(validar({ modo: 'total', presencial: 0 }), undefined);
+  assert.equal(validar({ modo: 'acrescentar', zoom: 1 }), undefined);
+  assert.throws(() => previaVisitantes({ visitantes: 2147483647 }, { modo: 'acrescentar', zoom: 1 }));
+});
+
+test('visitantes podem ser definidos ou somados sem alterar a modalidade omitida', async () => {
+  const dados = { visitantes_presencial: 5, visitantes_zoom: 2, visitantes: 7 };
+  assert.deepEqual(previaVisitantes(dados, { modo: 'total', zoom: 1 }).depois,
+    { visitantes_presencial: 5, visitantes_zoom: 1, visitantes: 6 });
+  assert.deepEqual(previaVisitantes(dados, { modo: 'acrescentar', presencial: 1, zoom: 2 }).depois,
+    { visitantes_presencial: 6, visitantes_zoom: 4, visitantes: 10 });
+  const acesso = await acessoMuse(null, { super_admin: true, escopos: ['registrar_visitantes'] });
+  assert.deepEqual(acesso.registros, ['registrar_visitantes']);
+  assert.deepEqual(acesso.consultas, []);
+  assert.deepEqual(acesso.acoes, ['prepararPresencas', 'confirmarPresencas']);
 });

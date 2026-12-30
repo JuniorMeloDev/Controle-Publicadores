@@ -61,13 +61,22 @@ function troca(operacao) {
 }
 
 function presencas(confirmar) {
+  const quantidade = { type: 'integer', minimum: 0, maximum: 2147483647 };
+  const contagem = { type: 'object', properties: {
+    visitantes_presencial: quantidade, visitantes_zoom: quantidade, visitantes: quantidade,
+  } };
   const schema = confirmar ? {
     type: 'object', additionalProperties: false, required: ['propostaId', 'confirmar'],
     properties: { propostaId: { type: 'string', format: 'uuid' }, confirmar: { type: 'boolean', enum: [true] } },
   } : {
-    type: 'object', additionalProperties: false, required: ['data', 'pessoas'],
+    type: 'object', additionalProperties: false, required: ['data'],
+    anyOf: [{ required: ['pessoas'] }, { required: ['visitantes'] }],
     properties: {
       data: { type: 'string', format: 'date', description: 'Data da reunião em São Paulo, hoje ou no passado.' },
+      visitantes: { type: 'object', additionalProperties: false, required: ['modo'],
+        anyOf: [{ required: ['presencial'] }, { required: ['zoom'] }],
+        properties: { modo: { type: 'string', enum: ['total', 'acrescentar'] }, presencial: quantidade, zoom: quantidade },
+      },
       pessoas: { type: 'array', minItems: 1, maxItems: 200, items: {
         type: 'object', additionalProperties: false, required: ['nome', 'modalidade'],
         properties: { nome: { type: 'string', maxLength: 150 }, modalidade: { type: 'string', enum: ['Presencial', 'Zoom'] } },
@@ -76,16 +85,17 @@ function presencas(confirmar) {
   };
   return { post: {
     operationId: confirmar ? 'confirmarPresencas' : 'prepararPresencas',
-    summary: confirmar ? 'Gravar as presenças aprovadas' : 'Preparar registro individual ou em lote de presenças',
+    summary: confirmar ? 'Gravar as presenças aprovadas' : 'Preparar presenças de publicadores e contagem de visitantes',
     description: confirmar
-      ? 'Use apenas após nova mensagem explícita do titular aprovando a lista completa. Nunca execute automaticamente. Use o propostaId da última prévia de presenças, válido por 15 minutos. Se algo mudou, refaça a prévia e aguarde nova confirmação. Informe o total acrescentado. A lista da reunião não é encerrada.'
-      : 'Para marcar presença de publicadores, pergunte a data e a modalidade de cada pessoa se faltarem. Não deduza presença pela escala. Envie todos juntos. Se houver dúvidas, pergunte, preserve os demais nomes e refaça a prévia completa. Mostre data, reunião, nomes e modalidades, distinguindo os já presentes. Só peça confirmação se houver propostaId. Não altera registros anteriores nem visitantes.',
+      ? 'Use apenas após nova mensagem explícita do titular aprovando a lista completa. Nunca execute automaticamente. Use o propostaId da última prévia de presenças, válido por 15 minutos. Se algo mudou, refaça a prévia e aguarde nova confirmação. Informe separadamente o total de novos publicadores e os visitantes em visitantes.depois. Não repita acréscimos com uma nova proposta sem novo pedido. A lista da reunião não é encerrada.'
+      : 'Informe pessoas, visitantes ou ambos. Para visitantes use total para definir cada quantidade ou acrescentar para somar novas chegadas. Pergunte quando houver dúvida sobre operação ou modalidade. Omita modalidades não mencionadas, nunca preencha com zero por conta própria. Mostre contagens antes e depois por modalidade e total. Para marcar presença de publicadores, pergunte a data e a modalidade de cada pessoa se faltarem. Não deduza presença pela escala. Envie todos juntos. Se houver dúvidas, pergunte, preserve os demais nomes e refaça a prévia completa. Mostre data, reunião, nomes e modalidades, distinguindo os já presentes. Só peça confirmação se houver propostaId. Não apaga presenças individuais.',
     requestBody: { required: true, content: { 'application/json': { schema } } },
     responses: {
       200: { description: 'Somente confirmada igual a true indica gravação.', content: { 'application/json': { schema: {
         type: 'object', properties: {
           texto: { type: 'string' }, confirmada: { type: 'boolean' }, propostaId: { type: 'string', format: 'uuid' },
-          expiraEm: { type: 'string', format: 'date-time' }, total: { type: 'integer' }, data: { type: 'string', format: 'date' },
+          expiraEm: { type: 'string', format: 'date-time' }, total: { type: 'integer', description: 'Apenas novos publicadores, sem visitantes.' }, data: { type: 'string', format: 'date' },
+          visitantes: { type: 'object', properties: { modo: { type: 'string' }, anterior: contagem, depois: contagem } },
           reuniao: { type: 'string' }, pessoas: { type: 'array', items: { type: 'object', properties: {
             nome: { type: 'string' }, modalidade: { type: 'string' }, existente: { type: 'boolean' },
           } } },
@@ -135,7 +145,7 @@ export async function GET(request) {
     consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Envie uma mensagem por reunião. Preserve a formatação do WhatsApp com 📅 *Reunião de DD/MM/AAAA*, 🔹 *Parte — Nome* e 📋 _Últimas designações_. Deixe uma linha em branco entre esses blocos, antes do histórico e entre pessoas. Cada data deve iniciar uma linha própria. Abaixo de cada pessoa sugerida, inclusive ajudantes e leitores, mantenha as últimas três designações com data e parte ou a indicação de histórico ausente. Use apenas os dados retornados. Não peça a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.10.0' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.11.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
@@ -174,6 +184,7 @@ export async function GET(request) {
             download: { type: 'string', format: 'uri' }, expiraEm: { type: 'string', format: 'date-time' },
             datas: { type: 'array', items: { type: 'string', format: 'date' } },
             acesso: { type: 'object', properties: {
+              registros: { type: 'array', items: { type: 'string', enum: ['registrar_presencas', 'registrar_visitantes'] } },
               consultas: { type: 'array', items: { type: 'string' } },
               acoes: { type: 'array', items: { type: 'string' } },
               regraSubstituicao: { type: 'string' },

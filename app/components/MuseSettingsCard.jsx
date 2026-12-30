@@ -7,8 +7,9 @@ import MuseAccessPanel from './MuseAccessPanel';
 
 const botao = 'inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50';
 const data = valor => new Date(valor).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const permiteGravacao = id => ['substituir', 'gravar_vida_ministerio', 'registrar_presencas'].includes(id);
+const permiteGravacao = id => ['substituir', 'gravar_vida_ministerio', 'registrar_presencas', 'registrar_visitantes'].includes(id);
 const eventos = {
+  registrar_visitantes: 'Registro de visitantes',
   registrar_presencas: 'Registro de presenças', preparar_presencas: 'Prévia de presenças', confirmar_presencas: 'Confirmação de presenças',
   gravar_vida_ministerio: 'Gravação da escala de Vida e Ministério',
   sugerir_vida_ministerio: 'Prévia de Vida e Ministério',
@@ -94,6 +95,7 @@ export default function MuseSettingsCard() {
       'Crie ou atualize o conector personalizado usando ' + origem + '/muse-openapi.json. Preserve a chave no cofre, as tarefas e o cursor existente.',
       'Use somente as rotas documentadas no mesmo domínio com autenticação Bearer. Nunca troque designações em tarefas automáticas. Para cada troca, apresente a prévia e aguarde uma nova mensagem de confirmação explícita. Peça autorização específica para exceções.',
       'Ao conectar, envie {"operacao":"acesso"}. Consulte o acesso atual da API sem pedir que o usuário declare seu perfil ou suas áreas. Respeite o retorno 403.',
+      'Para visitantes use prepararPresencas. Confira a modalidade e se a quantidade é total ou acréscimo. Preserve modalidades não mencionadas e mostre os valores antes e depois.',
       'Para registrar presenças use prepararPresencas. Confira data, nomes e modalidade, apresente a prévia completa e aguarde nova mensagem explícita antes de confirmarPresencas. Nunca registre presenças automaticamente.',
       'Para montar escalas de Vida e Ministério use sugerir_vida_ministerio. A agenda só mostra partes já atribuídas. Não peça a apostila antes de consultar a programação importada.',
       'Para gravar a escala, apresente a prévia completa e aguarde uma nova mensagem de aprovação explícita. Só então use confirmarEscalaVidaMinisterio com o propostaId recebido. Nunca grave automaticamente.',
@@ -153,7 +155,7 @@ export default function MuseSettingsCard() {
                 if (id === 'sugerir_vida_ministerio') lista.delete('gravar_vida_ministerio');
               }
               setRascunho([...lista]); }} />
-          {permiteGravacao(id) ? <span><strong>{id === 'registrar_presencas' ? 'Editar assistência' : 'Alterar escala'}</strong><br />{label}</span> : label}
+          {permiteGravacao(id) ? <span><strong>{id.startsWith('registrar_') ? 'Editar assistência' : 'Alterar escala'}</strong><br />{label}</span> : label}
         </label>)}
         {escopos.some(permiteGravacao) && <p className="sm:col-span-2 rounded-lg border border-amber-500 p-3">
           Esta chave poderá gravar as alterações selecionadas. Configure o Muse para sempre pedir sua aprovação antes de confirmar. O aplicativo valida a proposta, mas não vê quem respondeu na conversa. Cada prévia vale por 15 minutos e substitui a anterior.

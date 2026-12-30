@@ -9,6 +9,7 @@ export const recursosMuse = {
   gravar_vida_ministerio: 'Gravar a escala de Vida e Ministério após confirmação',
   pdf_designacoes: 'Gerar PDFs das escalas por link temporário',
   confirmacoes: 'Ver confirmações e recusas de todas as áreas',
+  registrar_visitantes: 'Registrar visitantes por modalidade após confirmação',
   registrar_presencas: 'Registrar presenças individuais após confirmação',
   assistencia: 'Ver assistência geral das reuniões',
   horas: 'Ver horas por grupo, sem nomes',
@@ -26,7 +27,7 @@ export function recursosDisponiveis(conta) {
   for (const op of ['designacoes', 'confirmacoes', 'assistencia', 'horas']) {
     if (podeConsultar(permissoes, op === 'horas' ? 'horas-servico' : op)) disponiveis.push(op);
   }
-  if (permissoes.pages.reunioes && permissoes.actions.reunioes_editar) disponiveis.push('registrar_presencas');
+  if (permissoes.pages.reunioes && permissoes.actions.reunioes_editar) disponiveis.push('registrar_presencas', 'registrar_visitantes');
   if (disponiveis.includes('designacoes') && permissoes.actions.designacoes_pdf) disponiveis.push('pdf_designacoes');
   if (conta.areas.length || permissoes.actions.designacoes_confirmacoes) disponiveis.push('avisos_recusas');
   for (const area of areasMuse) {

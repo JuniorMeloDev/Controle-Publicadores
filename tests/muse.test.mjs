@@ -53,7 +53,7 @@ test('OpenAPI separa leitura, prévia e confirmação e o corpo é limitado', as
   assert.deepEqual(Object.keys(spec.paths).sort(), ['/api/muse/v1/consulta', '/api/muse/v1/presencas/confirmar', '/api/muse/v1/presencas/preparar', '/api/muse/v1/substituicoes/confirmar', '/api/muse/v1/substituicoes/preparar', '/api/muse/v1/substituicoes/sugerir', '/api/muse/v1/vida-ministerio/confirmar']);
   assert.equal(spec.paths['/api/muse/v1/substituicoes/sugerir'].post.operationId, 'sugerirSubstitutos');
   const schema = spec.paths['/api/muse/v1/consulta'].post.requestBody.content['application/json'].schema;
-  assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), ['acesso', ...Object.keys(escoposMuse).filter(op => op !== 'substituir' && op !== 'gravar_vida_ministerio' && op !== 'registrar_presencas')]);
+  assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), ['acesso', ...Object.keys(escoposMuse).filter(op => op !== 'substituir' && op !== 'gravar_vida_ministerio' && op !== 'registrar_presencas' && op !== 'registrar_visitantes')]);
   assert.ok(plano({ operacao: 'substituir' }).erro);
   assert.ok(plano({ operacao: 'gravar_vida_ministerio' }).erro);
   assert.equal(escoposValidos(['gravar_vida_ministerio']), false);
