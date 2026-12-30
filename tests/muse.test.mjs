@@ -9,7 +9,7 @@ const periodo = { inicio: '2030-01-01', fim: '2030-01-31' };
 const plano = dados => planoMuse({ ...periodo, ...dados }, '2030-01-01');
 
 test('Muse restringe configuração a super admin e escopos explícitos', () => {
-  for (const method of ['GET', 'POST', 'DELETE']) {
+  for (const method of ['GET', 'POST', 'PATCH', 'DELETE']) {
     for (const isSuperAdmin of [false, true]) {
       assert.equal(canAccessRoute({ isSuperAdmin, permissions: {} }, '/api/admin/muse', method), isSuperAdmin);
     }
@@ -19,6 +19,8 @@ test('Muse restringe configuração a super admin e escopos explícitos', () => 
 
 test('Muse não descarta filtros desconhecidos nem assume escopo maior', () => {
   for (const dados of [
+    { operacao: 'designacoes', pagina: 0 }, { operacao: 'confirmacoes', pagina: 1.5 },
+    { operacao: 'assistencia', pagina: 1 }, { operacao: 'designacoes', pagina: '2' },
     { operacao: 'assistencia', pessoa: 'Pessoa Fictícia' }, { operacao: 'horas', modo: 'lista', grupo: 'todos' },
     { operacao: 'horas', grupo: 'regular', modo: 'total', inicio: '2030-01-02' },
     { operacao: 'designacoes', parte: '...' }, { operacao: 'confirmacoes', estado: 'qualquer' },
@@ -31,6 +33,14 @@ test('Muse não descarta filtros desconhecidos nem assume escopo maior', () => {
   assert.equal(plano({ operacao: 'assistencia' }).fim, '2030-01-01');
   assert.deepEqual(plano({ operacao: 'horas', grupo: 'regular', modo: 'total' }),
     { acao: 'horas-servico', periodo, grupo: 'regular', modo: 'total' });
+});
+
+test('sininho não aceita destinatário, datas nem cursores inválidos', () => {
+  const pedido = extra => planoMuse({ operacao: 'avisos_recusas', ...extra }, '2030-01-01');
+  assert.equal(pedido({}).apos, undefined);
+  assert.equal(pedido({ apos: '9007199254740993' }).apos, '9007199254740993');
+  for (const dados of [{ destinatario_id: 2 }, periodo, { apos: -1 }, { apos: null }, { apos: '9223372036854775808' }])
+    assert.ok(pedido(dados).erro);
 });
 
 test('OpenAPI descreve apenas a rota autorizada e o corpo é limitado', async () => {

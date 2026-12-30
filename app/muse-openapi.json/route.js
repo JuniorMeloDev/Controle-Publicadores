@@ -3,6 +3,7 @@ const periodo = {
   fim: { type: 'string', format: 'date' },
 };
 const pessoa = { type: 'string', maxLength: 100, description: 'Nome ou apelido do publicador' };
+const pagina = { type: 'integer', minimum: 1, default: 1, description: 'Até 200 registros por página. Continue com paginacao.proximaPagina e os mesmos filtros até o valor ser nulo.' };
 
 function consulta(operacao, description, campos, obrigatorios = []) {
   return {
@@ -14,11 +15,11 @@ function consulta(operacao, description, campos, obrigatorios = []) {
 
 export async function GET(request) {
   const oneOf = [
-    consulta('designacoes', 'Escala de até 63 dias. Máximo de 40 linhas. Preserve avisos de truncamento.', {
-      pessoa, parte: { type: 'string', maxLength: 100 },
+    consulta('designacoes', 'Escala de até 63 dias. Os nomes são agrupados por data, categoria e função.', {
+      pessoa, pagina, parte: { type: 'string', maxLength: 100 },
     }),
-    consulta('confirmacoes', 'Confirmações a partir de hoje, até 63 dias. Máximo de 40 linhas.', {
-      pessoa, estado: { type: 'string', enum: ['todas', 'pendentes', 'recusadas', 'confirmadas'] },
+    consulta('confirmacoes', 'Confirmações a partir de hoje, até 63 dias. Totais do período repetidos em cada página.', {
+      pessoa, pagina, estado: { type: 'string', enum: ['todas', 'pendentes', 'recusadas', 'confirmadas'] },
     }),
     consulta('assistencia', 'Assistência geral até hoje, intervalo máximo de 366 dias.', {
       tipo: { type: 'string', enum: ['Meio de Semana', 'Fim de Semana'] },
@@ -27,19 +28,39 @@ export async function GET(request) {
       grupo: { type: 'string', enum: ['todos', 'regular', 'auxiliar', 'especial', 'anciao', 'servo_ministerial'] },
       modo: { type: 'string', enum: ['total', 'mensal'] },
     }, ['grupo', 'modo']),
+    {
+      type: 'object', additionalProperties: false, required: ['operacao'],
+      description: 'Recusas ainda ativas dos publicadores nas áreas autorizadas pelo sininho. Super admin recebe todas. Sem apos, inicializa sem histórico. Depois envie o cursor anterior em apos. Processe cada ID uma vez e repita enquanto temMais for verdadeiro. Não marque como lido.',
+      properties: {
+        operacao: { type: 'string', enum: ['avisos_recusas'] },
+        apos: { type: 'string', pattern: '^(0|[1-9][0-9]{0,18})$' },
+      },
+    },
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Consultas do piloto Muse', version: '1.0.0' },
+    openapi: '3.0.3', info: { title: 'Consultas do piloto Muse', version: '1.2.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
     paths: { '/api/muse/v1/consulta': { post: {
       operationId: 'consultar', summary: 'Consultar dados em modo de leitura',
-      description: 'Datas inclusivas em America/Sao_Paulo. Esclareça filtros ambíguos antes de consultar. Não descarte filtros.',
+      description: 'Datas inclusivas em America/Sao_Paulo. Esclareça filtros ambíguos antes de consultar. Não descarte filtros. As permissões são verificadas a cada chamada e podem mudar sem troca de chave. Respeite o retorno 403.',
       requestBody: { required: true, content: { 'application/json': { schema: { oneOf } } } },
       responses: {
         200: { description: 'Resultado ou pedido de esclarecimento', content: { 'application/json': { schema: {
-          type: 'object', properties: { operacao: { type: 'string' }, texto: { type: 'string' } },
+          type: 'object', properties: {
+            operacao: { type: 'string' }, texto: { type: 'string' },
+            cursor: { type: 'string' }, temMais: { type: 'boolean' },
+            avisos: { type: 'array', items: { type: 'object', properties: {
+              id: { type: 'string' }, criadoEm: { type: 'string', format: 'date-time' },
+              area: { type: 'string' }, publicador: { type: 'string' }, parte: { type: 'string' },
+              data: { type: 'string', format: 'date' }, urgente: { type: 'boolean' },
+            } } },
+            paginacao: { type: 'object', properties: {
+              pagina: { type: 'integer' }, paginas: { type: 'integer' }, total: { type: 'integer' },
+              proximaPagina: { type: 'integer', nullable: true },
+            } },
+          },
         } } } },
         400: { description: 'Peça esclarecimento conforme o campo erro' },
         401: { description: 'Verifique a credencial no cofre' },

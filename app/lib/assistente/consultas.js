@@ -239,7 +239,45 @@ function periodoDaAgenda(plano, hoje) {
   return { inicio, fim };
 }
 
-async function consultarAgenda(client, plano, hoje, permissoes, { inicio, fim }) {
+function paginaDaAgenda(itens, pagina, titulo, confirmacoes) {
+  const tamanho = 200;
+  const paginas = Math.ceil(itens.length / tamanho);
+  const inicio = (pagina - 1) * tamanho;
+  if (pagina > paginas) return { texto: 'Página indisponível. A consulta tem ' + paginas + ' página(s). Consulte a primeira novamente.' };
+  const grupos = new Map();
+  for (const item of itens.slice(inicio, inicio + tamanho)) {
+    const campos = [formatDateBR(dateKey(item.data_reuniao)), item.categoria, item.nome_parte];
+    if (confirmacoes) campos.push(responseLabels[item.resposta]);
+    const chave = JSON.stringify(campos);
+    if (!grupos.has(chave)) grupos.set(chave, { campos, nomes: [] });
+    grupos.get(chave).nomes.push(nomeParaExibir(item));
+  }
+  const colunas = ['Data', 'Categoria', 'Parte ou função'];
+  if (confirmacoes) colunas.push('Situação');
+  colunas.push('Publicadores');
+  const linhas = Array.from(grupos.values(), ({ campos, nomes }) => [...campos, nomes.join('; ')]);
+  const proximaPagina = pagina < paginas ? pagina + 1 : null;
+  const pessoas = new Set(itens.map(item => item.publicador_id)).size;
+  const limpeza = itens.filter(item => item.origem === 'limpeza_semanal');
+  const datasLimpeza = new Map();
+  for (const item of limpeza) {
+    const dia = formatDateBR(dateKey(item.data_reuniao));
+    datasLimpeza.set(dia, (datasLimpeza.get(dia) || 0) + 1);
+  }
+  const divisao = limpeza.length ? ' Reuniões (' + (itens.length - limpeza.length) + ') e limpeza (' + limpeza.length +
+    '). Limpeza por data — ' + [...datasLimpeza].map(([dia, n]) => dia + ' (' + n + ')').join(', ') + '.' : '';
+  const resumo = 'Registros no filtro (' + itens.length + ') · Pessoas distintas (' + pessoas + '). ' +
+    'Cada pessoa escalada conta por função e por data.' + divisao +
+    (paginas > 1 ? '\n\nPágina ' + pagina + ' de ' + paginas + ' · registros ' + (inicio + 1) + ' a ' +
+      Math.min(inicio + tamanho, itens.length) + ' de ' + itens.length + '.' : '');
+  const continuar = proximaPagina ? '\n\nConsulte a página ' + proximaPagina + ' mantendo os mesmos filtros antes de responder.' : '';
+  return {
+    texto: [titulo, resumo, tabela(colunas, linhas)].join('\n\n') + continuar,
+    paginacao: { pagina, paginas, total: itens.length, proximaPagina },
+  };
+}
+
+async function consultarAgenda(client, plano, hoje, permissoes, { inicio, fim }, pagina) {
   const confirmacoes = plano.acao === 'confirmacoes';
   const intervalo = daysBetween(inicio, fim);
   if (intervalo < 0 || intervalo > 62) return 'Informe um período de até 63 dias, com a data inicial antes da final.';
@@ -266,15 +304,17 @@ async function consultarAgenda(client, plano, hoje, permissoes, { inicio, fim })
 
   if (!confirmacoes) {
     const filtrados = termosParte.length ? agenda.filter(item => incluiTermos(item.nome_parte, termosParte)) : agenda;
-    const itens = filtrados.slice(0, limiteLinhas);
     const assunto = (vidaMinisterio ? ' de Vida e Ministério' : '') + (pessoa ? ' de ' + textoSeguro(nomeParaExibir(pessoa)) : '');
-    if (!itens.length) return `Não encontrei designações${assunto} no período de ${descricao}.` + link;
+    if (!filtrados.length) return `Não encontrei designações${assunto} no período de ${descricao}.` + link;
+    const total = filtrados.length === 1 ? '1 designação' : filtrados.length + ' designações';
+    const datas = descricao + (inicio < hoje ? '. As datas passadas mostram registros da escala, sem indicar comparecimento.' : '.');
+    if (pagina) return paginaDaAgenda(filtrados, pagina, '### Escala' + assunto + ' · ' + datas, false);
+    const titulo = `### Designações${assunto}\n\n**${total}** · ${datas}`;
+    const itens = filtrados.slice(0, limiteLinhas);
     const colunas = pessoa ? ['Data', 'Categoria', 'Parte ou função'] : ['Data', 'Categoria', 'Parte ou função', 'Publicador'];
     const linhas = itens.map(item => [formatDateBR(dateKey(item.data_reuniao)), item.categoria, item.nome_parte]);
     if (!pessoa) linhas.forEach((linha, indice) => linha.push(nomeParaExibir(itens[indice])));
-    const total = filtrados.length === 1 ? '1 designação' : filtrados.length + ' designações';
-    return `### Designações${assunto}\n\n**${total}** · ${descricao}` +
-      (inicio < hoje ? '. As datas passadas mostram registros da escala, sem indicar comparecimento.' : '.') + '\n\n' +
+    return titulo + '\n\n' +
       tabela(colunas, linhas) +
       (filtrados.length > limiteLinhas ? '\n\nMostrando as primeiras 40 designações. Reduza o período para refinar a consulta.' : '') + link;
   }
@@ -286,6 +326,7 @@ async function consultarAgenda(client, plano, hoje, permissoes, { inicio, fim })
   const cabecalho = `### Confirmações de designações\n\n${periodo(ativoAPartir, fim)}${pessoa ? ' · ' + textoSeguro(nomeParaExibir(pessoa)) : ''}\n\n` +
     `**${totais[0]} sem resposta · ${totais[1]} recusadas · ${totais[2]} confirmadas**`;
   if (!itens.length) return cabecalho + '\n\nNenhum registro corresponde ao filtro.' + link;
+  if (pagina) return paginaDaAgenda(itens, pagina, cabecalho, true);
   const pendencias = plano.estado === 'todas' && totais[0]
     ? '\n\n**Aguardando resposta** · ' + respostas.filter(item => item.resposta === 'sem_resposta')
       .slice(0, 5).map(item => textoSeguro(nomeParaExibir(item)) + ' (' + formatDateBR(dateKey(item.data_reuniao)) + ')').join(', ') +
@@ -1005,8 +1046,8 @@ export async function executarConsultaAssistente(client, permissoes, plano, hoje
   if (acao === 'distribuicao') return { texto: await analisarDistribuicao(client, plano), acao };
   if (acao === 'confirmacoes' || acao === 'designacoes') {
     const periodoAgenda = periodoDaAgenda(plano, hoje);
-    const texto = await consultarAgenda(client, plano, hoje, permissoes, periodoAgenda);
-    return { texto, acao, periodoAgenda };
+    const resultado = await consultarAgenda(client, plano, hoje, permissoes, periodoAgenda, opcoes.paginaAgenda);
+    return { ...(typeof resultado === 'string' ? { texto: resultado } : resultado), acao, periodoAgenda };
   }
   if (acao === 'privilegios' || acao === 'substitutos') {
     const resultado = await consultarPrivilegios(client, plano, hoje, permissoes, opcoes);

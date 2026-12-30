@@ -1233,6 +1233,38 @@ test('interpreta consultas no fluxo, mantém respostas gerais e rejeita ações 
   }
 });
 
+test('Muse entrega 131 designações incluindo a reunião após a limpeza e pagina listas maiores', async () => {
+  const gerar = quantidade => Array.from({ length: quantidade }, (_, i) => ({
+    publicador_id: i + 1, origem: i === quantidade - 1 ? 'discursos_publicos' : 'limpeza_semanal',
+    data_reuniao: i === quantidade - 1 ? '2027-01-10' : '2027-01-09',
+    categoria: i === quantidade - 1 ? 'Discursos Públicos' : 'Limpeza Semanal',
+    nome_parte: i === quantidade - 1 ? 'Presidente' : 'Limpeza Geral',
+    nome_completo: 'Fictício ' + (i + 1), resposta: i === 0 ? 'nao' : 'sim',
+  }));
+  const hoje = '2027-01-04';
+  const plano = { acao: 'designacoes', inicio: hoje, fim: '2027-01-10' };
+  const acesso = controle.buildAllPermissions();
+  const consultar = consultas({ getActiveAssignments: async () => gerar(131) });
+  const semana = await consultar({}, acesso, plano, hoje, { paginaAgenda: 1 });
+  assert.equal(semana.paginacao.total, 131);
+  assert.ok(semana.texto.includes('Reuniões (1) e limpeza (130)'));
+  assert.equal(semana.paginacao.proximaPagina, null);
+  assert.equal(semana.texto.match(/Fictício /g).length, 131);
+  assert.equal(semana.texto.match(/Limpeza Geral/g).length, 1);
+  assert.match(semana.texto, /10\/01\/2027.*Presidente.*Fictício 131/);
+  assert.match((await consultar({}, acesso, plano, hoje)).texto, /primeiras 40/);
+  const maior = consultas({ getActiveAssignments: async () => gerar(204) });
+  const confirmar = paginaAgenda => maior({}, acesso, { ...plano, acao: 'confirmacoes', estado: 'confirmadas' }, hoje, { paginaAgenda });
+  const primeira = await confirmar(1);
+  const segunda = await confirmar(2);
+  assert.equal(primeira.paginacao.proximaPagina, 2);
+  assert.equal(segunda.paginacao.proximaPagina, null);
+  assert.equal(segunda.paginacao.total, 203);
+  assert.deepEqual((primeira.texto + segunda.texto).match(/Fictício \d+/g),
+    gerar(204).slice(1).map(item => item.nome_completo));
+  assert.match((await confirmar(3)).texto, /Página indisponível/);
+});
+
 test('as permissões de cada consulta são exigidas antes de acessar o banco', async () => {
   const consultar = consultas();
   const proibido = { query: () => assert.fail('Uma consulta negada acessou o banco.') };

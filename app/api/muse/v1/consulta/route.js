@@ -1,4 +1,5 @@
 import { todayInBrazil } from '@/app/lib/alerts';
+import { getRefusalUpdates } from '@/app/lib/assignment-refusals';
 import { executarConsultaAssistente } from '@/app/lib/assistente/consultas';
 import { escoposValidos, planoMuse } from '@/app/lib/muse';
 import { auditarMuse, hashMuse, lerPedidoMuse, poolMuse, respostaMuse } from '@/app/lib/muse-server';
@@ -17,7 +18,7 @@ export async function POST(request) {
       `UPDATE muse_piloto p SET minuto = date_trunc('minute', now()),
         consultas = CASE WHEN minuto = date_trunc('minute', now()) THEN consultas + 1 ELSE 1 END
        FROM acessos_app a WHERE a.publicador_id = p.publicador_id AND a.super_admin IS TRUE
-       AND p.chave_hash = $1 AND p.expira_em > now() RETURNING p.escopos, p.consultas`, [hash]);
+       AND p.chave_hash = $1 AND p.expira_em > now() RETURNING p.escopos, p.consultas, p.publicador_id`, [hash]);
     if (!piloto) return invalida();
     if (piloto.consultas > 30) {
       if (piloto.consultas === 31) await auditarMuse(db, 'limite', 429);
@@ -41,17 +42,29 @@ export async function POST(request) {
     };
     await db.query('BEGIN READ ONLY');
     await db.query("SET LOCAL statement_timeout = '8s'");
-    const resultado = await executarConsultaAssistente(db, permissoes, plano, hoje);
+    const opcoes = agenda ? { paginaAgenda: dados.pagina ?? 1 } : {};
+    const sininho = evento === 'avisos_recusas';
+    const resultado = sininho
+      ? await getRefusalUpdates(db, piloto.publicador_id, hoje, plano.apos)
+      : await executarConsultaAssistente(db, permissoes, plano, hoje, opcoes);
     await db.query('COMMIT');
-    const vigente = await db.query(`SELECT 1 FROM muse_piloto JOIN acessos_app USING (publicador_id)
-      WHERE super_admin IS TRUE AND chave_hash = $1 AND expira_em > now()`, [hash]);
+    const vigente = await db.query(`SELECT escopos FROM muse_piloto JOIN acessos_app USING (publicador_id)
+      WHERE super_admin IS TRUE AND chave_hash = $1 AND expira_em > now() AND publicador_id = $2`, [hash, piloto.publicador_id]);
     if (!vigente.rows.length) {
       await auditarMuse(db, evento, 401);
       return invalida();
     }
+    if (!vigente.rows[0].escopos.includes(evento)) {
+      await auditarMuse(db, evento, 403);
+      return respostaMuse({ erro: 'Permissão removida durante a consulta.' }, 403);
+    }
+    if (sininho) {
+      await auditarMuse(db, evento, 200);
+      return respostaMuse({ operacao: evento, cursor: resultado.cursor, temMais: resultado.temMais, avisos: resultado.avisos });
+    }
     const texto = resultado.texto.replace(/\[.*?\]\(\/admin\/[^)]*\)/g, '').trim();
     await auditarMuse(db, evento, 200);
-    return respostaMuse({ operacao: evento, texto });
+    return respostaMuse({ operacao: evento, texto, paginacao: resultado.paginacao });
   } catch {
     await db?.query('ROLLBACK').catch(() => {});
     if (evento) await auditarMuse(db, evento, 503).catch(() => {});

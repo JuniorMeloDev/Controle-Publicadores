@@ -63,7 +63,7 @@ export function RefusalResponsiblesCard() {
   return <Card className="min-w-0 border-gray-200 bg-white shadow-sm text-gray-900">
     <CardHeader className="p-4 border-b border-gray-100 bg-gray-50/50">
       <CardTitle className="flex items-center gap-2 text-base font-bold"><Users className="h-5 w-5 shrink-0 text-purple-600" />Responsáveis por recusas de designações</CardTitle>
-      <CardDescription className="text-gray-600">Quando houver uma recusa, o responsável pelo tipo de designação recebe um e-mail e um aviso no sininho. O aviso também vai para os aparelhos com notificações personalizadas ativadas.</CardDescription>
+      <CardDescription className="text-gray-600">O super admin e quem tem a permissão geral de gerenciar confirmações recebem todas as recusas. Cada responsável adicional recebe as recusas dos publicadores nas áreas selecionadas. Os avisos chegam por e-mail, pelo sininho e nos aparelhos com notificações personalizadas ativadas.</CardDescription>
     </CardHeader>
     <CardContent className="p-4">
       {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}

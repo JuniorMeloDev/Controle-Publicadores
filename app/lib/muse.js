@@ -5,6 +5,7 @@ export const escoposMuse = {
   confirmacoes: 'Confirmações, recusas e pendências por publicador',
   assistencia: 'Assistência das reuniões em números gerais',
   horas: 'Horas de serviço de campo por grupo, sem nomes',
+  avisos_recusas: 'Sininho — recusas das áreas sob minha responsabilidade, com nome, parte e data',
 };
 
 export function escoposValidos(lista) {
@@ -13,21 +14,32 @@ export function escoposValidos(lista) {
 }
 
 const campos = {
-  designacoes: ['pessoa', 'parte'],
-  confirmacoes: ['pessoa', 'estado'],
+  designacoes: ['pessoa', 'parte', 'pagina'],
+  confirmacoes: ['pessoa', 'estado', 'pagina'],
   assistencia: ['tipo'],
   horas: ['grupo', 'modo'],
+  avisos_recusas: ['apos'],
 };
 
 export function planoMuse(dados, hoje) {
   const op = dados?.operacao;
-  if (!escoposValidos([op])) return { erro: 'Qual consulta deseja fazer? Escolha designacoes, confirmacoes, assistencia ou horas.' };
+  if (!escoposValidos([op])) return { erro: 'Qual consulta deseja fazer? Escolha ' + Object.keys(escoposMuse).join(', ') + '.' };
+  if (op === 'avisos_recusas') {
+    if (Object.keys(dados).some(k => k !== 'operacao' && k !== 'apos') ||
+        ('apos' in dados && (typeof dados.apos !== 'string' || !/^(0|[1-9]\d{0,18})$/.test(dados.apos) ||
+          BigInt(dados.apos) > 9223372036854775807n))) {
+      return { erro: 'Use apenas operacao e o cursor de texto em apos. Na primeira verificação, omita apos.' };
+    }
+    return { acao: op, apos: dados.apos };
+  }
   const permitidos = ['operacao', 'inicio', 'fim', ...campos[op]];
   if (Object.keys(dados).some(k => !permitidos.includes(k))) return { erro: 'Quais filtros deseja usar? Estão disponíveis ' + permitidos.slice(1).join(', ') + '.' };
   const { inicio, fim } = dados;
   if (![inicio, fim].every(d => isCalendarDate(d) && d >= '1900-01-01' && d < '9999-01-01') || fim < inicio)
     return { erro: 'Quais são as datas inicial e final em AAAA-MM-DD?' };
   if (['designacoes', 'confirmacoes'].includes(op)) {
+    if ('pagina' in dados && (!Number.isSafeInteger(dados.pagina) || dados.pagina < 1))
+      return { erro: 'Qual página deseja consultar? Informe um número inteiro a partir de 1.' };
     if (fim > addCalendarDays(inicio, 62)) return { erro: 'Qual intervalo de até 63 dias deseja consultar?' };
     for (const k of ['pessoa', 'parte']) {
       if (k in dados && (typeof dados[k] !== 'string' || dados[k].length > 100 || !/\p{L}/u.test(dados[k])))
