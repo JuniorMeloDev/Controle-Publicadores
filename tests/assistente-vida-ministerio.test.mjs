@@ -950,7 +950,19 @@ test('confirmação de Vida e Ministério valida JWT, trocas e grava slots no ba
 });
 
 test('prévia do Muse usa partes sem atribuição e respeita privilégios mecânicos da reunião', async () => {
+  const registros = [
+    [2, '2029-12-05', 'Mais antiga'],
+    [2, '2029-12-12', 'Parte A'],
+    [2, '2029-12-26', 'Parte C'],
+    [2, '2029-12-19', 'Parte B'],
+    [2, '2030-01-02', 'Parte cancelada', true],
+    [2, '2030-01-02', 'Comentários finais'],
+    [2, '2030-01-16', 'Parte futura'],
+    [1, '2030-01-02', 'Histórico de outra pessoa'],
+  ].map(([publicador_id, data_reuniao, nome_parte, reuniao_cancelada]) =>
+    ({ publicador_id, data_reuniao, nome_parte, reuniao_cancelada, origem: 'vida_ministerio' }));
   const consultar = consultas({
+    getPublisherAssignments: async () => registros,
     lerRegrasVidaMinisterio: async (_, id, opcoes) => {
       assert.equal(id, 7);
       assert.equal(opcoes.somenteLeitura, true);
@@ -981,7 +993,10 @@ test('prévia do Muse usa partes sem atribuição e respeita privilégios mecân
   assert.deepEqual(Array.from(resultado.datas), [data]);
   assert.match(resultado.texto, /Parte fictícia/);
   assert.match(resultado.texto, /Perfil Livre/);
-  assert.doesNotMatch(resultado.texto, /Perfil Ocupado/);
+  assert.match(resultado.texto, /Perfil Livre\n  Últimas designações\n  26\/12\/2029 · Parte C\n  19\/12\/2029 · Parte B\n  12\/12\/2029 · Parte A/);
+  assert.match(resultado.texto, /Perfil Alternativo\n  Sem designações anteriores registradas/);
+  assert.doesNotMatch(resultado.texto, /Perfil Ocupado|Mais antiga|Parte cancelada|Comentários finais|Parte futura|Histórico de outra pessoa/);
+  assert.doesNotMatch(JSON.stringify(previa), /Parte C/);
   assert.equal(resultado.edicao, undefined);
   assert.equal(resultado.previa, undefined);
 });

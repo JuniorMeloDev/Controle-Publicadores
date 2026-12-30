@@ -101,7 +101,8 @@ export async function POST(request) {
       instrucao + (agenda ? '\n\n' + (atual.regraSubstituicao || 'A escala não valida substitutos. Não use estes registros para recomendar nomes.') : '');
     if (simular) {
       const resposta = { operacao: evento, acesso: atual, datas: resultado.datas ?? [], confirmada: false,
-        texto: texto + '\n\nNada foi gravado. As partes já atribuídas serão preservadas. Os comentários iniciais, finais e o cântico do meio acompanham a presidência nas vagas livres.' };
+        texto: (resultado.datas?.length ? 'Apresente por reunião, em mensagens separadas se necessário. Mantenha abaixo de cada pessoa sugerida as últimas designações com datas e partes, inclusive em duplas. Não omita o histórico nem invente registros.\n\n' : '') +
+          texto + '\n\nNada foi gravado. As partes já atribuídas serão preservadas. Os comentários iniciais, finais e o cântico do meio acompanham a presidência nas vagas livres.' };
       if (opcoes.proporEscala && atual.acoes?.includes('confirmarEscalaVidaMinisterio')) {
         const oferta = resultado.previa ? { tipo: 'escala_vm', id: randomUUID(), inicio: plano.inicio, fim: plano.fim,
           assinatura: hashMuse(JSON.stringify(resultado.previa)), expira: Date.now() + 900000 } : null;

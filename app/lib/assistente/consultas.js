@@ -352,6 +352,15 @@ function ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) {
   return porPublicador;
 }
 
+function linhaPreviaMuse(vaga, historico) {
+  const linha = '• ' + textoSeguro(vaga.parte) + ' — ' + textoSeguro(vaga.nome);
+  if (vaga.situacao !== 'Sugestão') return linha + ' (' + vaga.situacao + ')';
+  const anteriores = historico[vaga.publicadorId] ?? [];
+  if (!anteriores.length) return linha + '\n  Sem designações anteriores registradas.';
+  return linha + '\n  Últimas designações\n' + anteriores.map(item =>
+    '  ' + formatDateBR(item.data) + ' · ' + textoSeguro(item.parte)).join('\n');
+}
+
 // Funções de referência para o rodízio. A prévia verifica novamente o programa de cada reunião.
 const funcoesDoRodizio = [
   ['presidente', 'Presidente'], ['oracao_inicial', 'Oração'], ['tesouro_0', 'Tesouros'],
@@ -485,6 +494,9 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
   const ocupados = {};
   const elegiveis = {};
   const motivos = {};
+  // O histórico exibido vem das atribuições reais, sem incluir a simulação do mês.
+  const anteriores = somenteLeitura && !bloquearReunioes
+    ? ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) : null;
   const tabelas = programadas.map(reuniao => {
     const schedule = reuniao.dados_json;
     const sem = calendarWeekStart(reuniao.data);
@@ -528,7 +540,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
       const situacao = atual ? 'Já na escala' : pessoaSugerida ? 'Sugestão' : 'Sem candidato';
       const nomeExibicao = atual ? nomeParaExibir(atual) : pessoaSugerida ? nomeParaExibir(pessoaSugerida) : '—';
 
-      vagas.push({
+      const registro = {
         reuniaoId: reuniao.id,
         data: reuniao.data,
         slot: vaga,
@@ -537,7 +549,8 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
         publicadorId: atual?.publicador_id ?? pessoaSugerida?.id ?? null,
         nome: nomeExibicao,
         situacao,
-      });
+      };
+      vagas.push(registro);
       if (situacao === 'Sugestão') {
         if (!somenteLeitura) elegiveis[`${reuniao.id}:${vaga}`] = candidatos
           .filter(pessoa => isEligibleForLifeMinistrySlot(pessoa, vaga, titulo, regras))
@@ -551,10 +564,12 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
         });
         (semanasVida[sem] ??= new Set()).add(String(pessoaSugerida.id));
       }
+      if (anteriores) return linhaPreviaMuse(registro, anteriores);
       return [parte, nomeExibicao, situacao];
     });
     ocupados[sem] = [...usadosNaSemana];
-    return `#### Reunião de ${formatDateBR(reuniao.data)}\n\n` + tabela(['Parte ou função', 'Publicador', 'Situação'], linhas);
+    const cabecalho = '#### Reunião de ' + formatDateBR(reuniao.data) + '\n\n';
+    return cabecalho + (anteriores ? linhas.join('\n\n') : tabela(['Parte ou função', 'Publicador', 'Situação'], linhas));
   });
 
   const semPrograma = ativas.filter(reuniao => !programadas.includes(reuniao));
