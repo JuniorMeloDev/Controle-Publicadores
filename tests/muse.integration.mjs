@@ -326,7 +326,7 @@ try {
   const fontePresencas = readFileSync(new URL('../app/lib/muse-presencas.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const presencas = vm.runInNewContext(fontePresencas + '\nprocessarPresencasMuse', {
-    ...contexto, meetingVisitors, validateMeetingVisitors, randomUUID, getCalendarContext, withCalendarState, ...calendar, todayInBrazil: () => '2030-01-09',
+    ...contexto, URL, process: { env: { APP_URL: 'https://example.test' } }, meetingVisitors, validateMeetingVisitors, randomUUID, getCalendarContext, withCalendarState, ...calendar, todayInBrazil: () => '2030-01-09',
   });
   const chamar = (dados, confirmar = false) => presencas(req('POST', dados, cred.chave), confirmar);
   await db.query('UPDATE muse_piloto SET consultas=0');
@@ -340,7 +340,9 @@ try {
   ] };
   const contar = async () => (await db.query('SELECT count(*)::int AS n FROM assistencia_detalhe')).rows[0].n;
   assert.equal((await chamar(listaVm)).status, 403);
+  const abrir = () => presencas(req('POST', { data: listaVm.data }, cred.chave), false, true);
   await alterar(leitura, ['registrar_presencas']);
+  assert.equal((await (await abrir()).json()).link, 'https://example.test/admin/reunioes/7?modo=compacto');
   assert.equal((await chamar({ ...listaVm, data: '2030-01-10' })).status, 400);
   assert.equal((await chamar({ ...listaVm, pessoas: [{ nome: 'Perfil', modalidade: 'Zoom' }] })).status, 422);
   assert.equal((await chamar({ ...listaVm, pessoas: [{ nome: 'Perfil A', modalidade: 'Presencial' }] })).status, 422);
@@ -352,6 +354,7 @@ try {
   const aprovar = { propostaId: primeira.propostaId, confirmar: true };
   assert.equal((await chamar({ ...aprovar, pessoas: [] }, true)).status, 400);
   await db.query('UPDATE reunioes_registro SET cancelada=true');
+  assert.equal((await abrir()).status, 422);
   assert.equal((await chamar(aprovar, true)).status, 409);
   await db.query('UPDATE reunioes_registro SET cancelada=false');
   await db.query("UPDATE muse_piloto SET proposta=jsonb_set(proposta,'{expira}','0')");
@@ -371,6 +374,7 @@ try {
   const visitantes = { data: listaVm.data, visitantes: { modo: 'acrescentar', zoom: 2 } };
   assert.equal((await chamar(visitantes)).status, 403);
   await alterar(['registrar_presencas'], ['registrar_visitantes']);
+  assert.equal((await abrir()).status, 403);
   assert.equal((await chamar(listaVm)).status, 403);
   const prepararVisitas = async pedido => (await (await chamar(pedido)).json());
   const verVisitas = async () => (await db.query('SELECT visitantes, visitantes_presencial, visitantes_zoom FROM reunioes_registro WHERE id=7')).rows[0];

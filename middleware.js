@@ -64,6 +64,8 @@ export async function middleware(request) {
       
       const url = request.nextUrl.clone();
       url.pathname = '/';
+      const meeting = /^\/admin\/reunioes\/([1-9]\d{0,9})$/.exec(pathname);
+      if (meeting && url.searchParams.get('modo') === 'compacto') url.searchParams.set('assistencia', meeting[1]);
       return redirectForSession(url);
     }
   }

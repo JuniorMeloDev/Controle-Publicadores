@@ -145,11 +145,27 @@ export async function GET(request) {
     consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Envie uma mensagem por reunião. Preserve a formatação do WhatsApp com 📅 *Reunião de DD/MM/AAAA*, 🔹 *Parte — Nome* e 📋 _Últimas designações_. Deixe uma linha em branco entre esses blocos, antes do histórico e entre pessoas. Cada data deve iniciar uma linha própria. Abaixo de cada pessoa sugerida, inclusive ajudantes e leitores, mantenha as últimas três designações com data e parte ou a indicação de histórico ausente. Use apenas os dados retornados. Não peça a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.11.0' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.12.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
     paths: {
+      '/api/muse/v1/presencas/abrir': { post: {
+        operationId: 'abrirListaPresencas',
+        summary: 'Abrir a lista interativa para registrar assistência',
+        description: 'Opção padrão para fazer a chamada ou registrar a assistência da reunião. Use a data de São Paulo para hoje. Se a data não estiver clara, pergunte. Envie o link oficial retornado, com a data. Não simule uma página, não peça nomes nem resumo. O usuário entra e finaliza no aplicativo. Só use prepararPresencas quando o usuário informar pessoas ou visitantes pelo chat.',
+        requestBody: { required: true, content: { 'application/json': { schema: {
+          type: 'object', required: ['data'], additionalProperties: false, properties: { data: { type: 'string', format: 'date' } },
+        } } } },
+        responses: {
+          200: { description: 'Link que requer login no aplicativo. Nenhum registro alterado.', content: { 'application/json': { schema: {
+            type: 'object', properties: { data: { type: 'string', format: 'date' }, reuniao: { type: 'string' }, link: { type: 'string', format: 'uri' }, texto: { type: 'string' } },
+          } } } },
+          400: { description: 'Confira a data' }, 401: { description: 'Chave inválida' },
+          403: { description: 'Exige registrar_presencas' }, 422: { description: 'Não há uma única reunião ativa nesse dia' },
+          503: { description: 'Endereço público indisponível' },
+        },
+      } },
       '/api/muse/v1/presencas/preparar': presencas(false),
       '/api/muse/v1/presencas/confirmar': presencas(true),
       '/api/muse/v1/vida-ministerio/confirmar': { post: {

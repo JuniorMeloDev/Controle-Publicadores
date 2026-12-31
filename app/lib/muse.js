@@ -4,7 +4,7 @@ export const escoposMuse = {
   designacoes: 'Designações por data, parte ou publicador',
   confirmacoes: 'Confirmações, recusas e pendências por publicador',
   registrar_visitantes: 'Registrar visitantes presenciais e pelo Zoom após confirmação',
-  registrar_presencas: 'Registrar presenças por nome, presencialmente ou pelo Zoom, após confirmação',
+  registrar_presencas: 'Abrir a lista da reunião e registrar presenças por nome, presencialmente ou pelo Zoom, após confirmação',
   assistencia: 'Assistência das reuniões em números gerais',
   horas: 'Horas de serviço de campo por grupo, sem nomes',
   avisos_recusas: 'Sininho — recusas das áreas sob minha responsabilidade, com nome, parte e data',

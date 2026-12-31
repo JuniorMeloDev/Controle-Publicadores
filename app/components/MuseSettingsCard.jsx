@@ -10,7 +10,7 @@ const data = valor => new Date(valor).toLocaleString('pt-BR', { dateStyle: 'shor
 const permiteGravacao = id => ['substituir', 'gravar_vida_ministerio', 'registrar_presencas', 'registrar_visitantes'].includes(id);
 const eventos = {
   registrar_visitantes: 'Registro de visitantes',
-  registrar_presencas: 'Registro de presenças', preparar_presencas: 'Prévia de presenças', confirmar_presencas: 'Confirmação de presenças',
+  abrir_presencas: 'Abertura da lista de presença', registrar_presencas: 'Registro de presenças', preparar_presencas: 'Prévia de presenças', confirmar_presencas: 'Confirmação de presenças',
   gravar_vida_ministerio: 'Gravação da escala de Vida e Ministério',
   sugerir_vida_ministerio: 'Prévia de Vida e Ministério',
   pdf_designacoes: 'Link de PDF', download_pdf: 'Download de PDF',
@@ -96,7 +96,8 @@ export default function MuseSettingsCard() {
       'Use somente as rotas documentadas no mesmo domínio com autenticação Bearer. Nunca troque designações em tarefas automáticas. Para cada troca, apresente a prévia e aguarde uma nova mensagem de confirmação explícita. Peça autorização específica para exceções.',
       'Ao conectar, envie {"operacao":"acesso"}. Consulte o acesso atual da API sem pedir que o usuário declare seu perfil ou suas áreas. Respeite o retorno 403.',
       'Para visitantes use prepararPresencas. Confira a modalidade e se a quantidade é total ou acréscimo. Preserve modalidades não mencionadas e mostre os valores antes e depois.',
-      'Para registrar presenças use prepararPresencas. Confira data, nomes e modalidade, apresente a prévia completa e aguarde nova mensagem explícita antes de confirmarPresencas. Nunca registre presenças automaticamente.',
+      'Para fazer a chamada ou registrar a assistência de uma reunião, use abrirListaPresencas e envie o link oficial. Não gere uma página própria nem peça uma lista de nomes. A finalização é no aplicativo.',
+      'Para registrar presenças por nome no chat use prepararPresencas. Confira data, nomes e modalidade, apresente a prévia completa e aguarde nova mensagem explícita antes de confirmarPresencas. Nunca registre presenças automaticamente.',
       'Para montar escalas de Vida e Ministério use sugerir_vida_ministerio. A agenda só mostra partes já atribuídas. Não peça a apostila antes de consultar a programação importada.',
       'Para gravar a escala, apresente a prévia completa e aguarde uma nova mensagem de aprovação explícita. Só então use confirmarEscalaVidaMinisterio com o propostaId recebido. Nunca grave automaticamente.',
       'Para recomendar substitutos use sempre sugerirSubstitutos. Respeite o requisito da parte e indique apenas os nomes retornados. Nunca deduza elegibilidade pela escala ou histórico.',

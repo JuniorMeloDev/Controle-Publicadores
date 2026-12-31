@@ -40,7 +40,7 @@ test('a consulta geral não autoriza lançamentos e o planejamento exige ediçã
   const acesso = await acessoMuse(null, titular);
   assert.deepEqual(acesso.consultas, ['assistencia']);
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
-  assert.deepEqual(acesso.acoes, ['preparar', 'confirmar'].map(op => spec.paths['/api/muse/v1/presencas/' + op].post.operationId));
+  assert.deepEqual(acesso.acoes, ['preparar', 'confirmar', 'abrir'].map(op => spec.paths['/api/muse/v1/presencas/' + op].post.operationId));
 });
 
 test('visitantes exigem modalidade, modo e quantidades inteiras não negativas', () => {

@@ -67,7 +67,7 @@ export function previaVisitantes(reuniao, pedido) {
   return { modo: pedido.modo, anterior, depois };
 }
 
-async function executar(db, titular, pedido, oferta, confirmar, registros) {
+async function executar(db, titular, pedido, oferta, confirmar, registros, abrir) {
   const hoje = todayInBrazil();
   if (confirmar) {
     if (oferta?.tipo !== 'presencas' || oferta.id !== pedido.propostaId) return [409, { erro: conflito }];
@@ -75,7 +75,9 @@ async function executar(db, titular, pedido, oferta, confirmar, registros) {
     if (oferta.expira <= Date.now()) return [409, { erro: conflito }];
     pedido = oferta.pedido;
   }
-  const erro = validarPresencas(pedido, hoje);
+  if (abrir && (!campos(pedido, ['data']) || !isCalendarDate(pedido.data) || pedido.data < '1900-01-01' || pedido.data > hoje))
+    return [400, { erro: 'Qual é a data da reunião? Escolha hoje ou uma data anterior.' }];
+  const erro = !abrir && validarPresencas(pedido, hoje);
   if (erro) return [400, { erro }];
   if ((pedido.pessoas && !registros.includes('registrar_presencas')) ||
       (pedido.visitantes && !registros.includes('registrar_visitantes')))
@@ -89,6 +91,15 @@ async function executar(db, titular, pedido, oferta, confirmar, registros) {
     ? 'Há mais de uma reunião nessa data. Confira a reunião na tela do aplicativo.'
     : 'Não encontrei reunião ativa nessa data. Qual é a data correta?' }];
   const reuniao = ativas[0];
+  if (abrir) {
+    const link = URL.canParse(process.env.APP_URL) && new URL('/admin/reunioes/' + reuniao.id + '?modo=compacto', process.env.APP_URL);
+    if (!link || link.protocol !== 'https:' || link.username || link.password)
+      return [503, { erro: 'Configure o endereço público HTTPS do aplicativo.' }];
+    return [200, {
+      data: pedido.data, reuniao: reuniao.tipo, link: link.href,
+      texto: 'Envie o link oficial da reunião. Entre no aplicativo, marque apenas Presencial ou Zoom e confira os visitantes. Ao finalizar, quem ficar sem marcação contará como ausente.',
+    }];
+  }
   let visitantes;
   if (pedido.visitantes) {
     try { visitantes = previaVisitantes(reuniao, pedido.visitantes); }
@@ -140,14 +151,14 @@ async function executar(db, titular, pedido, oferta, confirmar, registros) {
     texto: 'Assistência atualizada. Os demais registros foram preservados. A lista não foi encerrada pelo Muse.' }];
 }
 
-export async function processarPresencasMuse(request, confirmar) {
+export async function processarPresencasMuse(request, confirmar, abrir = false) {
   const auth = request.headers.get('authorization') || '';
   if (!/^Bearer muse_[0-9a-f]{64}$/.test(auth)) return respostaMuse({ erro: 'Chave inválida.' }, 401);
   const hash = hashMuse(auth.slice(7));
   const pedido = await lerPedidoMuse(request, confirmar ? 4096 : 131072);
   if (!pedido || (confirmar && (!campos(pedido, ['propostaId', 'confirmar']) || pedido.confirmar !== true ||
       typeof pedido.propostaId !== 'string'))) return respostaMuse({ erro: 'Pedido inválido. Confira os dados da prévia.' }, 400);
-  const evento = confirmar ? 'confirmar_presencas' : 'preparar_presencas';
+  const evento = abrir ? 'abrir_presencas' : confirmar ? 'confirmar_presencas' : 'preparar_presencas';
   let db;
   try {
     db = await poolMuse.connect();
@@ -161,8 +172,8 @@ export async function processarPresencasMuse(request, confirmar) {
       WHERE p.publicador_id=$1 AND p.chave_hash=$2 AND p.expira_em>clock_timestamp()
       AND a.super_admin IS TRUE FOR UPDATE OF p FOR SHARE OF a`, [piloto.publicador_id, hash]);
     const acesso = atual && await acessoMuse(db, atual);
-    let [status, body] = acesso?.acoes?.includes(confirmar ? 'confirmarPresencas' : 'prepararPresencas')
-      ? await executar(db, piloto.publicador_id, pedido, atual.proposta, confirmar, acesso.registros)
+    let [status, body] = acesso?.acoes?.includes(abrir ? 'abrirListaPresencas' : confirmar ? 'confirmarPresencas' : 'prepararPresencas')
+      ? await executar(db, piloto.publicador_id, pedido, atual.proposta, confirmar, acesso.registros, abrir)
       : [403, { erro: 'Sem permissão para registrar presenças.' }];
     if (status === 200 && !(await db.query('SELECT 1 FROM muse_piloto WHERE publicador_id=$1 AND expira_em>clock_timestamp()', [piloto.publicador_id])).rows.length) {
       status = 401;

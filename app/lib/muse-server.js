@@ -30,6 +30,7 @@ export async function acessoMuse(db, titular) {
   if (registros.length) {
     acesso.registros = registros;
     acesso.acoes = [...(acesso.acoes ?? []), 'prepararPresencas', 'confirmarPresencas'];
+    if (registros.includes('registrar_presencas')) acesso.acoes.push('abrirListaPresencas');
   }
   if (!titular.escopos.includes('substituir')) return acesso;
   const elegiveis = areasMuse.filter(area => permite('sugerir:' + area));

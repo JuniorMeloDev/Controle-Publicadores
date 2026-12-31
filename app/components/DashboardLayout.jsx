@@ -68,7 +68,7 @@ function getPageBreadcrumbTitle(pathname) {
   return "Painel";
 }
 
-export function DashboardLayout({ children, contentClassName = '' }) {
+export function DashboardLayout({ children, compacto = false, contentClassName = '' }) {
   const pathname = usePathname();
   const router = useRouter();
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -200,6 +200,14 @@ export function DashboardLayout({ children, contentClassName = '' }) {
       setIsLoadingSenha(false);
     }
   };
+
+  if (compacto && !isPermsLoading && permissions && canAccessPage) {
+    return (
+      <PermissionsProvider permissions={permissions} isLoading={false} user={usuario}>
+        <main className="h-dvh overflow-y-auto bg-gray-50 px-2 pb-8">{children}</main>
+      </PermissionsProvider>
+    );
+  }
 
   return (
     <div className="h-screen overflow-hidden bg-gray-50 flex flex-col md:flex-row print:h-auto print:overflow-visible">

@@ -50,6 +50,11 @@ export default function LoginPage() {
         // Redireciona para o dashboard após login (o middleware vai pegar)
         const { pushRevoked } = await response.json();
         if (pushRevoked) await clearDevicePush();
+        const meeting = new URLSearchParams(window.location.search).get('assistencia');
+        if (/^[1-9]\d{0,9}$/.test(meeting)) {
+          router.push('/admin/reunioes/' + meeting + '?modo=compacto');
+          return;
+        }
         const hash = window.location.hash;
         const territoryToken = /^#mapa-territorio=([A-Za-z0-9_-]{43})$/.exec(hash)?.[1];
         if (territoryToken) {

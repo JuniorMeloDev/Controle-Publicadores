@@ -1,6 +1,8 @@
 'use client';
 
-import { useState, useEffect, useMemo } from 'react';
+import { usePermissions } from '@/app/components/PermissionsContext';
+import { attendanceSnapshot, attendanceTotals, restoreAttendance } from '@/app/lib/meeting-attendance';
+import { useState, useEffect, useMemo, Suspense } from 'react';
 import { DashboardLayout } from '@/app/components/DashboardLayout';
 import { Button } from '@/app/components/ui/button';
 import { Input } from '@/app/components/ui/input';
@@ -10,7 +12,7 @@ import { StatusToast } from '@/app/components/ui/status-toast';
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from '@/app/components/ui/sheet';
 import { Search, Save, Loader2, ArrowLeft, Users, Video, XCircle, ClipboardList, BookOpen, Mic, Calendar } from 'lucide-react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
+import { useParams, useRouter, useSearchParams } from 'next/navigation';
 
 const formatMeetingDate = (dateVal) => {
    if (!dateVal) return '';
@@ -23,7 +25,20 @@ const formatMeetingDate = (dateVal) => {
 };
 
 export default function DetalheReuniaoPage() {
-   const params = useParams();
+   return <Suspense><MeetingLayout /></Suspense>;
+}
+
+function MeetingLayout() {
+   const compacto = useSearchParams().get('modo') === 'compacto';
+   const { id } = useParams();
+   return <DashboardLayout compacto={compacto}><Attendance key={id} id={id} /></DashboardLayout>;
+}
+
+function Attendance({ id }) {
+   const { user } = usePermissions();
+   const [draft, setDraft] = useState(null);
+   const [draftNotice, setDraftNotice] = useState('');
+   const [onlyUnmarked, setOnlyUnmarked] = useState(false);
    const router = useRouter();
    const [data, setData] = useState([]); // List of publishers with attendance status
    const [meetingDetails, setMeetingDetails] = useState(null); // Meeting info and assignments
@@ -41,40 +56,60 @@ export default function DetalheReuniaoPage() {
    const [toastMessage, setToastMessage] = useState('');
    const [toastType, setToastType] = useState('');
 
-   // Stats
-   const stats = useMemo(() => {
-      return {
-         presencial: data.filter(p => p.modalidade === 'Presencial').length,
-         zoom: data.filter(p => p.modalidade === 'Zoom').length,
-         total: data.filter(p => p.modalidade).length + Number(visitantesPresencial || 0) + Number(visitantesZoom || 0)
-      };
-   }, [data, visitantesPresencial, visitantesZoom]);
+   const stats = attendanceTotals(data, visitantesPresencial, visitantesZoom);
 
    useEffect(() => {
+      const controller = new AbortController();
       async function fetchData() {
          try {
-            const res = await fetch(`/api/admin/reunioes/${params.id}/assistencia`);
-            const resDetails = await fetch(`/api/admin/reunioes/${params.id}`);
-
-            if (res.ok && resDetails.ok) {
-               const json = await res.json();
-               const jsonDetails = await resDetails.json();
-               setData(json);
-               setMeetingDetails(jsonDetails);
-               setVisitantesPresencial(jsonDetails.visitantes_presencial ?? jsonDetails.visitantes ?? 0);
-               setVisitantesZoom(jsonDetails.visitantes_zoom ?? 0);
+            const [res, details] = await Promise.all(['/' + id + '/assistencia', '/' + id].map(path =>
+               fetch('/api/admin/reunioes' + path, { signal: controller.signal })));
+            if (!res.ok || !details.ok) throw new Error('Não foi possível abrir a lista.');
+            const [rows, meeting] = await Promise.all([res.json(), details.json()]);
+            if (controller.signal.aborted) return;
+            const baseline = attendanceSnapshot(rows, meeting);
+            const key = user?.id && 'assistencia:' + user.id + ':' + id + ':' + meeting.data;
+            let restored;
+            try {
+               const saved = key && localStorage.getItem(key);
+               if (saved) {
+                  restored = restoreAttendance(rows, baseline, JSON.parse(saved));
+                  if (!restored) setDraftNotice('A lista mudou. O rascunho anterior não foi aplicado.');
+               }
+            } catch {
+               setDraftNotice('Não foi possível ler o rascunho neste dispositivo.');
             }
-         } catch (err) {
-            console.error(err);
-            setToastMessage('Erro ao carregar dados.');
-            setToastType('error');
-            setShowToast(true);
+            setData(restored?.rows ?? rows);
+            setMeetingDetails(meeting);
+            setVisitantesPresencial(restored?.presencial ?? meeting.visitantes_presencial ?? meeting.visitantes ?? 0);
+            setVisitantesZoom(restored?.zoom ?? meeting.visitantes_zoom ?? 0);
+            setDraft({ key, baseline });
+         } catch {
+            if (!controller.signal.aborted) setToastMessage('Não foi possível abrir a lista. Recarregue a página.');
          } finally {
-            setLoading(false);
+            if (!controller.signal.aborted) setLoading(false);
          }
       }
       fetchData();
-   }, [params.id]);
+      return () => controller.abort();
+   }, [id, user?.id]);
+
+   useEffect(() => {
+      if (!draft) return;
+      const current = attendanceSnapshot(data, { visitantes_presencial: visitantesPresencial, visitantes_zoom: visitantesZoom });
+      try {
+         if (!draft.key) throw new Error();
+         if (current === draft.baseline) {
+            localStorage.removeItem(draft.key);
+            setDraftNotice(previous => previous.startsWith('Rascunho salvo') ? '' : previous);
+         } else {
+            localStorage.setItem(draft.key, JSON.stringify({ baseline: draft.baseline, current }));
+            setDraftNotice('Rascunho salvo neste dispositivo');
+         }
+      } catch {
+         setDraftNotice('Rascunho indisponível. Finalize antes de sair.');
+      }
+   }, [draft, data, visitantesPresencial, visitantesZoom]);
 
    const assignmentsCount = useMemo(() => {
       if (!meetingDetails?.designacoes) return 0;
@@ -96,6 +131,7 @@ export default function DetalheReuniaoPage() {
    }, [showToast]);
 
    const handleStatusChange = (publicadorId, newStatus) => {
+      setSelectedIds(new Set());
       setData(prev => prev.map(p => {
          if (p.publicador_id === publicadorId) {
             return { ...p, modalidade: newStatus === p.modalidade ? null : newStatus };
@@ -140,6 +176,13 @@ export default function DetalheReuniaoPage() {
          setToastMessage('Informe números inteiros não negativos para os visitantes.');
          setToastType('error'); setShowToast(true); return;
       }
+      if (!window.confirm([
+         'Finalizar a assistência de ' + formatMeetingDate(meetingDetails.data) + '?',
+         'Publicadores: ' + stats.presencial + ' presencial e ' + stats.zoom + ' pelo Zoom.',
+         'Visitantes: ' + visitors.visitantes_presencial + ' presencial e ' + visitors.visitantes_zoom + ' pelo Zoom.',
+         'Total de presentes: ' + stats.total + '.',
+         'Sem marcação: ' + stats.unmarked + '. Essas pessoas contarão como ausentes.',
+      ].join('\n'))) return;
       setSaving(true);
       const payload = data.map(p => ({
          publicador_id: p.publicador_id,
@@ -147,38 +190,21 @@ export default function DetalheReuniaoPage() {
       }));
 
       try {
-         const res = await fetch(`/api/admin/reunioes/${params.id}/assistencia`, {
+         const res = await fetch(`/api/admin/reunioes/${id}/assistencia`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ assistanceData: payload })
+            body: JSON.stringify({ assistanceData: payload, visitors, baseline: draft.baseline })
          });
-
-         // Also save visitors count
-         if (!res.ok) throw new Error('Erro ao salvar assistência.');
-         const visitorsRes = await fetch(`/api/admin/reunioes/${params.id}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(visitors)
-         });
-
-         if (visitorsRes.ok) {
-            setToastMessage('Salvo com sucesso!');
-            setToastType('success');
-            setShowToast(true);
-            setTimeout(() => {
-               router.push('/admin/reunioes');
-            }, 1000);
-         } else {
-            setToastMessage('Assistência salva, mas não foi possível salvar os visitantes. Tente novamente.');
-            setToastType('error');
-            setShowToast(true);
-         }
+         if (!res.ok) throw new Error((await res.json()).message || 'Erro ao salvar assistência.');
+         try { localStorage.removeItem(draft.key); } catch { /* Storage may be disabled. */ }
+         setToastMessage('Assistência finalizada!');
+         setToastType('success');
+         setShowToast(true);
+         setTimeout(() => router.push('/admin/reunioes'), 1000);
       } catch (err) {
-         console.error(err);
-         setToastMessage('Erro de conexão.');
+         setToastMessage(err.message || 'Erro de conexão.');
          setToastType('error');
          setShowToast(true);
-      } finally {
          setSaving(false);
       }
    };
@@ -187,20 +213,19 @@ export default function DetalheReuniaoPage() {
       return data.filter(p => {
          const nameMatch = (p.nome_completo || '').toLowerCase().includes(searchTerm.toLowerCase());
          const groupMatch = filterGroup ? p.nome_grupo === filterGroup : true;
-         return nameMatch && groupMatch;
+         return nameMatch && groupMatch && (!onlyUnmarked || !p.modalidade);
       });
-   }, [data, searchTerm, filterGroup]);
+   }, [data, searchTerm, filterGroup, onlyUnmarked]);
 
    const uniqueGroups = useMemo(() => [...new Set(data.map(p => p.nome_grupo).filter(Boolean))], [data]);
 
    if (loading) return (
-      <DashboardLayout>
-         <div className="flex justify-center items-center h-screen"><Loader2 className="animate-spin text-purple-600" /></div>
-      </DashboardLayout>
+      <div className="flex justify-center items-center h-screen"><Loader2 className="animate-spin text-purple-600" /></div>
    );
+   if (!meetingDetails) return <p role="alert" className="p-4">{toastMessage}</p>;
 
    return (
-      <DashboardLayout>
+      <>
          {showToast && (
             <StatusToast
                message={toastMessage}
@@ -209,23 +234,35 @@ export default function DetalheReuniaoPage() {
             />
          )}
 
-         <div className="max-w-5xl mx-auto space-y-6">
+         <div inert={saving} className="max-w-5xl mx-auto space-y-3">
             {/* Header */}
-            <div className="flex flex-col md:flex-row md:items-center justify-between sticky top-0 bg-gray-50 z-10 py-4 border-b border-gray-200 gap-4">
+            <div className="flex flex-col md:flex-row md:items-center justify-between sticky top-0 bg-gray-50 z-10 py-2 border-b border-gray-200 gap-2">
                <div className="flex items-center gap-4">
                   <Link href="/admin/reunioes">
                      <Button variant="ghost" size="icon"><ArrowLeft className="w-5 h-5" /></Button>
                   </Link>
                   <div>
-                     <h1 className="text-2xl font-bold text-gray-900">Registrar Assistência</h1>
-                     <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-600 mt-1">
-                        <span className="flex items-center gap-1"><Users className="w-4 h-4 text-blue-600" /> Presencial: <strong>{stats.presencial}</strong></span>
-                        <span className="flex items-center gap-1"><Video className="w-4 h-4 text-green-600" /> Zoom: <strong>{stats.zoom}</strong></span>
+                     <h1 className="text-lg font-bold text-gray-900">Registrar assistência</h1>
+                     <p className="text-sm text-gray-600">{formatMeetingDate(meetingDetails.data)} · {meetingDetails.tipo}</p>
+                     <div className="flex flex-wrap gap-x-2 gap-y-1 text-sm text-gray-600 mt-1">
+                        <span className="flex items-center gap-1"><Users className="w-4 h-4 text-blue-600" /> Presencial: <strong>{stats.presencial + Number(visitantesPresencial)}</strong></span>
+                        <span className="flex items-center gap-1"><Video className="w-4 h-4 text-green-600" /> Zoom: <strong>{stats.zoom + Number(visitantesZoom)}</strong></span>
                         <span className="font-medium text-purple-700">Total: {stats.total}</span>
                      </div>
                   </div>
                </div>
 
+               <div className="flex gap-2 items-center justify-between">
+                  <div className="text-xs text-gray-600" role="status">
+                     <strong>{stats.unmarked} sem marcação</strong> · {data.length} publicadores
+                     {draftNotice && <p>{draftNotice}</p>}
+                  </div>
+                  <Button onClick={handleSave} disabled={saving} className="bg-purple-600 hover:bg-purple-700">
+                     {saving ? <Loader2 className="animate-spin w-4 h-4" /> : <Save className="w-4 h-4" />} Finalizar
+                  </Button>
+               </div>
+            </div>
+            <p className="text-sm text-gray-600">Marque apenas os presentes. Toque novamente para desmarcar. Ao finalizar, quem ficar sem marcação contará como ausente.</p>
                <div className="flex flex-wrap items-end justify-between md:justify-end gap-3 w-full md:w-auto bg-white md:bg-transparent p-3 md:p-0 rounded-lg shadow-sm md:shadow-none border md:border-0 border-gray-200">
                   <Button
                      type="button"
@@ -244,7 +281,7 @@ export default function DetalheReuniaoPage() {
                   </Button>
 
                   <fieldset className="flex gap-3">
-                     <legend className="text-sm font-medium text-gray-700 mb-1">Visitantes</legend>
+                     <legend className="text-sm font-medium text-gray-700 mb-1">Visitantes (incluídos nos totais)</legend>
                      <label className="text-xs text-gray-600">Presencial
                      <Input
                         type="number"
@@ -261,13 +298,7 @@ export default function DetalheReuniaoPage() {
                            className="w-20 h-9 text-center text-gray-900 font-bold border-gray-300 focus:border-purple-500 bg-white" />
                      </label>
                   </fieldset>
-                  <Button onClick={handleSave} disabled={saving} className="bg-purple-600 hover:bg-purple-700 min-w-[100px] md:min-w-[120px] shadow-sm">
-                     {saving ? <Loader2 className="animate-spin w-4 h-4 md:mr-2" /> : <Save className="w-4 h-4 md:mr-2" />}
-                     <span className="hidden md:inline">Salvar</span>
-                     <span className="md:hidden">Salvar</span>
-                  </Button>
                </div>
-            </div>
 
             {/* Filtros e Busca */}
             <div className="flex flex-col md:flex-row gap-4 p-4 bg-white rounded-lg border border-gray-200 shadow-sm">
@@ -276,23 +307,27 @@ export default function DetalheReuniaoPage() {
                   <Input
                      placeholder="Buscar publicador..."
                      value={searchTerm}
-                     onChange={(e) => setSearchTerm(e.target.value)}
+                     onChange={(e) => { setSearchTerm(e.target.value); setSelectedIds(new Set()); }}
                      className="pl-10 text-gray-900"
                   />
                </div>
                <select
                   className="w-full md:w-1/3 border border-gray-300 rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-purple-500 outline-none text-gray-900 bg-white"
                   value={filterGroup}
-                  onChange={(e) => setFilterGroup(e.target.value)}
+                  onChange={(e) => { setFilterGroup(e.target.value); setSelectedIds(new Set()); }}
                >
                   <option value="">Todos os Grupos</option>
                   {uniqueGroups.map(g => <option key={g} value={g}>{g}</option>)}
                </select>
+               <Button variant={onlyUnmarked ? 'default' : 'outline'} aria-pressed={onlyUnmarked}
+                  onClick={() => { setOnlyUnmarked(!onlyUnmarked); setSelectedIds(new Set()); }}>
+                  {onlyUnmarked ? 'Mostrar todos' : 'Só sem marcação'}
+               </Button>
             </div>
 
             {/* Bulk Actions Header */}
             {selectedIds.size > 0 && (
-               <div className="flex items-center gap-4 p-3 bg-purple-50 border border-purple-200 rounded-lg animate-in fade-in slide-in-from-top-2">
+               <div className="flex flex-wrap items-center gap-2 p-3 bg-purple-50 border border-purple-200 rounded-lg animate-in fade-in slide-in-from-top-2">
                   <span className="text-sm font-medium text-purple-900">{selectedIds.size} selecionado(s)</span>
                   <div className="h-4 w-px bg-purple-200 mx-2" />
                   <Button size="sm" variant="outline" onClick={() => handleBulkStatusChange('Presencial')} className="bg-white hover:bg-purple-100 border-purple-200 text-purple-700">
@@ -336,8 +371,9 @@ export default function DetalheReuniaoPage() {
 
                      <div className="flex gap-2">
                         <button
+                           aria-label={'Presencial · ' + pub.nome_completo} aria-pressed={pub.modalidade === 'Presencial'}
                            onClick={() => handleStatusChange(pub.publicador_id, 'Presencial')}
-                           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${pub.modalidade === 'Presencial'
+                           className={`flex min-w-11 min-h-11 justify-center items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${pub.modalidade === 'Presencial'
                                  ? 'bg-blue-100 text-blue-700 ring-1 ring-blue-300'
                                  : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
                               }`}
@@ -346,8 +382,9 @@ export default function DetalheReuniaoPage() {
                         </button>
 
                         <button
+                           aria-label={'Zoom · ' + pub.nome_completo} aria-pressed={pub.modalidade === 'Zoom'}
                            onClick={() => handleStatusChange(pub.publicador_id, 'Zoom')}
-                           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${pub.modalidade === 'Zoom'
+                           className={`flex min-w-11 min-h-11 justify-center items-center gap-1.5 px-3 py-1.5 rounded-md text-sm font-medium transition-all ${pub.modalidade === 'Zoom'
                                  ? 'bg-green-100 text-green-700 ring-1 ring-green-300'
                                  : 'bg-gray-100 text-gray-500 hover:bg-gray-200'
                               }`}
@@ -489,6 +526,6 @@ export default function DetalheReuniaoPage() {
                </div>
             </SheetContent>
          </Sheet>
-      </DashboardLayout>
+      </>
    );
 }

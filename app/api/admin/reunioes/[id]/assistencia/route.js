@@ -1,3 +1,5 @@
+import { attendanceSnapshot } from '@/app/lib/meeting-attendance';
+import { validateMeetingVisitors } from '@/app/lib/meeting-visitors';
 import { authorizeRequest } from '@/app/lib/request-authorization';
 
 import { Pool } from '@neondatabase/serverless';
@@ -82,7 +84,7 @@ export async function POST(request, { params }) {
   const denied = await authorizeRequest(request, 'POST');
   if (denied) return denied;
   const { id } = await params;
-  const { assistanceData } = await request.json(); // Array of { publicador_id, modalidade }
+  const { assistanceData, visitors, baseline } = await request.json(); // Array of { publicador_id, modalidade }
   
   // modalidade = 'Presencial', 'Zoom', or null (Absent)
 
@@ -92,12 +94,40 @@ export async function POST(request, { params }) {
       return NextResponse.json({ message: 'Dados inválidos.' }, { status: 400 });
   }
 
+  let counts;
+  if (visitors !== undefined) {
+    try {
+      counts = validateMeetingVisitors(visitors);
+    } catch (error) {
+      return NextResponse.json({ message: error.message }, { status: 400 });
+    }
+  }
+
   const client = await pool.connect();
   try {
     await ensureAbsenceTables(client);
     await client.query('BEGIN');
 
-    // Strategy: Delete all for this meeting and re-insert checks.
+    if (counts || baseline !== undefined) {
+      const { rows: [meeting] } = await client.query('SELECT * FROM reunioes_registro WHERE id=$1 FOR UPDATE', [id]);
+      if (!meeting || meeting.cancelada) {
+        await client.query('ROLLBACK');
+        return NextResponse.json({ message: 'Reunião cancelada ou indisponível.' }, { status: 409 });
+      }
+      if (baseline !== undefined) {
+        const { rows } = await client.query(`SELECT p.id AS publicador_id, a.modalidade
+          FROM publicadores p LEFT JOIN grupos g ON p.grupo_id = g.id
+          LEFT JOIN assistencia_detalhe a ON p.id = a.publicador_id AND a.reuniao_id = $1
+          WHERE g.id IS NULL OR g.ativo = TRUE`, [id]);
+        if (attendanceSnapshot(rows, meeting) !== baseline) {
+          await client.query('ROLLBACK');
+          return NextResponse.json({ message: 'A assistência mudou. Confira suas marcações e recarregue antes de finalizar.' }, { status: 409 });
+        }
+      }
+      if (counts) await client.query(`UPDATE reunioes_registro SET visitantes=$2, visitantes_presencial=$3,
+        visitantes_zoom=$4 WHERE id=$1`, [id, counts.visitantes, counts.visitantes_presencial, counts.visitantes_zoom]);
+    }
+
     await client.query('DELETE FROM assistencia_detalhe WHERE reuniao_id = $1', [id]);
 
     const insertQuery = `

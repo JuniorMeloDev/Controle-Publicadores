@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.11.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.12.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -58,6 +58,14 @@ Em até 15 minutos, envie `propostaId` e `confirmar: true` por POST para `/api/m
 ## Registro de presenças
 
 A permissão independente `registrar_presencas` vem desmarcada. O planejamento de outros perfis requer a página Reuniões e a ação Editar Reuniões e Assistência. O piloto continua restrito ao titular.
+
+### Chamada pelo celular
+
+Para “registrar a assistência de hoje”, use `abrirListaPresencas` com a data local em `POST /api/muse/v1/presencas/abrir`. Envie o link retornado. Ele usa o endereço HTTPS de `APP_URL` e abre a tela existente em modo compacto, com login e permissões do aplicativo. O link não contém a chave e não grava dados.
+
+Marque Presencial ou Zoom e toque de novo para desmarcar. Informe os visitantes por modalidade. O rascunho fica no navegador por usuário e reunião. Ao confirmar **Finalizar**, todos os publicadores sem marcação contam como ausentes, inclusive os ocultos pelos filtros. Se os dados da reunião mudarem, confira as alterações antes de recarregar.
+
+### Lançamentos pelo chat
 
 1. Envie a data e até 200 pessoas em `POST /api/muse/v1/presencas/preparar`. Cada item de `pessoas` exige `nome` e `modalidade` (Presencial ou Zoom). Use somente pessoas indicadas pelo titular.
 2. Esclareça nomes ambíguos, modalidades conflitantes ou datas sem reunião ativa. Confira a lista completa com o titular. A última proposta de qualquer operação substitui a anterior e vale por 15 minutos.
