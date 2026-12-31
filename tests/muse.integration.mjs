@@ -484,6 +484,9 @@ try {
     const urlMapa = 'https://example.test/mapa-territorio/' + 'a'.repeat(43);
     assert.ok(links.texto.includes('🧭 *TERRITÓRIO 20*\n🗺️ *MAPA DO TERRITÓRIO:*\n' + urlMapa));
     assert.ok(!Object.hasOwn(links, 'mapas'));
+    assert.equal(links.formato, 'bloco_codigo');
+    const semLink = await (await consulta({ ...mapas, numeros: [21] })).json();
+    assert.equal(semLink.formato, 'texto_simples');
     assert.equal(JSON.stringify(links).split(urlMapa).length - 1, 1);
     assert.ok(!JSON.stringify(links).includes('b'.repeat(43)));
     assert.equal((await consulta(compartilhar)).status, 403);
@@ -503,6 +506,7 @@ try {
     assert.match(arquivoCampo, /Ponto Alfa/);
     assert.doesNotMatch(arquivoCampo, /Preservar|share\.google|Rua de Teste|mapa-territorio/);
     const mensagem = await (await consulta(compartilhar)).json();
+    assert.equal(mensagem.formato, 'bloco_codigo');
     assert.equal(JSON.stringify(mensagem).split(urlMapa).length - 1, 1);
     assert.equal(mensagem.texto, [
       '🌿 *SERVIÇO DE CAMPO*', '📅 *Data:* 12/01/2030', '🕒 *Horário:* 10:00',
