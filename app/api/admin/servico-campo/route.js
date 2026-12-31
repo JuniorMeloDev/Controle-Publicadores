@@ -75,6 +75,10 @@ export async function POST(request) {
     await registerAuditLog(client, { userId: getUserIdFromRequest(request), action: `campo_${body.entity}_${body.action}`, entity: `campo_${body.entity}`, entityId: result.id, details: { ...body, previousResult, previousDelivery, ids: result.ids, ...(result.transferencia ? { transferencia: result.transferencia } : {}), ...(result.transferencias?.length ? { transferencias_registradas: result.transferencias } : {}), ...(result.entregas_anteriores_removidas ? { entregas_anteriores_removidas: result.entregas_anteriores_removidas } : {}), ...(cancelamento ? { cancelamento } : {}), ...(map ? { mapa: map.name } : {}) } });
     await client.query('COMMIT');
     transaction = false;
+    if (body.entity === 'saidas' && ['save', 'batch'].includes(body.action) && result.ids?.length) after(async () => {
+      try { await deliverBellPushes(pool, { today: todayInBrazil(), leaderOutings: result.ids }); }
+      catch (error) { console.error('Falha no aviso ao dirigente', error.code || error.name); }
+    });
     if (result.reminderDelivery) after(async () => {
       try { await deliverBellPushes(pool, { today: todayInBrazil(), fieldOnly: result.reminderDelivery }); }
       catch (error) { console.error('Falha no lembrete de campo:', error.code || error.name); }

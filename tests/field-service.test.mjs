@@ -323,12 +323,15 @@ function routeFixture({ allowed = true, auditFails = false, failSecond = false }
     if (sql.startsWith('INSERT') && failSecond && ++inserted === 2) throw Object.assign(new Error('Duplicate'), { code: '23505' });
     return query(sql, params);
   };
+  const pending = [], pushes = [];
   const route = loadRoute('../../app/api/admin/servico-campo/route.js', {
+    after: task => pending.push(task), todayInBrazil: () => '2026-10-18',
+    deliverBellPushes: async (_, args) => pushes.push(args.leaderOutings),
     Pool: class { async connect() { return fixture.client; } }, authorizeRequest: async () => allowed ? null : { status: 403 },
     readFieldService, mutateFieldService, prepareFieldMap, saveFieldMap, getUserIdFromRequest: () => 2,
     registerAuditLog: async (_client, entry) => { fixture.calls.push({ sql: 'AUDIT', entry }); if (auditFails) throw new Error('Audit failed'); }
   });
-  return { ...fixture, route };
+  return { ...fixture, route, pending, pushes };
 }
 const request = record => ({ json: async () => ({ action: 'save', entity: 'saidas', record }) });
 
@@ -342,9 +345,14 @@ test('API denies before reading the database and commits only after atomic audit
   assert.equal(valid.calls[0].sql, 'BEGIN');
   assert.equal(valid.calls.at(-2).sql, 'AUDIT');
   assert.equal(valid.calls.at(-1).sql, 'COMMIT');
+  assert.equal(valid.pushes.length, 0);
+  assert.equal(valid.pending.length, 1);
+  await valid.pending[0]();
+  assert.ok(valid.pushes[0].length);
   const failed = routeFixture({ auditFails: true });
   assert.equal((await failed.route.POST(request(outing()))).status, 500);
   assert.equal(failed.calls.at(-1).sql, 'ROLLBACK');
+  assert.equal(failed.pending.length, 0);
 });
 
 test('a failed recurring batch rolls back all outings; invalid payloads do not commit', async () => {

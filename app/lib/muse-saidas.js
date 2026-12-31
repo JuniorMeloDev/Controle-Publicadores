@@ -144,6 +144,7 @@ async function executarCampo(db, titular, pedido, oferta, confirmar) {
       acao: pedido.acao, id: pedido.id, antes: plano.antes, depois: plano.depois, datas: plano.datas,
       texto: (plano.entregas?.length ? plano.entregas.map(e => (e.fila ? 'Reserva' : 'Entrega automática') + ' do território ' + e.numero + ' para ' + e.nome).join('\n') + (plano.datas.length > 1 ? '\nAs datas seguintes ficam reservadas até encerrar a entrega anterior.' : '') + '\n' : '') +
         (plano.anterior?.entregas?.some(d => !plano.body.record?.territorios.includes(d.territorio_id)) ? 'As entregas retiradas sem progresso serão liberadas. ' : '') +
+        (plano.depois?.dirigente && plano.depois.dirigente !== 'A definir' ? 'O dirigente poderá receber o aviso da saída conforme as regras da congregação. ' : '') +
         'Nada foi gravado. Mostre a ação, os dados anteriores e novos e todas as datas. Aguarde confirmação explícita em nova mensagem.' }];
   }
   if (assinatura !== oferta.assinatura) return [409, { erro: conflito }];
@@ -153,12 +154,12 @@ async function executarCampo(db, titular, pedido, oferta, confirmar) {
   if (oferta.expira <= Date.now()) return [409, { erro: conflito }];
   const resultado = { confirmada: true, acao: pedido.acao, ids, texto: 'Agenda de campo atualizada.' };
   await salvar({ tipo: 'campo', id: oferta.id, confirmada: true, resultado });
-  return [200, resultado];
+  return [200, resultado, pedido.acao === 'excluir' ? [] : ids];
 }
 
-export function processarCampoMuse(request, confirmar) {
+export function processarCampoMuse(request, confirmar, aposGravar) {
   return processarAcaoMuse(request, {
-    confirmar, conflito, executar: executarCampo,
+    confirmar, conflito, aposGravar, executar: executarCampo,
     evento: confirmar ? 'confirmar_campo' : 'preparar_campo',
     acao: confirmar ? 'confirmarSaidaCampo' : 'prepararSaidaCampo',
     negado: 'Habilite a agenda e a edição de saídas de campo nas permissões do Muse.',

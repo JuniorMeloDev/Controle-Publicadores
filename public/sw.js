@@ -110,7 +110,7 @@ self.addEventListener('push', event => {
     return;
   }
   if (isAlertId(payload?.alertId) && Object.hasOwn(alertTitles, payload.category)) {
-    event.waitUntil(self.registration.showNotification(alertTitles[payload.category], {
+    event.waitUntil(self.registration.showNotification(/^campo-(dirigente|grupo):/.test(payload.alertId) ? 'Saída de campo' : alertTitles[payload.category], {
       body: 'Você tem um novo aviso no sininho.',
       icon: '/icon-192.png', tag: `alerta-${payload.alertId}`, data: { alertId: payload.alertId },
     }));

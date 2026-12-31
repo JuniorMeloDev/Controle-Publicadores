@@ -1,4 +1,5 @@
-import { FIELD_MODES, fieldId, fieldMapUrl, usesSingleFieldLeader } from './field-service.js';
+import { createHash } from 'node:crypto';
+import { fieldOutingTerritorySummary, FIELD_MODES, fieldId, fieldMapUrl, usesSingleFieldLeader } from './field-service.js';
 
 function mapLink(territory) {
   if (territory.mapa_share_token && territory.mapa_disponivel) {
@@ -80,6 +81,51 @@ export async function readFieldNotifications(client, publisherId, today) {
     return rows.map(row => ({ ...row.conteudo, id: `campo-saida:${row.id}`, date: row.date, category: 'campo' }));
   } catch (error) {
     if (error.code === '42P01') return [];
+    throw error;
+  }
+}
+
+// Read the live schedule so reassignment or deletion immediately removes the old notice.
+export async function readOutingAlerts(client, userId, today, settings, { leaders = true, groups = true, ids = null } = {}) {
+  const leader = leaders && settings.fieldLeaderEnabled;
+  const saturday = groups && settings.fieldSaturdayEnabled;
+  if (!leader && !saturday) return [];
+  try {
+    const { rows } = await client.query(`SELECT s.id, s.data::text AS data, s.horario, s.modalidade, s.dirigente_unico,
+        s.territorios, s.grupos, s.territorios_por_grupo, l.nome AS local, g.id AS grupo_id, g.nome_grupo AS grupo,
+        COALESCE(NULLIF(TRIM(p.nome_chamado),''), p.nome_completo) AS dirigente,
+        ($3 AND s.dirigente_publicador_id=$1) AS lider,
+        ARRAY(SELECT jsonb_build_object('id',gr.id,'nome',gr.nome_grupo) FROM grupos gr WHERE gr.id=ANY(s.grupos)) AS grupos_info,
+        ARRAY(SELECT jsonb_build_object('id',t.id,'numero',t.numero,'mapa_url',t.mapa_url,'mapa_share_token',t.mapa_share_token,
+          'mapa_disponivel', t.ativo AND (t.limites IS NOT NULL OR EXISTS(SELECT FROM campo_mapas m WHERE m.territorio_id=t.id)))
+          FROM campo_territorios t WHERE t.id=ANY(s.territorios)) AS mapas
+      FROM campo_saidas s JOIN publicadores usuario ON usuario.id=$1
+      LEFT JOIN grupos g ON g.id=usuario.grupo_id AND COALESCE(g.ativo,true)
+      LEFT JOIN publicadores p ON p.id=s.dirigente_publicador_id
+      LEFT JOIN campo_locais l ON l.id=s.local_id
+      WHERE s.data >= $2::date AND ($6::int[] IS NULL OR s.id=ANY($6))
+        AND (($3 AND s.dirigente_publicador_id=$1) OR
+          ($4 AND s.dirigente_publicador_id IS DISTINCT FROM $1 AND s.data <= $2::date + $5::int
+           AND EXTRACT(DOW FROM s.data)=6 AND g.id=ANY(s.grupos)
+           AND NOT EXISTS (SELECT FROM campo_saida_notificacoes n WHERE n.saida_id=s.id AND n.publicador_id=$1)))
+      ORDER BY s.data,s.horario,s.id`, [userId, today, leader, saturday, settings.fieldSaturdayDays, ids]);
+    return rows.flatMap(s => {
+      const maps = new Map(s.mapas.map(t => [t.id, t]));
+      const group = { id: s.grupo_id, nome: s.grupo };
+      if (!s.lider && s.modalidade === 'territorio' &&
+          !(hasGroupTerritories(s) ? s.territorios_por_grupo?.[group.id] : s.territorios)?.some(id => maps.has(id))) return [];
+      const content = fieldNotificationContent(s.lider ? { ...s, grupos: [] } : s, group, maps);
+      if (s.lider) {
+        const summary = fieldOutingTerritorySummary(s, { grupos: s.grupos_info, territorios: s.mapas });
+        const work = s.modalidade === 'territorio' ? summary ? 'Territórios · ' + summary.replaceAll('\n', ' · ') : 'Territórios a definir' : FIELD_MODES[s.modalidade];
+        content.title = 'Você dirige a saída de campo';
+        content.detail = [s.horario, s.local, work].filter(Boolean).join(' · ');
+      }
+      const version = createHash('sha256').update(JSON.stringify([s.data, content])).digest('hex').slice(0, 20);
+      return [{ ...content, id: 'campo-' + (s.lider ? 'dirigente' : 'grupo') + ':' + s.id + ':' + version, date: s.data, category: 'campo' }];
+    });
+  } catch (error) {
+    if (['42P01','42703'].includes(error.code)) return [];
     throw error;
   }
 }

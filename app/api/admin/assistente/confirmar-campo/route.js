@@ -59,6 +59,7 @@ export async function POST(request) {
       details: { origem: 'assistente', ids, records, intervalo: previa.intervalo } });
     await client.query('COMMIT');
     transacao = false;
+    if (ids.length) after(() => deliverBellPushes(pool, { today: todayInBrazil(), leaderOutings: ids }));
     return retornar(ids.length === 1 ? 'Saída salva na agenda de campo.' : `${ids.length} saídas salvas na agenda de campo.`, 200, { ids });
   } catch (error) {
     if (error.status) return retornar(error.message, error.status);

@@ -381,3 +381,13 @@ test('personal preferences reject unauthenticated and malformed writes before qu
     }
     assert.equal(route.calls.length, 0);
 });
+
+test('regras de campo usam intervalos válidos e mantêm o disparo aos grupos opcional', () => {
+    const rules = alerts.validateAlertSettings({});
+    assert.equal(rules.fieldManagementInterval, 1);
+    assert.equal(rules.fieldResultsInterval, 1);
+    assert.equal(rules.fieldSaturdayEnabled, false);
+    for (const input of [{ fieldAdminEnabled: 1 }, { fieldSaturdayDays: 8 }, { fieldResultsInterval: 0 }, { fieldManagementInterval: 1.5 }]) {
+        assert.throws(() => alerts.validateAlertSettings(input));
+    }
+});

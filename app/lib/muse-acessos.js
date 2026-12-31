@@ -60,7 +60,7 @@ export function selecaoValida(selecao, disponiveis) {
 export async function listarPerfisMuse(db, id = null) {
   const { rows } = await db.query(`SELECT p.id, p.nome_completo, p.nome_chamado, a.super_admin, a.permissoes,
     (a.publicador_id IS NOT NULL AND (g.id IS NULL OR g.ativo IS TRUE)) AS ativa,
-    ARRAY(SELECT x.origem FROM designacoes_recusas_responsaveis x WHERE x.publicador_id=p.id ORDER BY x.origem) AS areas,
+    ARRAY(SELECT x.origem FROM designacoes_recusas_responsaveis x WHERE x.publicador_id=p.id AND x.origem <> 'servico_campo' ORDER BY x.origem) AS areas,
     COALESCE(m.recursos,'{}'::text[]) AS salvos, COALESCE(m.revisao,0) AS revisao
     FROM publicadores p LEFT JOIN acessos_app a ON a.publicador_id=p.id
     LEFT JOIN grupos g ON g.id=p.grupo_id LEFT JOIN muse_acessos_planejados m ON m.publicador_id=p.id

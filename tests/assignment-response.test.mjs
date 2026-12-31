@@ -218,7 +218,7 @@ test('responsible settings validate category and eligibility before saving an as
   const route = loadRoute('../../app/api/admin/alertas/configuracoes/responsaveis/route.js', {
     Pool: class { async connect() { return { release() {}, query: async (sql, values) => {
       calls.push({ sql, values });
-      return { rows: [] };
+      return { rows: sql.includes('JOIN acessos_app') ? [{ id: 9, nome: 'Gestor' }] : [] };
     } }; } },
     getUserIdFromRequest: () => 1, getUserPermissions: async () => ({}), isAllowed: () => true,
     ensureResponseTables: async () => {}, getAbsenceRecipients: async () => [{ id: 7, nome_completo: 'Publicador', email: 'fixture@example.test' }],
@@ -226,11 +226,12 @@ test('responsible settings validate category and eligibility before saving an as
   });
   assert.equal((await route.PUT(request({ unknown: 7 }))).status, 400);
   assert.equal((await route.PUT(request({ vida_ministerio: 42 }))).status, 400);
-  assert.equal(calls.length, 0);
-  const saved = await route.PUT(request({ vida_ministerio: 7, limpeza_semanal: 7 }));
+  assert.equal((await route.PUT(request({ servico_campo: 42 }))).status, 400);
+  assert.ok(!calls.some(call => call.sql === 'BEGIN'));
+  const saved = await route.PUT(request({ vida_ministerio: 7, limpeza_semanal: 7, servico_campo: 9 }));
   assert.equal(saved.status, 200);
   assert.deepEqual(JSON.parse(JSON.stringify(saved.body)), {
-    responsaveis: { vida_ministerio: 7, limpeza_semanal: 7 }, publicadores: [{ id: 7, nome: 'Publicador' }],
+    responsaveis: { vida_ministerio: 7, limpeza_semanal: 7, servico_campo: 9 }, campo: [{ id: 9, nome: 'Gestor' }], publicadores: [{ id: 7, nome: 'Publicador' }],
   });
   assert.equal(calls.at(-1).sql, 'COMMIT');
 });

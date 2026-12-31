@@ -5,12 +5,15 @@ export const REFUSAL_ASSIGNMENT_TYPES = {
   limpeza_semanal: 'Limpeza semanal e geral',
 };
 
+// Serviço de campo usa a mesma tela de responsáveis, mas não é uma origem de recusas.
+export const ALERT_RESPONSIBLE_TYPES = { ...REFUSAL_ASSIGNMENT_TYPES, servico_campo: 'Serviço de campo' };
+
 export function validateRefusalResponsibles(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error('Seleção de responsáveis inválida.');
   }
   const entries = Object.entries(value);
-  if (entries.some(([type, id]) => !Object.hasOwn(REFUSAL_ASSIGNMENT_TYPES, type)
+  if (entries.some(([type, id]) => !Object.hasOwn(ALERT_RESPONSIBLE_TYPES, type)
     || !Number.isInteger(id) || id <= 0 || id > 2147483647)) {
     throw new Error('Selecione um publicador válido para cada tipo de designação.');
   }

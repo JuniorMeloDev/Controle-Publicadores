@@ -19,7 +19,7 @@ async function handle(request, method) {
   let transaction = false;
   try {
     const permissions = await getUserPermissions(client, userId);
-    if (!isAllowed(permissions, 'designacoes_confirmacoes', 'actions')) {
+    if (!isAllowed(permissions, 'designacoes_confirmacoes', 'actions') || (method === 'PUT' && !isAllowed(permissions, 'configuracoes_editar', 'actions'))) {
       return NextResponse.json({ message: 'Sem permissão para configurar responsáveis por recusas.' }, { status: 403 });
     }
     let entries;
@@ -29,8 +29,14 @@ async function handle(request, method) {
     }
     await ensureResponseTables(client);
     const recipients = (await getAbsenceRecipients(client)).map(({ id, nome_completo }) => ({ id: Number(id), nome: nome_completo }));
+    const { rows: campo } = await client.query(`SELECT p.id, p.nome_completo AS nome FROM publicadores p
+      JOIN acessos_app a ON a.publicador_id=p.id LEFT JOIN grupos g ON g.id=p.grupo_id
+      WHERE g.id IS NULL OR g.ativo ORDER BY p.nome_completo,p.id`);
     if (entries) {
-      if (entries.some(([, id]) => !recipients.some(person => person.id === id))) {
+      if (entries.some(([type, id]) => type === 'servico_campo' && !campo.some(person => person.id === id))) {
+        return NextResponse.json({ message: 'Selecione um responsável pelo serviço de campo com acesso ao aplicativo.' }, { status: 400 });
+      }
+      if (entries.some(([type, id]) => type !== 'servico_campo' && !recipients.some(person => person.id === id))) {
         return NextResponse.json({ message: 'Selecione publicadores ativos com e-mail válido cadastrado.' }, { status: 400 });
       }
       await client.query('BEGIN');
@@ -51,7 +57,7 @@ async function handle(request, method) {
       const { rows } = await client.query('SELECT origem, publicador_id FROM designacoes_recusas_responsaveis');
       entries = rows.map(row => [row.origem, row.publicador_id]);
     }
-    return NextResponse.json({ responsaveis: Object.fromEntries(entries), publicadores: recipients }, { headers: { 'Cache-Control': 'private, no-store' } });
+    return NextResponse.json({ responsaveis: Object.fromEntries(entries), publicadores: recipients, campo }, { headers: { 'Cache-Control': 'private, no-store' } });
   } catch (error) {
     if (transaction) await client.query('ROLLBACK');
     console.error('Falha ao configurar responsáveis por recusas:', error.code || error.name);

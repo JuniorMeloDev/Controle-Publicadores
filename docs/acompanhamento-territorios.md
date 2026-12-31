@@ -30,15 +30,18 @@ Para uma saída sem vínculo, localize a data e confira o histórico do territó
 
 ## Alertas
 
-Os alertas usam o fuso de São Paulo e a permissão de edição de Serviço de Campo em conjunto com o acesso a Designações para identificar os gestores. Quem também dirige uma saída recebe o aviso pessoal para essa pendência.
+Em Configurações → Alertas, escolha o responsável em **Responsáveis por recusas e pelo serviço de campo**. A pessoa selecionada recebe avisos de pendências pelo sininho e por push. Essa escolha não altera as permissões de edição nem inclui o serviço de campo nas recusas por e-mail. Sem uma escolha individual, recebem os usuários com acesso a Designações e permissão para editar o serviço de campo.
 
-| Destinatário | Primeiro aviso |
+Em **Regras da congregação → Serviço de campo**, as regras do sininho também valem para push. Os horários seguem o fuso de São Paulo.
+
+| Destinatário | Padrão |
 | --- | --- |
-| Dirigente e responsável | Às 19h se o início foi antes das 19h. Para horários noturnos ou pós-reunião, às 8h do dia seguinte. |
-| Gestor de campo | Às 8h após dois dias. |
-| Super admin | Às 8h após três dias. |
+| Dirigente da saída | Aviso ao salvar uma saída de hoje ou futura. Inclui horário, local, territórios e mapas disponíveis. A troca de dirigente remove o aviso automático do anterior. |
+| Publicadores dos grupos de sábado | Automação desativada. Ao ativar, escolha de 1 a 7 dias de antecedência. Cada grupo selecionado vê somente seus territórios e mapas. O botão de envio manual continua disponível. |
+| Dirigente e responsável pela entrega | Sininho às 19h para saídas iniciadas antes das 19h. A partir das 8h do dia seguinte, lembrete diário no sininho e por push enquanto faltar o resultado. |
+| Responsável pelo serviço de campo e super admin | Resumo diário a partir das 8h do dia seguinte, até a baixa, inclusive quando houver resultado parcial. Cada função tem seu próprio controle. |
 
-O dirigente e o responsável recebem o aviso de atraso às 8h do dia seguinte. Os avisos seguintes se renovam a cada três dias. Os gestores recebem resumos agrupados por data da saída. A leitura, exclusão e deduplicação por dispositivo usam o sistema existente de notificações. Saídas anteriores à mudança não disparam lembretes automáticos retroativos.
+Os dois intervalos de repetição aceitam de 1 a 30 dias. Uma pessoa que também dirige a saída recebe um único aviso de pendência para a mesma entrega, seguindo o intervalo da gestão. O resultado parcial encerra a cobrança pessoal de resultado, mas permanece no resumo da gestão. Conclusão ou devolução encerram a pendência. Uma transferência encerra a entrega antiga e o acompanhamento continua com a nova entrega. Saídas antigas regularizadas sem alerta automático não geram cobranças retroativas.
 
 ## Instalação e verificação
 
@@ -46,6 +49,6 @@ Em bancos que já possuem Serviço de Campo, aplique `scripts/sql/adicionar-tran
 
 Para outras bases, rode `node scripts/regularizar-entregas-campo.mjs` para conferir a prévia. A opção `--aplicar` registra somente entregas sem conflito, com auditoria. As outras ficam em Revisão.
 
-O sininho calcula os avisos na consulta. O envio push em produção usa `/api/cron/territorios`, configurado no `vercel.json` para 11h e 22h UTC. Depende do agendador, de `CRON_SECRET`, das chaves VAPID existentes e da inscrição do aparelho. O lembrete manual também solicita o push após a confirmação da transação.
+O sininho calcula os avisos na consulta. O envio push em produção usa `/api/cron/territorios`, configurado no `vercel.json` para 11h UTC uma vez por dia (8h de Brasília). Depende do agendador, de `CRON_SECRET`, das chaves VAPID existentes e da inscrição do aparelho. O aviso ao dirigente e o lembrete manual solicitam push após a confirmação da transação, independentemente do agendador.
 
 Execute `npm test` e `npm run verify:field-service`. As duas verificações de integração usam transações com reversão e não enviam notificações aos aparelhos.

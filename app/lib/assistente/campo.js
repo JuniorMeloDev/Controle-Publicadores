@@ -349,7 +349,7 @@ export async function executarPedidoDeCampo(db, permissoes, pedido, publicadorId
   if (!rows.length) return { acao, texto: ['A agenda já tem saída nos horários solicitados.', ...warnings].join('\n\n') };
   if (pedido.numero && !rows.some(row => row.territorios.length)) return aviso(`O território ${pedido.numero} está indisponível para essa data ou grupo.`);
   return {
-    acao, texto: `Preparei ${rows.length} saída(s) de ${formatDateBR(aPartir)} a ${formatDateBR(fim)}. Confira as datas, os territórios e os dirigentes antes de salvar.`,
+    acao, texto: `Preparei ${rows.length} saída(s) de ${formatDateBR(aPartir)} a ${formatDateBR(fim)}. Confira as datas, os territórios e os dirigentes antes de salvar. Os dirigentes poderão receber avisos conforme as regras da congregação.`,
     previa: { tipo: 'campo', intervalo, rows, avisos: [...parametros.avisos, ...warnings],
       inicioCobertura: prioridade.inicio, fimCobertura: hoje, limites,
       publicadores: dados.publicadores, superintendentes: [...parametros.superintendentes].sort((a, b) => a - b),

@@ -6,6 +6,14 @@ export const DEFAULT_ALERT_SETTINGS = Object.freeze({
     assignmentDays: 7,
     cleaningEnabled: true,
     cleaningDays: 7,
+    fieldLeaderEnabled: true,
+    fieldSaturdayEnabled: false,
+    fieldSaturdayDays: 1,
+    fieldResultsEnabled: true,
+    fieldResultsInterval: 1,
+    fieldManagerEnabled: true,
+    fieldAdminEnabled: true,
+    fieldManagementInterval: 1,
     reportsEnabled: true,
     reportDueDay: 5,
     emailEnabled: false,
@@ -19,10 +27,10 @@ export const DEFAULT_ALERT_SETTINGS = Object.freeze({
 export function validateAlertSettings(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Configuração inválida.');
     const settings = { ...DEFAULT_ALERT_SETTINGS, ...value };
-    for (const key of ['assignmentsEnabled', 'cleaningEnabled', 'reportsEnabled', 'emailEnabled', 'emailOnDay', 'emailCleaning', 'absenceEmailEnabled']) {
+    for (const key of Object.keys(DEFAULT_ALERT_SETTINGS).filter(key => typeof DEFAULT_ALERT_SETTINGS[key] === 'boolean')) {
         if (typeof settings[key] !== 'boolean') throw new Error('Opção de alerta inválida.');
     }
-    for (const [key, min, max] of [['assignmentDays', 1, 30], ['cleaningDays', 1, 30], ['reportDueDay', 1, 28], ['emailDays', 1, 30]]) {
+    for (const [key, min, max] of [['fieldSaturdayDays', 1, 7], ['fieldResultsInterval', 1, 30], ['fieldManagementInterval', 1, 30], ['assignmentDays', 1, 30], ['cleaningDays', 1, 30], ['reportDueDay', 1, 28], ['emailDays', 1, 30]]) {
         if (!Number.isInteger(settings[key]) || settings[key] < min || settings[key] > max) throw new Error('Prazo de alerta inválido.');
     }
     if (!Array.isArray(settings.absenceRecipientIds) || settings.absenceRecipientIds.length > 500 ||

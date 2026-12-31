@@ -50,13 +50,32 @@ export function AlertSettingsCard() {
                     <div className="space-y-4">
                         <p className="font-medium text-gray-900">No sininho e no aparelho (push)</p>
                         <p className="text-sm text-gray-600">As mesmas regras valem para os dois. O envio diário ao aparelho depende da ativação das notificações personalizadas.</p>
-                        {checkbox('assignmentsEnabled', 'Próximas designações (todas as categorias)')}
+                        {checkbox('assignmentsEnabled', 'Próximas designações de reuniões')}
                         {number('assignmentDays', 'Mostrar quantos dias antes?')}
                         {checkbox('cleaningEnabled', 'Limpeza do grupo ou como responsável')}
                         {number('cleaningDays', 'Antecedência da limpeza (dias)')}
                         {checkbox('reportsEnabled', 'Relatório do mês anterior pendente / atrasado')}
                         {number('reportDueDay', 'Dia limite para enviar o relatório', 28)}
                         <p className="text-xs text-gray-500">O alerta do relatório desaparece após o registro do envio. Designações aparecem até o dia previsto.</p>
+                        <fieldset className="space-y-4 border-t pt-4">
+                            <legend className="float-left w-full pt-4 font-medium">Serviço de campo</legend>
+                            <div className="clear-both space-y-2">
+                                {checkbox('fieldLeaderEnabled', 'Avisar o dirigente ao salvar ou alterar a saída')}
+                                <p className="text-xs text-gray-500">O aviso mostra horário, local, territórios e mapas disponíveis até o dia da saída.</p>
+                            </div>
+                            {checkbox('fieldSaturdayEnabled', 'Avisar automaticamente os publicadores dos grupos sobre as saídas de sábado')}
+                            {data.settings.fieldSaturdayEnabled && number('fieldSaturdayDays', 'Dias antes da saída de sábado', 7)}
+                            <p className="text-xs text-gray-500">Cada grupo recebe apenas seus territórios. O envio manual pela agenda continua disponível.</p>
+                            {checkbox('fieldResultsEnabled', 'Lembrar o dirigente e o responsável de informar o resultado')}
+                            {data.settings.fieldResultsEnabled && number('fieldResultsInterval', 'Repetir a cada quantos dias sem resultado?')}
+                            <div className="space-y-2 border-t pt-4">
+                                <p className="text-sm font-medium">Pendências até a baixa do território</p>
+                                {checkbox('fieldManagerEnabled', 'Responsável pelo serviço de campo')}
+                                {checkbox('fieldAdminEnabled', 'Super admin')}
+                            </div>
+                            {(data.settings.fieldManagerEnabled || data.settings.fieldAdminEnabled) && number('fieldManagementInterval', 'Repetir o alerta de pendências a cada quantos dias?')}
+                            <p className="text-xs text-gray-500">A gestão recebe um resumo a partir do dia seguinte, inclusive para trabalhos parciais. Use 1 para receber todos os dias. O envio diário está previsto para as 8h de Brasília.</p>
+                        </fieldset>
                     </div>
                     <div className="space-y-4">
                         <p className="font-medium text-gray-900 flex items-center gap-2"><Mail className="w-4 h-4" />Lembretes automáticos por e-mail</p>

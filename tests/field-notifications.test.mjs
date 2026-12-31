@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { fieldNotificationContent, readFieldNotifications, sendFieldNotifications } from '../app/lib/field-notifications.js';
+import { readOutingAlerts, fieldNotificationContent, readFieldNotifications, sendFieldNotifications } from '../app/lib/field-notifications.js';
 
 const outing = {
   data: '2026-11-21', horario: '08:30', modalidade: 'territorio', dirigente_unico: true,
@@ -50,4 +50,25 @@ test('an incomplete group distribution cannot broadcast the common list by accid
   } };
   await assert.rejects(sendFieldNotifications(client, 60), /todos os grupos/);
   assert.equal(writes, 0);
+});
+
+test('avisos automáticos separam a distribuição completa do dirigente dos mapas do grupo', async () => {
+  const row = { ...outing, id: 88, local: 'Salão', grupo_id: 2, grupo: 'Rubi', mapas: [...territories.values()],
+    grupos_info: [{ id: 1, nome: 'Sárdio' }, { id: 2, nome: 'Rubi' }] };
+  const db = { query: async (_, [id]) => ({ rows: [{ ...row, lider: id === 1 }] }) };
+  const settings = { fieldLeaderEnabled: true, fieldSaturdayEnabled: true, fieldSaturdayDays: 1 };
+  const ler = async id => (await readOutingAlerts(db, id, '2026-11-20', settings))[0];
+  const leader = await ler(1);
+  assert.match(leader.detail, /08:30.*Salão.*Sárdio: 6, 12.*Rubi: 26/);
+  assert.equal(leader.links.length, 3);
+  assert.equal(leader.id, (await ler(1)).id);
+  row.horario = '09:00';
+  assert.notEqual(leader.id, (await ler(1)).id);
+  const group = await ler(2);
+  assert.equal(group.links.length, 1);
+  assert.match(group.detail, /Território 26/);
+  assert.doesNotMatch(group.detail, /6, 12/);
+  row.territorios_por_grupo = { 1: [6, 12] };
+  assert.equal(await ler(2), undefined);
+  assert.deepEqual(await readOutingAlerts({}, 1, '2026-11-20', { fieldLeaderEnabled: false, fieldSaturdayEnabled: false }), []);
 });

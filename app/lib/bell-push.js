@@ -1,12 +1,13 @@
 import { readFieldReminders } from './field-reminders';
 import { createHash } from 'node:crypto';
-import { getActiveAssignments } from './alert-service';
+import { readOutingAlerts } from './field-notifications';
+import { getAlertSettings, getActiveAssignments } from './alert-service';
 import { assignmentVersion } from './assignment-response';
 import { getBellNotifications } from './bell-notifications';
 import { getRefusalNotifications } from './assignment-refusals';
 import { deliverPushRows, fieldPushVapid } from './field-push';
 
-export async function deliverBellPushes(client, { today, settings, refusalVersion, fieldOnly = false, vapid = fieldPushVapid() }) {
+export async function deliverBellPushes(client, { today, settings, refusalVersion, fieldOnly = false, leaderOutings, vapid = fieldPushVapid() }) {
   if (!vapid) return null;
   await client.query('DELETE FROM web_push_inscricoes WHERE expira_em <= NOW()');
   const { rows: subscriptions } = await client.query(`SELECT aparelho_id, publicador_id, endpoint, chaves
@@ -14,9 +15,11 @@ export async function deliverBellPushes(client, { today, settings, refusalVersio
     AND (expira_em IS NULL OR expira_em > NOW())
     ${refusalVersion ? `AND EXISTS (SELECT 1 FROM designacoes_recusas_avisos n
       WHERE n.versao = $2 AND n.destinatario_id = s.publicador_id)` : ''}
-    ORDER BY publicador_id`, refusalVersion ? [vapid.publicKey, refusalVersion] : [vapid.publicKey]);
+    ${leaderOutings ? 'AND EXISTS (SELECT FROM campo_saidas f WHERE f.dirigente_publicador_id=s.publicador_id AND f.id=ANY($2::int[]))' : ''}
+    ORDER BY publicador_id`, refusalVersion || leaderOutings ? [vapid.publicKey, refusalVersion || leaderOutings] : [vapid.publicKey]);
   if (!subscriptions.length) return { sent: 0, failed: 0, skipped: 0 };
-  const active = refusalVersion || fieldOnly ? [] : await getActiveAssignments(client, { today });
+  if (leaderOutings || fieldOnly) settings ??= await getAlertSettings(client);
+  const active = refusalVersion || fieldOnly || leaderOutings ? [] : await getActiveAssignments(client, { today });
   const versions = refusalVersion ? [refusalVersion] : active.map(assignmentVersion);
   const assignments = new Map();
   for (const item of active) {
@@ -29,7 +32,11 @@ export async function deliverBellPushes(client, { today, settings, refusalVersio
   for (const device of subscriptions) {
     const id = device.publicador_id;
     if (!notices.has(id)) {
-      const items = fieldOnly ? (await readFieldReminders(client, id, today)).filter(item => fieldOnly === true || [fieldOnly].flat().some(delivery => item.id.startsWith('campo-resultado:entrega-' + delivery + ':')))
+      const items = leaderOutings ? await readOutingAlerts(client, id, today, settings, { groups: false, ids: leaderOutings })
+        : fieldOnly === true ? [...await readFieldReminders(client, id, today, settings),
+          ...await readOutingAlerts(client, id, today, settings, { leaders: false })]
+        : fieldOnly ? (await readFieldReminders(client, id, today, settings)).filter(item =>
+          [fieldOnly].flat().some(delivery => item.id.startsWith('campo-resultado:entrega-' + delivery + ':')))
         : refusalVersion ? await getRefusalNotifications(client, id, { versions })
         : await getBellNotifications(client, id, today, {
           settings, versions, assignments: assignments.get(id) || [], includeField: false,

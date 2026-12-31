@@ -6,7 +6,7 @@ import { Button } from '@/app/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/app/components/ui/card';
 import { usePermissions } from '@/app/components/PermissionsContext';
 import { isAllowed } from '@/app/lib/access-control';
-import { REFUSAL_ASSIGNMENT_TYPES } from '@/app/lib/assignment-refusal-responsibles';
+import { ALERT_RESPONSIBLE_TYPES } from '@/app/lib/assignment-refusal-responsibles';
 
 const url = '/api/admin/alertas/configuracoes/responsaveis';
 
@@ -55,6 +55,7 @@ export function RefusalResponsiblesCard() {
       if (!response.ok) throw new Error(result.message);
       setData(result);
       setFeedback('Responsáveis salvos.');
+      window.dispatchEvent(new Event('alertas-atualizados'));
     } catch (err) { setError(err.message); }
     finally { setBusy(false); }
   }
@@ -62,22 +63,24 @@ export function RefusalResponsiblesCard() {
   if (!canView) return null;
   return <Card className="min-w-0 border-gray-200 bg-white shadow-sm text-gray-900">
     <CardHeader className="p-4 border-b border-gray-100 bg-gray-50/50">
-      <CardTitle className="flex items-center gap-2 text-base font-bold"><Users className="h-5 w-5 shrink-0 text-purple-600" />Responsáveis por recusas de designações</CardTitle>
-      <CardDescription className="text-gray-600">O super admin e quem tem a permissão geral de gerenciar confirmações recebem todas as recusas. Cada responsável adicional recebe as recusas dos publicadores nas áreas selecionadas. Os avisos chegam por e-mail, pelo sininho e nos aparelhos com notificações personalizadas ativadas.</CardDescription>
+      <CardTitle className="flex items-center gap-2 text-base font-bold"><Users className="h-5 w-5 shrink-0 text-purple-600" />Responsáveis por recusas e pelo serviço de campo</CardTitle>
+      <CardDescription className="text-gray-600">O super admin e quem tem a permissão geral de gerenciar confirmações recebem todas as recusas. As recusas chegam por e-mail, sininho e push aos responsáveis das áreas selecionadas. O responsável pelo serviço de campo recebe as pendências de territórios no sininho e por push, conforme as regras abaixo.</CardDescription>
     </CardHeader>
     <CardContent className="p-4">
       {error && <p role="alert" className="mb-3 text-sm text-red-600">{error}</p>}
       {data ? <form onSubmit={save} className="space-y-4">
         <fieldset disabled={!canEdit || busy} className="grid gap-4 sm:grid-cols-2">
-          {Object.entries(REFUSAL_ASSIGNMENT_TYPES).map(([type, label]) => {
+          {Object.entries(ALERT_RESPONSIBLE_TYPES).map(([type, label]) => {
             const id = data.responsaveis[type] ?? '';
+            const people = type === 'servico_campo' ? data.campo : data.publicadores;
             return <label key={type} className="grid min-w-0 gap-2 text-sm font-medium">
               {label}
               <select value={id} onChange={event => change(type, event.target.value)} className="w-full min-w-0 rounded-md border border-gray-200 bg-white px-3 py-2 text-sm disabled:opacity-70">
-                <option value="">Sem responsável adicional</option>
-                {id && !data.publicadores.some(person => person.id === id) && <option value={id} disabled>Publicador indisponível</option>}
-                {data.publicadores.map(person => <option key={person.id} value={person.id}>{person.nome}</option>)}
+                <option value="">{type === 'servico_campo' ? 'Todos com permissão de editar o serviço de campo' : 'Sem responsável adicional'}</option>
+                {id && !people.some(person => person.id === id) && <option value={id} disabled>Publicador indisponível</option>}
+                {people.map(person => <option key={person.id} value={person.id}>{person.nome}</option>)}
               </select>
+              {type === 'servico_campo' && <span className="text-xs font-normal text-gray-500">A seleção define quem recebe os avisos. O acesso para editar territórios é configurado nas permissões.</span>}
             </label>;
           })}
         </fieldset>
