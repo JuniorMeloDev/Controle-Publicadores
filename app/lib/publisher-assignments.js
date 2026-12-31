@@ -1,11 +1,12 @@
 import { eligibleCleaningGroup } from './cleaning-groups.js';
-import { meaningfulAssignments } from './alerts.js';
+import { dateKey, meaningfulAssignments } from './alerts.js';
+import { reconstructLifeMinistryAssignments, matchLifeMinistrySlots } from './life-ministry-parts.js';
 
 // Read each assignment from its owning table so edits and removals are reflected immediately.
 const normalizeName = expression => `lower(translate(regexp_replace(trim(${expression}), '\\s+', ' ', 'g'),
     'áàâãäéèêëíìîïóòôõöúùûüç', 'aaaaaeeeeiiiiooooouuuuc'))`;
 
-export async function getPublisherAssignments(client, { publisherId, futureOnly = false, includeMeetingStatus = false, since, until, origem } = {}) {
+export async function getPublisherAssignments(client, { publisherId, futureOnly = false, includeMeetingStatus = false, includePartners = false, since, until, origem } = {}) {
     const params = [];
     const filters = [];
     if (publisherId) {
@@ -95,5 +96,40 @@ export async function getPublisherAssignments(client, { publisherId, futureOnly 
         ${filters.length ? 'WHERE ' + filters.join(' AND ') : ''}
         ORDER BY a.data_reuniao ASC, a.categoria, a.nome_parte, a.id
     `, params);
-    return meaningfulAssignments(result.rows);
+    const assignments = meaningfulAssignments(result.rows);
+    if (!includePartners || !publisherId) return assignments;
+
+    const dates = [...new Set(assignments.filter(item => item.origem === 'vida_ministerio').map(item => dateKey(item.data_reuniao)))];
+    if (!dates.length) return assignments;
+
+    const { rows } = await client.query(`
+        SELECT d.id, d.data_reuniao::text AS data, d.nome_parte, p.nome_completo, p.nome_chamado,
+            r.dados_json::jsonb AS programa
+        FROM reunioes_dados r
+        JOIN designacoes_reuniao d ON d.data_reuniao = r.data_reuniao
+        JOIN publicadores p ON p.id = d.publicador_id
+        WHERE r.data_reuniao = ANY($1::date[])
+        ORDER BY d.data_reuniao, d.id
+    `, [dates]);
+    const meetings = new Map();
+    for (const row of rows) {
+        if (!row.programa) continue;
+        if (!meetings.has(row.data)) meetings.set(row.data, { program: row.programa, rows: [] });
+        meetings.get(row.data).rows.push(row);
+    }
+    const partners = new Map();
+    for (const { program, rows: meetingRows } of meetings.values()) {
+        const slots = matchLifeMinistrySlots(program, meetingRows);
+        const names = reconstructLifeMinistryAssignments(program, meetingRows, slots);
+        for (const [slot, row] of slots) {
+            const pair = /^(ministerio_\d+)_([12])$/.exec(slot);
+            if (!pair) continue;
+            const isAssistant = pair[2] === '2';
+            partners.set(`vida-${row.id}`, {
+                papel: isAssistant ? 'Ajudante' : 'Estudante',
+                dupla: names[`${pair[1]}_${isAssistant ? '1' : '2'}`] || null,
+            });
+        }
+    }
+    return assignments.map(item => partners.has(item.id) ? { ...item, ...partners.get(item.id) } : item);
 }

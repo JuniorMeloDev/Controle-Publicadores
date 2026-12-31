@@ -88,13 +88,13 @@ export function matchLifeMinistrySlots(schedule, rows) {
     return matches;
 }
 
-export function reconstructLifeMinistryAssignments(schedule, rows) {
+export function reconstructLifeMinistryAssignments(schedule, rows, slots = matchLifeMinistrySlots(schedule, rows)) {
     const assignments = {};
     const titles = getPartTitles(schedule);
     for (const participant of schedule.participantes_externos || []) {
         if (Object.hasOwn(titles, participant.parte_id)) assignments[participant.parte_id] = participant.nome_completo;
     }
-    for (const [key, row] of matchLifeMinistrySlots(schedule, rows)) {
+    for (const [key, row] of slots) {
         assignments[key] = row.nome_chamado?.trim() || row.nome_completo;
     }
     return assignments;

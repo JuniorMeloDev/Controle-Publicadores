@@ -33,6 +33,38 @@ test('publisher assignments count the president and omit comments and songs', as
     assert.deepEqual(assignments.map(item => item.nome_parte), ['Presidente', 'Oração final']);
 });
 
+test('personal assignments identify both roles and resolve partners from the matching ministry slot', async () => {
+    const title = 'Cultivando o interesse (4 min)';
+    const data = '2030-01-10';
+    const programa = {
+        ministry: [{ title }, { title }],
+        designacoes_slots: { 11: 'ministerio_0_1', 12: 'ministerio_0_2', 13: 'ministerio_1_1' },
+        participantes_externos: [{ parte_id: 'ministerio_1_2', nome_completo: 'Ajudante externa' }],
+    };
+    const names = ['Estudante A', 'Ajudante A', 'Estudante B'];
+    const rows = names.map((nome_completo, index) => ({
+        id: 11 + index, nome_completo, nome_parte: title, data, programa,
+    }));
+    for (const [id, papel, dupla] of [
+        [11, 'Estudante', 'Ajudante A'],
+        [12, 'Ajudante', 'Estudante A'],
+        [13, 'Estudante', 'Ajudante externa'],
+    ]) {
+        const assignments = await getPublisherAssignments({
+            query: async (sql, params) => {
+                if (sql.includes('WITH assignments')) {
+                    return { rows: [{ id: `vida-${id}`, origem: 'vida_ministerio', data_reuniao: data, nome_parte: title }] };
+                }
+                assert.deepEqual(params, [[data]]);
+                return { rows };
+            },
+        }, { publisherId: id, includePartners: true });
+        assert.equal(assignments[0].papel, papel);
+        assert.equal(assignments[0].dupla, dupla);
+        assert.equal(assignments[0].nome_parte, title);
+    }
+});
+
 test('the Life and Ministry editor requests only its own parts in the past 90 days', async () => {
     let calls = 0;
     const { GET } = loadRoute('../../app/api/admin/get-historico-designacoes/route.js', {
