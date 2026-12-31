@@ -87,7 +87,8 @@ export async function POST(request) {
     }
     if (mapas) {
       await auditarMuse(db, evento, 200);
-      return respostaMuse({ operacao: evento, acesso: atual, ...resultado });
+      // Exponha cada link apenas no texto destinado ao WhatsApp.
+      return respostaMuse({ operacao: evento, acesso: atual, texto: resultado.texto });
     }
     if (pdf) {
       if (!resultado.length) {

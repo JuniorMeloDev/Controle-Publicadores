@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.17.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.17.1 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -55,7 +55,7 @@ Para “JJ, me mande os mapas dos territórios 15 e 16”, use `POST /api/muse/v
 
 Para “JJ, envie os mapas da saída de amanhã”, habilite também `agenda_campo`. Consulte a agenda e identifique a saída pelo horário ou dirigente em caso de dúvida. Use `{"operacao":"mapas_territorios","saidaId":42}` com o ID retornado. O aplicativo monta a mensagem com data, horário, dirigente, grupos, modalidade e distribuição dos mapas. Os grupos sem território mantêm a indicação “Territórios a definir”. Observações internas, referências e histórico de trabalho ficam fora do texto.
 
-Tanto para territórios avulsos quanto para a saída, envie ao solicitante apenas o campo `texto` em uma única mensagem. Preserve as URLs completas em suas linhas e a formatação do WhatsApp. A exibição de prévias de links depende do cliente.
+Tanto para territórios avulsos quanto para a saída, envie ao solicitante apenas o campo `texto` em uma única mensagem. Preserve as URLs completas em suas linhas e a formatação do WhatsApp. Desde a versão 1.17.1, as URLs ficam apenas em `texto`. O conector deixou de retornar o campo `mapas` para evitar duplicação. A exibição de prévias de links depende do cliente.
 
 ### Criar, alterar e excluir saídas
 

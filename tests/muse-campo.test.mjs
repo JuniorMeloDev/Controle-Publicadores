@@ -27,9 +27,11 @@ test('agenda_campo aceita passado e futuro, dirigente e página, e rejeita filtr
   assert.equal(escoposValidos(['agenda_campo']), true);
 });
 
-test('agenda_campo aparece no OpenAPI 1.17.0 e nos recursos conforme a permissão', async () => {
+test('agenda_campo aparece no OpenAPI 1.17.1 e nos recursos conforme a permissão', async () => {
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
-  assert.equal(spec.info.version, '1.17.0');
+  assert.equal(spec.info.version, '1.17.1');
+  const resposta = spec.paths['/api/muse/v1/consulta'].post.responses[200].content['application/json'].schema;
+  assert.ok(!Object.hasOwn(resposta.properties, 'mapas'));
   const operacoes = spec.paths['/api/muse/v1/consulta'].post.requestBody
     .content['application/json'].schema.oneOf;
   const agenda = operacoes.find(op => op.properties.operacao.enum[0] === 'agenda_campo');
