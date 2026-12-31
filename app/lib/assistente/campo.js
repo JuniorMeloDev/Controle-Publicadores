@@ -198,7 +198,6 @@ function lerConfiguracao(linhas) {
 function regrasDoPeriodo(pedido, config, dados, inicio) {
   const grupos = dados.grupos.filter(grupo => grupo.ativo);
   const gruposAtivos = grupos.map(grupo => grupo.id);
-  const superintendentes = new Set(grupos.map(grupo => grupo.superintendente_id).filter(Boolean));
   const regras = [], avisos = [], faltamHorarios = [];
   for (const dia of [2, 3, 4, 5, 6]) {
     const primeiraData = addCalendarDays(inicio, (dia - diaDaSemana(inicio) + 7) % 7);
@@ -221,19 +220,17 @@ function regrasDoPeriodo(pedido, config, dados, inicio) {
       avisos.push('Sábado ficou fora da prévia porque não há grupos ativos cadastrados.');
       continue;
     }
-    const porDia = dados.publicadores.filter(pessoa => !sabado || superintendentes.has(pessoa.id));
     const nome = pedido.dirigente || nomeSalvo || padrao[chave];
     const nomeNormalizado = nome ? normalizar(nome) : '';
-    const exatos = porDia.filter(pessoa => normalizar(pessoa.nome) === nomeNormalizado);
+    const exatos = dados.publicadores.filter(pessoa => normalizar(pessoa.nome) === nomeNormalizado);
     const encontrados = exatos.length || !nomeNormalizado ? exatos
-      : porDia.filter(pessoa => normalizar(pessoa.nome).startsWith(nomeNormalizado + ' '));
+      : dados.publicadores.filter(pessoa => normalizar(pessoa.nome).startsWith(nomeNormalizado + ' '));
     if (nome && encontrados.length !== 1) avisos.push(`Confira o dirigente de ${chave}. “${nome}” não foi identificado de forma única entre os nomes permitidos.`);
-    if (sabado && !porDia.length) avisos.push('Cadastre os superintendentes dos grupos ativos para escolher quem dirige no sábado.');
     regras.push({ dia, horario, quantidade, dirigente_publicador_id: encontrados.length === 1 ? encontrados[0].id : null,
       grupos: sabado ? gruposAtivos : [], reservarPorGrupo: sabado, modalidade: dia === 5 ? 'cartas' : 'territorio' });
   }
   if (faltamHorarios.length) return { erro: `Informe o horário de ${faltamHorarios.join(', ')} nas regras do chat ou indique um horário para esta prévia, como “Monte a programação de campo do próximo mês às 09:00”.` };
-  return { regras, avisos, superintendentes };
+  return { regras, avisos };
 }
 
 async function prioridadeDosTerritorios(db, dados, hoje, fim, limites) {
@@ -352,7 +349,7 @@ export async function executarPedidoDeCampo(db, permissoes, pedido, publicadorId
     acao, texto: `Preparei ${rows.length} saída(s) de ${formatDateBR(aPartir)} a ${formatDateBR(fim)}. Confira as datas, os territórios e os dirigentes antes de salvar. Os dirigentes poderão receber avisos conforme as regras da congregação.`,
     previa: { tipo: 'campo', intervalo, rows, avisos: [...parametros.avisos, ...warnings],
       inicioCobertura: prioridade.inicio, fimCobertura: hoje, limites,
-      publicadores: dados.publicadores, superintendentes: [...parametros.superintendentes].sort((a, b) => a - b),
+      publicadores: dados.publicadores,
       grupos: dados.grupos.filter(grupo => grupo.ativo).map(({ id, nome }) => ({ id, nome })),
       territorios: dados.territorios.filter(t => rows.some(row => row.territorios.includes(t.id)))
         .map(({ id, numero }) => ({ id, numero, ...prioridade.indicadores.get(id) })) },
@@ -387,8 +384,7 @@ export function prepararGravacaoDeCampo(previa, comprovante, selecao) {
     const { indice, dirigente } = item || {};
     const row = previa.rows[indice];
     if (!Number.isInteger(indice) || !row || escolhidas.has(indice)
-      || !previa.publicadores.some(pessoa => pessoa.id === dirigente)
-      || (diaDaSemana(row.data) === 6 && !previa.superintendentes.includes(dirigente))) {
+      || !previa.publicadores.some(pessoa => pessoa.id === dirigente)) {
       return { erro: 'Confira as saídas e escolha um dirigente autorizado para cada data selecionada.', status: 422 };
     }
     escolhidas.add(indice);

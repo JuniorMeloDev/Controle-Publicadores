@@ -42,8 +42,6 @@ export default function RevisarCampo({ previa, onClose, onConfirm }) {
       <ul className="mt-2 list-disc space-y-1 pl-5">{previa.avisos.map((texto, i) => <li key={i}>{texto}</li>)}</ul>
     </details>}
     {previa.rows.map((row, indice) => {
-      const sabado = new Date(`${row.data}T12:00:00Z`).getUTCDay() === 6;
-      const publicadores = sabado ? previa.publicadores.filter(pessoa => previa.superintendentes.includes(pessoa.id)) : previa.publicadores;
       const titulo = `${row.data.split('-').reverse().join('/')} · ${row.horario} · ${FIELD_MODES[row.modalidade]}`;
       return <section key={`${row.data}-${row.horario}-${indice}`} className="grid gap-3 rounded-lg border p-3 sm:grid-cols-2">
         <div>
@@ -56,11 +54,11 @@ export default function RevisarCampo({ previa, onClose, onConfirm }) {
             {fieldOutingTerritorySummary(row, previa) || 'Território a definir'}
           </p>}
         </div>
-        <BatchField label={sabado ? 'Superintendente de grupo' : 'Dirigente'}>
+        <BatchField label="Dirigente">
           <select className={fieldControl} value={dirigentes[indice] || ''} onChange={event => setDirigentes(atual =>
             atual.map((id, i) => i === indice ? Number(event.target.value) || null : id))}>
             <option value="">A definir</option>
-            {publicadores.map(pessoa => <option key={pessoa.id} value={pessoa.id}>{pessoa.nome}</option>)}
+            {previa.publicadores.map(pessoa => <option key={pessoa.id} value={pessoa.id}>{pessoa.nome}</option>)}
           </select>
         </BatchField>
       </section>;

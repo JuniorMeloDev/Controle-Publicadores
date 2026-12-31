@@ -65,7 +65,7 @@ function troca(operacao) {
 const dadosSaida = {
   data: { type: 'string', format: 'date' }, horario: { type: 'string', description: 'HH:MM ou Pós reunião' },
   modalidade: { type: 'string', enum: ['territorio', 'cartas', 'revisitas'] },
-  dirigente: { type: 'string', nullable: true, description: 'Nome ou apelido. No sábado use superintendente de grupo ativo.' },
+  dirigente: { type: 'string', nullable: true, description: 'Nome ou apelido de um publicador cadastrado.' },
   local: { type: 'string', nullable: true, description: 'Nome do local cadastrado' },
   grupos: { type: 'array', items: { type: 'string' }, description: 'Nomes dos grupos participantes' },
   territorios: { type: 'array', items: { type: 'integer' }, description: 'Números dos territórios, apenas em modalidade territorio' },

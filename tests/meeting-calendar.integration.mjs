@@ -27,10 +27,10 @@ vm.runInContext(serviceSource + '\nglobalThis.service = { getCalendarContext, wi
 const dependencies = {
     Pool: class { connect() { return client; } }, ...calendar, ...visits, ...dates, ...summary, ...serviceContext.service,
     getUserIdFromRequest: () => 990001, getUserPermissions: async () => ({}), isAllowed: () => true,
-    registerAuditLog: async () => {}, getPartTitles, validateCleaningGroups
+    registerAuditLog: async () => {}, getSpecialParticipants: async () => [], getPartTitles, validateCleaningGroups
 };
 const route = name => loadRoute(`../../app/api/admin/${name}/route.js`, dependencies);
-const request = body => ({ json: async () => body, url: 'http://example.test/api' });
+const request = (body, search = '') => ({ json: async () => body, url: `http://example.test/api${search}` });
 
 try {
     await db.query(`
@@ -78,6 +78,15 @@ try {
     assert.equal(speeches.body.filter(m => !m.id).length, 3);
     assert.equal(cleaning.body.length, 9);
     assert.equal(cleaning.body.filter(m => !m.id).length, 8);
+    const filteredCleaning = await route('limpeza').GET(request(undefined,
+        '?includeYears=1&start=2029-01-01&end=2029-01-31&group=Outro%20grupo'));
+    assert.equal(filteredCleaning.status, 200, filteredCleaning.body.error);
+    assert.deepEqual(Array.from(filteredCleaning.body.years), [2030]);
+    assert.equal(filteredCleaning.body.items.length, 0);
+    const nextYearCleaning = await route('limpeza').GET(request(undefined,
+        '?includeYears=1&start=2030-01-01&end=2030-01-31'));
+    assert.equal(nextYearCleaning.status, 200, nextYearCleaning.body.error);
+    assert.equal(nextYearCleaning.body.items.filter(m => !m.id && m.reuniao_id).length, 8);
     assert.equal(speeches.body.find(m => m.id === 960001).tema, 'Tema fictício');
     const pendingProgram = life.body.find(m => m.dataSQL === '2030-01-23');
     let programmeRequests = 0;
@@ -129,7 +138,7 @@ try {
     const cleaningRoute = route('limpeza');
     const general = await cleaningRoute.POST(request({ reuniao_id: pendingSpeech.reuniao_id, tarefas: 'Tarefa geral', grupos_ids: [1, 2] }));
     assert.equal(general.status, 200, general.body.error);
-    const onDate = (await cleaningRoute.GET({ url: 'http://example.test/api?start=2030-01-19&end=2030-01-19' })).body;
+    const onDate = (await cleaningRoute.GET(request(undefined, '?start=2030-01-20&end=2030-01-20'))).body;
     assert.equal(onDate.length, 2);
     assert.ok(onDate.some(row => row.id === null), 'The weekly slot remains pending when only the general cleaning exists.');
     const filtered = (await cleaningRoute.GET({ url: 'http://example.test/api?group=Outro+grupo' })).body;

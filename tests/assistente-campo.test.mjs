@@ -295,17 +295,16 @@ function banco({ saidas = [], designacoes = [], textos = [], semTrabalho = [] } 
 }
 
 test('o calendário lê regras do chat, mantém datas salvas e reserva os territórios dos cinco grupos ativos', async () => {
-  const db = banco({ textos: ['Terça: 09:00 | Ives | 1', 'Quarta: 08:00', 'Quinta: 08:00', 'Sábado: 08:30 | Júnior', 'Sexta: inativa'],
+  const db = banco({ textos: ['Terça: 09:00 | Ives | 1', 'Quarta: 08:00', 'Quinta: 08:00', 'Sábado: 08:30 | Ives', 'Sexta: inativa'],
     saidas: [{ data: '2027-01-05', horario: '09:00', grupos: [], territorios: [] }],
     designacoes: [{ territorio_id: 10, data_designacao: '2026-12-29', data_conclusao: '2026-12-29' }] });
   const pedido = pedidoDeCampo('Monte a programação de campo do próximo mês.', hoje);
   const { previa } = await executarPedidoDeCampo(db, permissoes, pedido, 42, hoje);
   assert.equal(previa.grupos.length, 5);
-  assert.deepEqual(previa.superintendentes, [1, 4, 5, 6, 7]);
   assert.equal(previa.intervalo, 10);
   assert.ok(!previa.rows.some(row => ['2027-01-01', '2027-01-05'].includes(row.data)));
   const primeiroSabado = previa.rows.find(row => row.data === '2027-01-02');
-  assert.equal(primeiroSabado.dirigente_publicador_id, 4);
+  assert.equal(primeiroSabado.dirigente_publicador_id, 3);
   assert.deepEqual(primeiroSabado.territorios, [11, 12, 13, 14]);
   const usosDoTerritorio10 = previa.rows.filter(row => row.territorios.includes(10));
   assert.ok(usosDoTerritorio10.length > 0 && usosDoTerritorio10[0].data >= '2027-01-08');
@@ -374,7 +373,7 @@ test('uma nova linha pelo chat substitui só a configuração do mesmo dia naque
   assert.deepEqual(gravadas, [...anterior.slice(1), 'Terça-feira: 10:00 | Paulo César | 2']);
 });
 
-test('a confirmação vincula a prévia ao responsável e bloqueia um dirigente de sábado sem autorização', async t => {
+test('a confirmação vincula a prévia ao responsável e aceita um publicador cadastrado como dirigente de sábado', async t => {
   const anterior = process.env.JWT_SECRET;
   process.env.JWT_SECRET = 'teste-local-campo';
   t.after(() => { if (anterior === undefined) delete process.env.JWT_SECRET; else process.env.JWT_SECRET = anterior; });
@@ -383,9 +382,9 @@ test('a confirmação vincula a prévia ao responsável e bloqueia um dirigente 
   const token = comprovanteDeCampo(pedido, previa, 42);
   assert.equal(verificarComprovanteDeCampo(token, 99), null);
   const comprovante = verificarComprovanteDeCampo(token, 42);
-  assert.equal(prepararGravacaoDeCampo(previa, comprovante, [{ indice: 0, dirigente: 2 }]).status, 422);
+  assert.equal(prepararGravacaoDeCampo(previa, comprovante, [{ indice: 0, dirigente: 999 }]).status, 422);
   assert.equal(prepararGravacaoDeCampo({ ...previa, intervalo: 11 }, comprovante, [{ indice: 0, dirigente: 4 }]).status, 409);
-  assert.equal(prepararGravacaoDeCampo(previa, comprovante, [{ indice: 0, dirigente: 4 }]).records[0].dirigente_publicador_id, 4);
+  assert.equal(prepararGravacaoDeCampo(previa, comprovante, [{ indice: 0, dirigente: 2 }]).records[0].dirigente_publicador_id, 2);
 });
 
 test('a faixa vem antes da frequência e a prévia mantém o dirigente configurado', async () => {

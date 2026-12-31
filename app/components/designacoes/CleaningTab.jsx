@@ -26,6 +26,7 @@ export function CleaningTab() {
   const canEdit = isAllowed(permissions, 'limpeza_semanal_editar', 'actions');
   const [loading, setLoading] = useState(false);
   const [items, setItems] = useState([]);
+  const [availableYears, setAvailableYears] = useState([]);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [groupLeaders, setGroupLeaders] = useState([]);
@@ -113,15 +114,17 @@ export function CleaningTab() {
     setLoading(true);
     setError('');
     try {
-      let url = `/api/admin/limpeza?start=${filterStartDate}`;
+      let url = `/api/admin/limpeza?includeYears=1&start=${filterStartDate}`;
       if (filterEndDate) url += `&end=${filterEndDate}`;
       if (!filterStartDate && !filterEndDate && month) url += `&month=${Number(month)}`;
       if (filterGroup && filterGroup !== 'all') url += `&group=${encodeURIComponent(filterGroup)}`;
       
       const res = await fetch(url, { signal });
       if (res.ok) {
-        const data = await res.json();
-        setItems(data);
+        const { items, years } = await res.json();
+        if (signal?.aborted) return;
+        setItems(items);
+        setAvailableYears(years);
       } else throw new Error('Não foi possível carregar a agenda de limpeza.');
     } catch (error) {
         if (error.name !== 'AbortError') setError(error.message);
@@ -259,7 +262,7 @@ export function CleaningTab() {
             <CalendarIcon className="w-5 h-5 text-gray-500" /> Programação de limpeza
           </h3>
           <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto min-w-0">
-            <DesignationPeriodFilters years={items.map(item => item.data.slice(0, 4))} onClear={() => setFilterGroup('all')} hasAdditionalFilters={filterGroup !== 'all'} />
+            <DesignationPeriodFilters years={availableYears} onClear={() => setFilterGroup('all')} hasAdditionalFilters={filterGroup !== 'all'} />
             <select aria-label="Grupo da limpeza" value={filterGroup} onChange={e => setFilterGroup(e.target.value)}
               className="h-10 w-full sm:w-40 min-w-0 border border-gray-300 rounded-md px-3 bg-white text-sm text-gray-700 focus:ring-2 focus:ring-purple-500 outline-none">
               <option value="all">Todos os grupos</option>

@@ -439,7 +439,7 @@ try {
       dirigente_unico boolean, territorios_por_grupo jsonb, acompanhamento jsonb default '{}')`);
     const totalCampo = async () => (await db.query('SELECT COUNT(*)::int AS n FROM campo_saidas')).rows[0].n;
     assert.equal((await prepararCampo({ ...criar, dirigente: 'Perfil' })).status, 422);
-    assert.equal((await prepararCampo({ ...criar, data: '2030-01-12' })).status, 422);
+    assert.equal((await prepararCampo({ ...criar, data: '2030-01-12' })).status, 200);
     assert.equal((await prepararCampo({ ...criar, dirigente: null })).status, 422);
     const previaCampo = await (await prepararCampo(criar)).json();
     assert.deepEqual(previaCampo.datas, ['2030-01-10','2030-01-17']);

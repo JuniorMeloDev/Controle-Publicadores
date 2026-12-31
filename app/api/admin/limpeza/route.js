@@ -19,6 +19,7 @@ export async function GET(request) {
   const end = searchParams.get('end');
   const group = searchParams.get('group');
   const month = searchParams.get('month');
+  const includeYears = searchParams.get('includeYears') === '1';
 
   const client = await pool.connect();
 
@@ -63,7 +64,17 @@ export async function GET(request) {
     query += ` ORDER BY COALESCE(r.data, l.data) ASC, (l.grupos_ids IS NOT NULL), l.id`;
 
     const res = await client.query(query, params);
-    return NextResponse.json(res.rows.map(row => withCalendarState(row, context)));
+    const items = res.rows.map(row => withCalendarState(row, context));
+    if (!includeYears) return NextResponse.json(items);
+
+    const { rows: years } = await client.query(`
+      SELECT EXTRACT(YEAR FROM data)::int AS year FROM reunioes_registro
+      UNION
+      SELECT EXTRACT(YEAR FROM l.data)::int AS year FROM limpeza_semanal l
+      WHERE l.reuniao_id IS NULL AND l.data IS NOT NULL
+      ORDER BY year DESC
+    `);
+    return NextResponse.json({ items, years: years.map(row => row.year) });
   } catch (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   } finally {

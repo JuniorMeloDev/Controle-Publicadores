@@ -58,8 +58,7 @@ async function planejar(db, p, hoje) {
   const pessoas = (await db.query(`SELECT p.id, p.nome_completo AS nome, p.nome_chamado AS apelido,
     COALESCE(g.ativo, true) AS ativo FROM publicadores p LEFT JOIN grupos g ON g.id=p.grupo_id`)).rows;
   const locais = (await db.query('SELECT id, nome, ativo FROM campo_locais')).rows;
-  const grupos = (await db.query(`SELECT id, nome_grupo AS nome, ativo,
-    (to_jsonb(g)->>'superintendente_id')::int AS superintendente FROM grupos g`)).rows;
+  const grupos = (await db.query('SELECT id, nome_grupo AS nome, ativo FROM grupos')).rows;
   const territorios = (await db.query('SELECT id, numero, ativo FROM campo_territorios')).rows;
   const descrever = r => {
     const dirigente = pessoas.find(i => i.id === r.dirigente_publicador_id);
@@ -96,9 +95,6 @@ async function planejar(db, p, hoje) {
   let record;
   try { record = validateFieldRecord('saidas', input); }
   catch (e) { throw fieldError(e.message); }
-  if (record.dirigente_publicador_id && new Date(record.data + 'T12:00:00Z').getUTCDay() === 6 &&
-      !grupos.some(g => g.ativo !== false && g.superintendente === record.dirigente_publicador_id))
-    throw fieldError('Para sábado, qual superintendente de grupo ativo vai dirigir?', 422);
   if (anterior?.dirigente_id && !anterior.dirigente_publicador_id && !('dirigente' in p))
     throw fieldError('Confira o dirigente do cadastro anterior antes de alterar a saída.', 422);
   if (anterior && Object.keys(record).every(k => k === 'semanas' || JSON.stringify(record[k]) === JSON.stringify(anterior[k])))
