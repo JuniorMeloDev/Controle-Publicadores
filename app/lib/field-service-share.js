@@ -12,7 +12,6 @@ export function buildTerritoryMessage(territory, publicMapUrl = '') {
   ].filter(Boolean).join('\n');
 }
 export function buildFieldOutingMessage(outing, data, publicMapUrls = {}) {
-  const location = data.locais.find(row => row.id === outing.local_id);
   const leader = data.publicadores.find(row => row.id === outing.dirigente_publicador_id);
   const groups = outing.grupos.map(id => data.grupos.find(row => row.id === id)?.nome || 'Grupo removido');
   const territories = outing.modalidade === 'territorio'
@@ -23,13 +22,8 @@ export function buildFieldOutingMessage(outing, data, publicMapUrls = {}) {
     `\u{1F4C5} *Data:* ${outing.data.slice(0, 10).split('-').reverse().join('/')}`,
     `\u{1F552} *Horário:* ${outing.horario}`,
     `\u{1F464} *Dirigente:* ${leader?.nome || 'A definir'}`,
-    `\u{1F465} *Grupos:* ${groups.length ? groups.join(', ') : 'Congregação'}`,
-    '',
-    '\u{1F4CD} *LOCAL DA CONSIDERAÇÃO*',
-    `*${location?.nome || 'A definir'}*`
+    `\u{1F465} *Grupos:* ${groups.length ? groups.join(', ') : 'Congregação'}`
   ];
-  if (location?.endereco) lines.push(location.endereco);
-  if (safeUrl(location?.mapa_url)) lines.push(`Google Maps da consideração: ${safeUrl(location.mapa_url)}`);
   lines.push('', `\u{1F4CB} *Modalidade:* ${FIELD_MODES[outing.modalidade] || outing.modalidade}`);
   const territoryMessage = territory => {
     const message = buildTerritoryMessage(territory, publicMapUrls[territory.id] || '');

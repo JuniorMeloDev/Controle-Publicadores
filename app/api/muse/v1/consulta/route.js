@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { criarLinkPdf } from '@/app/lib/muse-link-pdf';
 import { dadosPdfMuse } from '@/app/lib/muse-pdf';
-import { agendaCampoMuse, mapasTerritoriosMuse } from '@/app/lib/muse-campo';
+import { agendaCampoMuse, mapasTerritoriosMuse, mensagemSaidaMuse } from '@/app/lib/muse-campo';
 import { sugerirParaAvisoMuse } from '@/app/lib/muse-substituicoes';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusalUpdates } from '@/app/lib/assignment-refusals';
@@ -39,7 +39,9 @@ export async function POST(request) {
       await auditarMuse(db, evento, 400);
       return respostaMuse(plano, 400);
     }
-    if (!acesso.consultas.includes(evento)) {
+    const compartilhar = evento === 'mapas_territorios' && Boolean(plano.saidaId);
+    const autorizado = perfil => perfil.consultas.includes(evento) && (!compartilhar || perfil.consultas.includes('agenda_campo'));
+    if (!autorizado(acesso)) {
       await auditarMuse(db, evento, 403);
       return respostaMuse({ erro: 'Consulta não autorizada para esta conta e chave.', acesso }, 403);
     }
@@ -64,7 +66,8 @@ export async function POST(request) {
     const pdf = evento === 'pdf_designacoes';
     const campo = evento === 'agenda_campo';
     const mapas = evento === 'mapas_territorios';
-    const resultado = mapas ? await mapasTerritoriosMuse(db, plano.numeros) : pdf ? await dadosPdfMuse(db, plano) : campo
+    const resultado = compartilhar ? await mensagemSaidaMuse(db, plano.saidaId)
+      : mapas ? await mapasTerritoriosMuse(db, plano.numeros) : pdf ? await dadosPdfMuse(db, plano) : campo
       ? await agendaCampoMuse(db, plano, dados.pagina ?? 1) : sininho
       ? await getRefusalUpdates(db, piloto.publicador_id, hoje, plano.apos, sugerir)
       : await executarConsultaAssistente(db, permissoes, plano, hoje, opcoes);
@@ -76,11 +79,15 @@ export async function POST(request) {
       return invalida();
     }
     const atual = await acessoMuse(db, vigente.rows[0]);
-    if (!atual.consultas.includes(evento) || (sininho &&
+    if (!autorizado(atual) || (sininho &&
         resultado.avisos.some(aviso => !atual.areasRecusas.includes(aviso.area) ||
           (aviso.substituicao && !atual.areasSugestao?.includes(aviso.area))))) {
       await auditarMuse(db, evento, 403);
       return respostaMuse({ erro: 'Permissão removida durante a consulta.' }, 403);
+    }
+    if (mapas) {
+      await auditarMuse(db, evento, 200);
+      return respostaMuse({ operacao: evento, acesso: atual, ...resultado });
     }
     if (pdf) {
       if (!resultado.length) {
@@ -126,7 +133,7 @@ export async function POST(request) {
       return respostaMuse(resposta);
     }
     await auditarMuse(db, evento, 200);
-    return respostaMuse({ operacao: evento, acesso: atual, texto, ...(mapas && { mapas: resultado.mapas }), ...(campo && { saidas: resultado.saidas ?? [] }), paginacao: resultado.paginacao });
+    return respostaMuse({ operacao: evento, acesso: atual, texto, ...(campo && { saidas: resultado.saidas ?? [] }), paginacao: resultado.paginacao });
   } catch {
     await db?.query('ROLLBACK').catch(() => {});
     if (evento) await auditarMuse(db, evento, 503).catch(() => {});

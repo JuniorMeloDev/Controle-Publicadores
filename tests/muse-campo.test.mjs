@@ -27,9 +27,9 @@ test('agenda_campo aceita passado e futuro, dirigente e página, e rejeita filtr
   assert.equal(escoposValidos(['agenda_campo']), true);
 });
 
-test('agenda_campo aparece no OpenAPI 1.15.0 e nos recursos conforme a permissão', async () => {
+test('agenda_campo aparece no OpenAPI 1.17.0 e nos recursos conforme a permissão', async () => {
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
-  assert.equal(spec.info.version, '1.15.0');
+  assert.equal(spec.info.version, '1.17.0');
   const operacoes = spec.paths['/api/muse/v1/consulta'].post.requestBody
     .content['application/json'].schema.oneOf;
   const agenda = operacoes.find(op => op.properties.operacao.enum[0] === 'agenda_campo');
@@ -142,6 +142,7 @@ test('mapas preservam a ordem e só mostram links disponíveis e válidos', asyn
   ] }) };
   const { mapas, texto } = await mapasTerritoriosMuse(db, [2, 1, 3, 4, 5], 'https://example.test/admin/');
   assert.deepEqual(mapas.map(m => m.numero), [2, 1, 3, 4, 5]);
+  assert.ok(texto.includes('🧭 *TERRITÓRIO 1*\n🗺️ *MAPA DO TERRITÓRIO:*\nhttps://example.test/mapa-territorio/' + token));
   assert.equal(mapas[0].mapa, undefined);
   assert.equal(mapas[0].localizacao, mapa_url);
   assert.deepEqual(mapas[1], { numero: 1, mapa: 'https://example.test/mapa-territorio/' + token, localizacao: mapa_url });
@@ -156,4 +157,18 @@ test('mapas preservam a ordem e só mostram links disponíveis e válidos', asyn
     assert.ok(!parcial.texto.includes(token));
     assert.equal(parcial.mapas[0].localizacao, mapa_url);
   }
+});
+
+test('compartilhamento de saída usa um ID da agenda sem misturar números avulsos', () => {
+  const operacao = 'mapas_territorios';
+  assert.deepEqual(planoMuse({ operacao, saidaId: 42 }, hoje), { acao: operacao, saidaId: 42 });
+  for (const saidaId of [null, 0, -1, '42', 1.5, 2147483648]) assert.ok(planoMuse({ operacao, saidaId }, hoje).erro);
+  assert.ok(planoMuse({ operacao, saidaId: 42, numeros: [1] }, hoje).erro);
+});
+
+test('um mapa avulso com apenas o cartão já vem pronto para encaminhar', async () => {
+  const token = 'z'.repeat(43);
+  const db = { query: async () => ({ rows: [{ id: 1, numero: 9, disponivel: true, mapa_share_token: token }] }) };
+  const { texto } = await mapasTerritoriosMuse(db, [9], 'https://example.test');
+  assert.equal(texto, '🧭 *TERRITÓRIO 9*\n🗺️ *MAPA DO TERRITÓRIO:*\nhttps://example.test/mapa-territorio/' + token);
 });

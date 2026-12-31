@@ -1,4 +1,5 @@
-import { agendaCampoMuse, mapasTerritoriosMuse } from '../app/lib/muse-campo.js';
+import { dadosPdfMuse, gerarPdfMuse } from '../app/lib/muse-pdf.js';
+import { agendaCampoMuse, mapasTerritoriosMuse, mensagemSaidaMuse } from '../app/lib/muse-campo.js';
 import * as campoModelo from '../app/lib/field-service.js';
 import { fieldError, mutateFieldService } from '../app/lib/field-service-server.js';
 import { meetingVisitors, validateMeetingVisitors } from '../app/lib/meeting-visitors.js';
@@ -44,6 +45,7 @@ try {
   });
   const deps = {
     ...server, ...muse, agendaCampoMuse,
+    mensagemSaidaMuse: (client, id) => mensagemSaidaMuse(client, id, 'https://example.test'),
     mapasTerritoriosMuse: (client, numeros) => mapasTerritoriosMuse(client, numeros, 'https://example.test'),
     randomBytes, getUserIdFromRequest: () => id, getRefusalUpdates,
     poolMuse: { connect: async () => ({ query: db.query.bind(db), release() {} }) },
@@ -474,11 +476,38 @@ try {
     assert.deepEqual(agenda.saidas[0].territorios, [20]);
     assert.ok(!JSON.stringify(agenda).includes('a'.repeat(43)));
     const mapas = { operacao: 'mapas_territorios', numeros: [20, 21] };
+    const compartilhar = { operacao: 'mapas_territorios', saidaId: 1 };
+    assert.equal((await consulta(compartilhar)).status, 403);
     assert.equal((await consulta(mapas)).status, 403);
     await alterar(['agenda_campo'], ['mapas_territorios']);
     const links = await (await consulta(mapas)).json();
     assert.equal(links.mapas[0].mapa, 'https://example.test/mapa-territorio/' + 'a'.repeat(43));
     assert.ok(!JSON.stringify(links).includes('b'.repeat(43)));
+    assert.equal((await consulta(compartilhar)).status, 403);
+    await alterar(['mapas_territorios'], ['mapas_territorios', 'agenda_campo']);
+    await db.query('ALTER TABLE campo_locais ADD COLUMN endereco text, ADD COLUMN mapa_url text');
+    await db.query("UPDATE campo_locais SET endereco='Rua de Teste, 10', mapa_url='https://share.google/exemplo'");
+    await db.query("INSERT INTO grupos(id,nome_grupo,ativo) VALUES (81,'Grupo Alfa',true),(82,'Grupo Beta',true)");
+    await db.query(`UPDATE campo_saidas SET data='2030-01-12', grupos=ARRAY[82,81],
+      territorios_por_grupo='{"82":[7]}' WHERE id=1`);
+    const planoPdf = { area: 'servico_campo', inicio: '2030-01-12', fim: '2030-01-12' };
+    assert.deepEqual(await dadosPdfMuse(db, { ...planoPdf, inicio: '2030-01-11', fim: '2030-01-11' }), []);
+    const dadosCampoPdf = await dadosPdfMuse(db, planoPdf);
+    assert.deepEqual(dadosCampoPdf.map(item => item.data), ['2030-01-12']);
+    const arquivoCampo = Buffer.from(gerarPdfMuse(planoPdf.area, dadosCampoPdf)).toString('latin1');
+    assert.match(arquivoCampo, /Grupo Beta: 20/);
+    assert.match(arquivoCampo, /Perfil A/);
+    assert.match(arquivoCampo, /Ponto Alfa/);
+    assert.doesNotMatch(arquivoCampo, /Preservar|share\.google|Rua de Teste|mapa-territorio/);
+    const mensagem = await (await consulta(compartilhar)).json();
+    assert.equal(mensagem.texto, [
+      '🌿 *SERVIÇO DE CAMPO*', '📅 *Data:* 12/01/2030', '🕒 *Horário:* 10:00',
+      '👤 *Dirigente:* Perfil A', '👥 *Grupos:* Grupo Beta, Grupo Alfa', '',
+      '📋 *Modalidade:* Território',
+      '', '*Grupo Beta*', '🧭 *TERRITÓRIO 20*', '🗺️ *MAPA DO TERRITÓRIO:*',
+      'https://example.test/mapa-territorio/' + 'a'.repeat(43), '', '*Grupo Alfa*', 'Territórios a definir',
+    ].join('\n'));
+    await alterar(['mapas_territorios', 'agenda_campo'], ['mapas_territorios']);
     assert.equal((await consulta({ operacao: 'agenda_campo', inicio: criar.data, fim: criar.data })).status, 403);
   }
   console.log('Muse — integração com PostgreSQL concluída em tabelas temporárias.');

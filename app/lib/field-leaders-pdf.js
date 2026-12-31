@@ -32,6 +32,7 @@ export function fieldLeadersReport(data, year, month) {
 }
 
 export function writeFieldLeadersPdf(doc, data, year, month) {
+  const firstPage = doc.getNumberOfPages();
   const report = fieldLeadersReport(data, year, month);
   const width = doc.internal.pageSize.getWidth(), height = doc.internal.pageSize.getHeight();
   const margin = 16, contentWidth = width - margin * 2;
@@ -44,7 +45,7 @@ export function writeFieldLeadersPdf(doc, data, year, month) {
   const groupNames = (data.grupos || []).filter(group => group.ativo !== false).map(group => group.nome).filter(Boolean);
   const monthUpper = report.label.split(' de ')[0].toUpperCase();
 
-  doc.setProperties({ title: `Dirigentes do Serviço de Campo - ${report.label}` });
+  if (firstPage === 1) doc.setProperties({ title: `Dirigentes do Serviço de Campo - ${report.label}` });
 
   const weeks = [];
   for (const row of report.rows) {
@@ -133,13 +134,13 @@ export function writeFieldLeadersPdf(doc, data, year, month) {
     doc.text('Nenhuma saída cadastrada para este mês.', margin + 3, y + 12);
   }
   const pages = doc.getNumberOfPages();
-  for (let page = 1; page <= pages; page++) {
+  for (let page = firstPage; page <= pages; page++) {
     doc.setPage(page);
     doc.setDrawColor(...border);
     doc.line(margin, height - 17, width - margin, height - 17);
     font(8, false, muted);
     doc.text(`Controle de Publicadores | Serviço de Campo | ${report.label}`, margin, height - 11);
-    doc.text(`Página ${page} de ${pages}`, width - margin, height - 11, { align: 'right' });
+    doc.text(`Página ${page - firstPage + 1} de ${pages - firstPage + 1}`, width - margin, height - 11, { align: 'right' });
   }
   return doc;
 }

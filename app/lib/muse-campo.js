@@ -1,3 +1,4 @@
+import { buildFieldOutingMessage, buildTerritoryMessage } from './field-service-share.js';
 import { formatDateBR } from './date-format.js';
 import { FIELD_MODES, fieldMapUrl, fieldOutingTerritorySummary } from './field-service.js';
 
@@ -70,7 +71,7 @@ function googleMaps(valor) {
     const url = new URL(fieldMapUrl(valor));
     if (url.protocol !== 'https:' || url.port) return null;
     const host = url.hostname;
-    if (host === 'maps.app.goo.gl' || (host === 'goo.gl' && url.pathname.startsWith('/maps/')) ||
+    if ((host === 'share.google' && url.pathname.length > 1) || host === 'maps.app.goo.gl' || (host === 'goo.gl' && url.pathname.startsWith('/maps/')) ||
         /^maps\.google\.com(?:\.br)?$/.test(host) ||
         (/^(?:www\.)?google\.com(?:\.br)?$/.test(host) && /^\/maps(?:\/|$)/.test(url.pathname)))
       return url.href;
@@ -78,17 +79,15 @@ function googleMaps(valor) {
   return null;
 }
 
-export async function mapasTerritoriosMuse(db, numeros, appUrl = process.env.APP_URL) {
-  const { rows } = await db.query(`SELECT t.numero, t.mapa_url, t.mapa_share_token,
+async function carregarMapas(db, valores, porId, appUrl) {
+  const { rows } = await db.query(`SELECT t.id, t.numero, t.mapa_url, t.mapa_share_token,
     (t.mapa_layout IS NOT NULL OR t.limites IS NOT NULL OR EXISTS (
       SELECT 1 FROM campo_mapas m WHERE m.territorio_id=t.id AND m.chave IS NOT NULL
     )) AS disponivel
-    FROM campo_territorios t WHERE t.ativo=TRUE AND t.numero=ANY($1::int[])`, [numeros]);
+    FROM campo_territorios t WHERE t.ativo=TRUE AND t.${porId ? 'id' : 'numero'}=ANY($1::int[])`, [valores]);
   const base = URL.canParse(appUrl) ? new URL(appUrl) : null;
   const origem = base?.protocol === 'https:' && !base.username && !base.password ? base.origin : null;
-  const mapas = numeros.map(numero => {
-    const t = rows.find(row => row.numero === numero);
-    if (!t) return { numero, aviso: 'Território ativo não encontrado. Confira o número.' };
+  return rows.map(t => {
     const token = t.mapa_share_token;
     const cartao = t.disponivel && typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
     const mapa = cartao && origem ? origem + '/mapa-territorio/' + token : null;
@@ -96,14 +95,45 @@ export async function mapasTerritoriosMuse(db, numeros, appUrl = process.env.APP
     const avisos = [];
     if (!mapa) avisos.push(cartao ? 'Configure o endereço HTTPS do aplicativo para abrir o mapa.' : 'Mapa compartilhável indisponível.');
     if (!localizacao) avisos.push('Localização do Google Maps indisponível.');
-    return { numero, ...(mapa && { mapa }), ...(localizacao && { localizacao }),
+    return { id: t.id, numero: t.numero, ...(mapa && { mapa }), ...(localizacao && { localizacao }),
       ...(avisos.length && { aviso: avisos.join(' ') }) };
   });
-  const texto = mapas.map(m => [
-    '🗺️ *Território ' + m.numero + '*',
-    m.mapa && 'Mapa do território\n' + m.mapa,
-    m.localizacao && '📍 Google Maps\n' + m.localizacao,
-    m.aviso,
-  ].filter(Boolean).join('\n\n')).join('\n\n');
+}
+
+export async function mapasTerritoriosMuse(db, numeros, appUrl = process.env.APP_URL) {
+  const itens = await carregarMapas(db, numeros, false, appUrl);
+  const mapas = numeros.map(numero => {
+    const item = itens.find(t => t.numero === numero);
+    if (!item) return { numero, aviso: 'Território ativo não encontrado. Confira o número.' };
+    const { id: _id, ...mapa } = item;
+    return mapa;
+  });
+  const texto = mapas.map(m => {
+    const mensagem = buildTerritoryMessage({ numero: m.numero, mapa_url: m.localizacao }, m.mapa);
+    return m.mapa || m.localizacao ? mensagem : mensagem + '\n' + m.aviso;
+  }).join('\n\n');
   return { mapas, texto };
+}
+
+// O cartão da saída usa somente os campos compartilháveis, sem anotações internas.
+export async function mensagemSaidaMuse(db, saidaId, appUrl = process.env.APP_URL) {
+  const { rows: [s] } = await db.query(`SELECT s.data::text AS data, s.horario, s.modalidade, s.grupos,
+      s.territorios, s.territorios_por_grupo, s.dirigente_unico, s.dirigente_publicador_id,
+      COALESCE(NULLIF(TRIM(p.nome_chamado), ''), p.nome_completo) AS dirigente
+    FROM campo_saidas s
+    LEFT JOIN publicadores p ON p.id=s.dirigente_publicador_id WHERE s.id=$1`, [saidaId]);
+  if (!s) return { texto: 'Não encontrei essa saída na agenda. Qual a data e o horário?' };
+  const grupos = s.grupos.length
+    ? (await db.query('SELECT id, nome_grupo AS nome FROM grupos WHERE id = ANY($1::int[])', [s.grupos])).rows : [];
+  const itens = s.modalidade === 'territorio' && s.territorios.length
+    ? await carregarMapas(db, s.territorios, true, appUrl) : [];
+  if (s.modalidade === 'territorio' && s.territorios.some(id => !itens.some(t => t.id === id)))
+    return { texto: 'Há um território removido ou inativo nessa saída. Confira a distribuição no aplicativo antes de compartilhar.' };
+  const dados = {
+    grupos,
+    publicadores: [{ id: s.dirigente_publicador_id, nome: s.dirigente }],
+    territorios: itens.map(t => ({ id: t.id, numero: t.numero, mapa_url: t.localizacao })),
+  };
+  const links = Object.fromEntries(itens.map(t => [t.id, t.mapa]));
+  return { texto: buildFieldOutingMessage(s, dados, links) };
 }

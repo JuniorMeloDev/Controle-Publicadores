@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.15.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.17.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -53,7 +53,9 @@ Habilite **Consultar mapas dos territórios** nas permissões do Muse e salve. A
 
 Para “JJ, me mande os mapas dos territórios 15 e 16”, use `POST /api/muse/v1/consulta` com `{"operacao":"mapas_territorios","numeros":[15,16]}`. Consulte até 20 números por vez. A resposta traz o cartão do aplicativo e a localização do Google Maps quando disponíveis. O cartão requer o endereço HTTPS em `APP_URL`. O registro de progresso continua sujeito às permissões do aplicativo.
 
-Para “JJ, envie os mapas da saída de amanhã”, habilite também `agenda_campo`. Consulte a agenda e identifique a saída pelo horário ou dirigente em caso de dúvida. Use os números de `saidas[].territorios` para consultar os mapas. Envie ao solicitante somente os links dos territórios pedidos.
+Para “JJ, envie os mapas da saída de amanhã”, habilite também `agenda_campo`. Consulte a agenda e identifique a saída pelo horário ou dirigente em caso de dúvida. Use `{"operacao":"mapas_territorios","saidaId":42}` com o ID retornado. O aplicativo monta a mensagem com data, horário, dirigente, grupos, modalidade e distribuição dos mapas. Os grupos sem território mantêm a indicação “Territórios a definir”. Observações internas, referências e histórico de trabalho ficam fora do texto.
+
+Tanto para territórios avulsos quanto para a saída, envie ao solicitante apenas o campo `texto` em uma única mensagem. Preserve as URLs completas em suas linhas e a formatação do WhatsApp. A exibição de prévias de links depende do cliente.
 
 ### Criar, alterar e excluir saídas
 
@@ -69,7 +71,9 @@ As operações são para hoje ou datas futuras. Saídas com resultados ou entreg
 
 A permissão `pdf_designacoes` é independente e vem desmarcada. Para o piloto, marque **Gerar PDFs das escalas** e salve as permissões da chave. Na atualização do conector, preserve a credencial e o cursor do sininho.
 
-O POST de consulta recebe `{"operacao":"pdf_designacoes","area":"vida_ministerio","inicio":"2030-01-07","fim":"2030-01-13"}`. Também aceita `privilegios_mecanicos` e `limpeza`. O período inclusivo é de até 31 dias. A resposta contém as datas com escalas salvas, `download` e `expiraEm`. Sem escalas disponíveis, retorna 404.
+O POST de consulta recebe `{"operacao":"pdf_designacoes","area":"vida_ministerio","inicio":"2030-01-07","fim":"2030-01-13"}`. Também aceita `privilegios_mecanicos`, `limpeza` e `servico_campo`. O período inclusivo é de até 31 dias. A resposta contém as datas com escalas salvas, `download` e `expiraEm`. Sem escalas disponíveis, retorna 404.
+
+Para “JJ, gere o PDF do serviço de campo de janeiro de 2030”, envie `{"operacao":"pdf_designacoes","area":"servico_campo","inicio":"2030-01-01","fim":"2030-01-31"}`. O documento usa o modelo **Dirigentes do Serviço de Campo** do aplicativo, com as saídas salvas no período. Se o intervalo cruzar dois meses, cada mês começa em uma página nova. O PDF inclui o nome do local, sem links de mapas ou observações internas.
 
 O servidor gera o documento com os dados vigentes ao baixar. A URL usa APP_URL em HTTPS e uma assinatura vinculada à chave ativa. Quem tiver o link pode baixar durante até 10 minutos, sem login. Não compartilhe o link em grupos. Revogar a chave ou retirar a permissão bloqueia novos downloads. A API não armazena cópias dos PDFs.
 

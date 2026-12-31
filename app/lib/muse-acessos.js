@@ -7,7 +7,7 @@ export const recursosMuse = {
   designacoes: 'Consultar a escala da congregação',
   sugerir_vida_ministerio: 'Sugerir a escala de Vida e Ministério',
   gravar_vida_ministerio: 'Gravar a escala de Vida e Ministério após confirmação',
-  pdf_designacoes: 'Gerar PDFs das escalas por link temporário',
+  pdf_designacoes: 'Gerar PDFs das escalas, incluindo serviço de campo, por link temporário',
   confirmacoes: 'Ver confirmações e recusas de todas as áreas',
   registrar_visitantes: 'Registrar visitantes por modalidade após confirmação',
   registrar_presencas: 'Registrar presenças individuais após confirmação',

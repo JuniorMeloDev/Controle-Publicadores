@@ -33,11 +33,10 @@ test('territory links and references validate and round-trip without requiring a
   for (const mapa_url of ['javascript:alert(1)', 'https://user:secret@example.com', 'invalid']) assert.throws(() => validateFieldRecord('territorios', { ...territory, mapa_url }));
   assert.equal(validateFieldRecord('territorios', { numero: 15 }).mapa_url, '');
 });
-test('outing sharing distinguishes the consideration location from the preaching territory', () => {
+test('outing sharing omits the meeting point and preserves territory maps', () => {
   const message = buildFieldOutingMessage(outing, data);
-  for (const value of ['🌿 *SERVIÇO DE CAMPO*', '📅 *Data:* 17/10/2026', '🕒 *Horário:* 08:30', '*Dirigente:* Dirigente de teste', '*Grupos:* Grupo de teste', '*LOCAL DA CONSIDERAÇÃO*', '*Salão do Reino*', '*ENDEREÇO DO TERRITÓRIO (GOOGLE MAPS):*\nhttps://maps.app.goo.gl/teste', '*TERRITÓRIO 12*', '*TERRITÓRIO 15*', 'Quadra junto à escola', 'ORIENTAÇÕES DA SAÍDA', 'Levar o mapa atualizado']) assert.ok(message.includes(value));
-  assert.ok(message.includes('Rua de teste, 10'));
-  assert.ok(message.includes('maps.google.com/?q=consideracao'));
+  for (const value of ['🌿 *SERVIÇO DE CAMPO*', '📅 *Data:* 17/10/2026', '🕒 *Horário:* 08:30', '*Dirigente:* Dirigente de teste', '*Grupos:* Grupo de teste', '*ENDEREÇO DO TERRITÓRIO (GOOGLE MAPS):*\nhttps://maps.app.goo.gl/teste', '*TERRITÓRIO 12*', '*TERRITÓRIO 15*', 'Quadra junto à escola', 'ORIENTAÇÕES DA SAÍDA', 'Levar o mapa atualizado']) assert.ok(message.includes(value));
+  assert.doesNotMatch(message, /LOCAL DA CONSIDERAÇÃO|Salão do Reino|Rua de teste, 10|consideracao/);
   assert.ok(message.startsWith('🌿 *SERVIÇO DE CAMPO*'));
   assert.equal(decodeURIComponent(fieldWhatsAppUrl(message).split('?text=')[1]), message);
   assert.ok(!message.includes('/api/admin/'));

@@ -100,7 +100,8 @@ export default function MuseSettingsCard() {
       'Para visitantes use prepararPresencas. Confira a modalidade e se a quantidade é total ou acréscimo. Preserve modalidades não mencionadas e mostre os valores antes e depois.',
       'Para fazer a chamada ou registrar a assistência de uma reunião, use abrirListaPresencas e envie o link oficial. Não gere uma página própria nem peça uma lista de nomes. A finalização é no aplicativo.',
       'Para registrar presenças por nome no chat use prepararPresencas. Confira data, nomes e modalidade, apresente a prévia completa e aguarde nova mensagem explícita antes de confirmarPresencas. Nunca registre presenças automaticamente.',
-      'Para mapas e localização use mapas_territorios com os números solicitados. Para mapas de uma saída, consulte agenda_campo, esclareça qual saída se houver dúvida e use os números de saidas[].territorios. Envie os links retornados somente ao solicitante.',
+      'Para o PDF das saídas ou dos dirigentes do serviço de campo, use pdf_designacoes com area servico_campo. Pergunte o período se estiver faltando. Envie o link temporário apenas ao solicitante.',
+      'Para mapas avulsos use mapas_territorios com numeros. Para compartilhar uma saída ou seus mapas, consulte agenda_campo, pergunte se houver dúvida e use mapas_territorios com saidaId. Envie ao solicitante somente o campo texto em uma mensagem, mantendo formatação, quebras de linha e URLs completas no corpo. Nunca envie o link separado ou acrescente explicações.',
       'Para criar, editar ou excluir saídas use prepararSaidaCampo. Para alterar ou excluir consulte agenda_campo antes e use o ID retornado. Mostre a prévia completa, pergunte se houver dúvida e só use confirmarSaidaCampo após nova confirmação explícita.',
       'Para montar escalas de Vida e Ministério use sugerir_vida_ministerio. A agenda só mostra partes já atribuídas. Não peça a apostila antes de consultar a programação importada.',
       'Para gravar a escala, apresente a prévia completa e aguarde uma nova mensagem de aprovação explícita. Só então use confirmarEscalaVidaMinisterio com o propostaId recebido. Nunca grave automaticamente.',
@@ -164,7 +165,7 @@ export default function MuseSettingsCard() {
               setRascunho([...lista]); }} />
           {permiteGravacao(id) ? <span><strong>{id === 'editar_campo' ? 'Editar agenda de campo' : id.startsWith('registrar_') ? 'Editar assistência' : 'Alterar escala'}</strong><br />{label}</span> : label}
         </label>)}
-        {escopos.includes('mapas_territorios') && <p className="sm:col-span-2 text-sm">Quem receber o link compartilhável poderá visualizar o mapa. Desmarcar esta opção impede novas consultas pelo Muse e mantém os links já enviados.</p>}
+        {escopos.includes('mapas_territorios') && <p className="sm:col-span-2 text-sm">Quem receber o link compartilhável poderá visualizar o mapa. Com a agenda habilitada, a mensagem da saída também inclui o dirigente e os grupos. Desmarcar esta opção impede novas consultas pelo Muse e mantém os links já enviados.</p>}
         {escopos.some(permiteGravacao) && <p className="sm:col-span-2 rounded-lg border border-amber-500 p-3">
           Esta chave poderá gravar as alterações selecionadas. Configure o Muse para sempre pedir sua aprovação antes de confirmar. O aplicativo valida a proposta, mas não vê quem respondeu na conversa. Cada prévia vale por 15 minutos e substitui a anterior.
         </p>}

@@ -1,3 +1,4 @@
+import { writeFieldLeadersPdf } from './field-leaders-pdf.js';
 import { jsPDF } from 'jspdf';
 import { getCalendarContext, withCalendarState } from './meeting-calendar-service.js';
 import { addCalendarDays, calendarWeekStart } from './meeting-calendar.js';
@@ -34,6 +35,25 @@ const consultas = {
 };
 
 export async function dadosPdfMuse(db, { area, inicio, fim }) {
+  if (area === 'servico_campo') {
+    const { rows: saidas } = await db.query(`SELECT s.id, s.data::text AS data, s.horario, s.modalidade,
+        s.dirigente_publicador_id, s.local_id, s.grupos, s.territorios, s.territorios_por_grupo, s.dirigente_unico,
+        COALESCE(NULLIF(TRIM(p.nome_chamado), ''), p.nome_completo) AS dirigente, l.nome AS local
+      FROM campo_saidas s LEFT JOIN publicadores p ON p.id=s.dirigente_publicador_id
+      LEFT JOIN campo_locais l ON l.id=s.local_id
+      WHERE s.data BETWEEN $1::date AND $2::date ORDER BY s.data, s.horario, s.id`, [inicio, fim]);
+    if (!saidas.length) return [];
+    const { rows: grupos } = await db.query('SELECT id, nome_grupo AS nome, ativo FROM grupos ORDER BY nome_grupo, id');
+    const ids = [...new Set(saidas.flatMap(s => s.territorios))];
+    const territorios = ids.length
+      ? (await db.query('SELECT id, numero FROM campo_territorios WHERE id=ANY($1::int[])', [ids])).rows : [];
+    const dados = {
+      saidas, grupos, territorios,
+      publicadores: saidas.map(s => ({ id: s.dirigente_publicador_id, nome: s.dirigente })),
+      locais: saidas.map(s => ({ id: s.local_id, nome: s.local })),
+    };
+    return [...new Set(saidas.map(s => s.data))].map(data => ({ data, dados }));
+  }
   const calendario = await getCalendarContext(db);
   const { rows } = await db.query(consultas[area], [inicio, fim]);
   const itens = rows.map(r => withCalendarState(r, calendario)).filter(r => !r.cancelado);
@@ -56,7 +76,15 @@ export async function dadosPdfMuse(db, { area, inicio, fim }) {
 export function gerarPdfMuse(area, itens) {
   if (!itens.length) throw new Error('Sem escala');
   const doc = new jsPDF();
-  if (area === 'privilegios_mecanicos') {
+  if (area === 'servico_campo') {
+    const meses = [...new Set(itens.map(item => item.data.slice(0, 7)))];
+    for (const [index, mes] of meses.entries()) {
+      if (index) doc.addPage();
+      const [ano, numero] = mes.split('-').map(Number);
+      writeFieldLeadersPdf(doc, itens[0].dados, ano, numero);
+    }
+    if (meses.length > 1) doc.setProperties({ title: 'Dirigentes do Serviço de Campo' });
+  } else if (area === 'privilegios_mecanicos') {
     const semanas = new Map();
     for (const item of itens) {
       const start = calendarWeekStart(item.data);

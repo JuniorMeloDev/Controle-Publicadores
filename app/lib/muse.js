@@ -11,7 +11,7 @@ export const escoposMuse = {
   agenda_campo: 'Agenda de serviço de campo — saídas, dirigentes e territórios',
   mapas_territorios: 'Consultar mapas dos territórios — links compartilháveis e localização no Google Maps',
   avisos_recusas: 'Sininho — recusas das áreas sob minha responsabilidade, com nome, parte e data',
-  pdf_designacoes: 'Gerar PDFs das escalas por link temporário. Quem receber o link poderá baixar por 10 minutos.',
+  pdf_designacoes: 'Gerar PDFs das escalas, incluindo serviço de campo, por link temporário. Quem receber o link poderá baixar por 10 minutos.',
   sugerir_vida_ministerio: 'Sugerir a escala de Vida e Ministério com as partes importadas',
   gravar_vida_ministerio: 'Gravar as sugestões de Vida e Ministério após confirmar a prévia',
   substituir: 'Substituir publicadores em Vida e Ministério e privilégios mecânicos',
@@ -30,7 +30,7 @@ const campos = {
   assistencia: ['tipo'],
   horas: ['grupo', 'modo'],
   agenda_campo: ['dirigente', 'pagina'],
-  mapas_territorios: ['numeros'],
+  mapas_territorios: ['numeros', 'saidaId'],
   avisos_recusas: ['apos'],
   pdf_designacoes: ['area'],
   sugerir_vida_ministerio: [],
@@ -40,6 +40,11 @@ export function planoMuse(dados, hoje) {
   const op = dados?.operacao;
   if (!escoposValidos([op]) || !Object.hasOwn(campos, op)) return { erro: 'Qual consulta deseja fazer? Escolha ' + Object.keys(campos).join(', ') + '.' };
   if (op === 'mapas_territorios') {
+    if (Object.hasOwn(dados, 'saidaId')) {
+      if (Object.keys(dados).length !== 2 || !Number.isInteger(dados.saidaId) || dados.saidaId < 1 || dados.saidaId > 2147483647)
+        return { erro: 'Qual saída deseja compartilhar? Consulte a agenda e envie apenas o ID da saída.' };
+      return { acao: op, saidaId: dados.saidaId };
+    }
     const { numeros } = dados;
     if (Object.keys(dados).some(k => k !== 'operacao' && k !== 'numeros') ||
         !Array.isArray(numeros) || !numeros.length || numeros.length > 20 ||
@@ -66,8 +71,9 @@ export function planoMuse(dados, hoje) {
     return { acao: 'vida_ministerio', inicio, fim };
   }
   if (op === 'pdf_designacoes') {
-    if (!['vida_ministerio', 'privilegios_mecanicos', 'limpeza'].includes(dados.area))
-      return { erro: 'Qual PDF deseja gerar? Vida e Ministério, privilégios mecânicos ou limpeza?' };
+    if (!['vida_ministerio', 'privilegios_mecanicos', 'limpeza', 'servico_campo'].includes(dados.area))
+      return { erro: 'Qual PDF deseja gerar? Vida e Ministério, privilégios mecânicos, limpeza ou serviço de campo?' };
+    if (dados.area === 'servico_campo' && fim > '2200-12-31') return { erro: 'Qual período de serviço de campo até 2200 deseja consultar?' };
     if (fim > addCalendarDays(inicio, 30)) return { erro: 'Qual período de até 31 dias deseja exportar?' };
     return { acao: op, inicio, fim, area: dados.area };
   }

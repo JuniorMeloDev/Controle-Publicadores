@@ -74,3 +74,28 @@ test('Consulta e download validam escopo, assinatura, validade e substituição 
   t.mock.method(Date, 'now', () => new Date().getTime() + 601000);
   assert.equal((await baixar()).status, 403);
 });
+
+test('serviço de campo gera link e PDF para datas de dois meses, com todas as saídas do dia', async t => {
+  const env = { ...process.env, JWT_SECRET: randomBytes(32).toString('hex'), APP_URL: 'https://example.test' };
+  const anterior = process.env;
+  process.env = env;
+  t.after(() => { process.env = anterior; });
+  const plano = muse.planoMuse({ ...pedido, area: 'servico_campo', inicio: '2030-01-31', fim: '2030-02-01' });
+  assert.equal(plano.area, 'servico_campo');
+  const saidas = ['2030-01-31', '2030-01-31', '2030-02-01'].map((dia, i) => ({
+    id: i + 1, data: dia, horario: i ? '14:00' : '09:00', dirigente_publicador_id: i + 1,
+    dirigente: 'Perfil ' + i, grupos: [], territorios: [], modalidade: 'cartas',
+  }));
+  const db = { query: async sql => ({ rows: sql.includes('FROM campo_saidas') ? saidas : [] }) };
+  const itens = await dadosPdfMuse(db, plano);
+  const link = links.criarLinkPdf(plano, 'teste', itens);
+  assert.deepEqual(link.datas, ['2030-01-31', '2030-02-01']);
+  const verificado = links.verificarLinkPdf(new URL(link.download).searchParams.get('t'));
+  assert.deepEqual(verificado.plano, plano);
+  const pdf = Buffer.from(gerarPdfMuse(plano.area, itens)).toString('latin1');
+  assert.match(pdf, /^%PDF/);
+  for (const trecho of ['Janeiro de 2030', 'Fevereiro de 2030', 'Perfil 0', 'Perfil 1', 'Perfil 2'])
+    assert.ok(pdf.includes(trecho));
+  assert.equal(pdf.match(/\/Type \/Page\b/g)?.length, 2);
+  assert.equal(pdf.match(/Página 1 de 1/g)?.length, 2);
+});
