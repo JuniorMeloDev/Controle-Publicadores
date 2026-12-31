@@ -3,6 +3,7 @@ import { mutateFieldBatch } from './field-service-batch.js';
 import { transferFieldAssignment } from './field-service-transfer.js';
 import { cancelFieldAssignment } from './field-service-cancel.js';
 import { fieldTerritoryGroup, fieldTerritoryResponsible } from './field-territory-responsibility.js';
+import { manageFieldTracking, activateReservations } from './field-tracking-server.js';
 import { sendFieldNotifications } from './field-notifications.js';
 
 const tables = { locais: 'campo_locais', territorios: 'campo_territorios', saidas: 'campo_saidas', designacoes: 'campo_designacoes' };
@@ -21,7 +22,7 @@ export async function readFieldService(client, { planejamento = false } = {}) {
     (SELECT MAX(d.data_conclusao)::text FROM campo_designacoes d WHERE d.territorio_id = t.id) AS ultima_conclusao
     FROM campo_territorios t ORDER BY numero`)).rows;
   result.saidas = (await client.query('SELECT s.*, s.data::text AS data FROM campo_saidas s ORDER BY s.data, s.horario, s.id')).rows;
-  result.designacoes = (await client.query(`SELECT ${planejamento ? 'd.territorio_id' : 'd.*'}, d.data_designacao::text AS data_designacao, d.data_conclusao::text AS data_conclusao, d.data_transferencia::text AS data_transferencia
+  result.designacoes = (await client.query(`SELECT ${planejamento ? 'd.territorio_id' : 'd.*'}, d.data_designacao::text AS data_designacao, d.data_conclusao::text AS data_conclusao, d.data_transferencia::text AS data_transferencia, d.data_devolucao::text AS data_devolucao, d.lembrete_manual::text AS lembrete_manual
     FROM campo_designacoes d ORDER BY d.data_designacao DESC, d.id DESC`)).rows;
   if (planejamento) return result;
   result.mapas = (await client.query('SELECT chave, territorio_id, nome, tamanho, atualizado_em FROM campo_mapas ORDER BY chave')).rows;
@@ -44,11 +45,22 @@ function sameTerritoriesByGroup(current, previous) {
   return [...groups].every(id => sameIds(current[id], previous[id]));
 }
 
-export async function mutateFieldService(client, body, { validateOutingOnly = false } = {}) {
+export async function mutateFieldService(client, body, options = {}) {
+  const result = await writeField(client, body, options);
+  if (!options.validateOutingOnly && (['complete', 'cancel', 'delete', 'result'].includes(body.action) || result.entregas_anteriores_removidas?.length)) {
+    await activateReservations(client);
+  }
+  return result;
+}
+
+async function writeField(client, body, { validateOutingOnly = false, reserved } = {}) {
   if (validateOutingOnly && (body?.entity !== 'saidas' || body.action !== 'save' || body.registrar_entrega)) throw fieldError('Prévia inválida.');
-  if (body && ['result', 'batch', 'import'].includes(body.action)) return mutateFieldBatch(client, body, mutateFieldService);
+  if (body && ['result', 'batch', 'import'].includes(body.action)) return mutateFieldBatch(client, body, writeField);
   if (!body || !Object.hasOwn(tables, body.entity)) throw fieldError('Cadastro inválido.');
   const table = tables[body.entity];
+  if (body.entity === 'saidas' && ['remind', 'review', 'reopen', 'link'].includes(body.action)) {
+    return manageFieldTracking(client, body, writeField);
+  }
   if (!['save', 'delete', 'complete', 'transfer', 'cancel', 'notify'].includes(body.action)) throw fieldError('Ação inválida.');
   // Serializes writes, including recurring batches and checks for concurrent assignments.
   await client.query('SELECT pg_advisory_xact_lock(73428191)');
@@ -68,12 +80,17 @@ export async function mutateFieldService(client, body, { validateOutingOnly = fa
     const id = fieldId(body.id);
     if (body.action === 'delete') {
       if (body.entity !== 'saidas') throw fieldError('Desative o cadastro para preservar o histórico.');
+      const protectedWork = await client.query(`SELECT 1 FROM campo_saida_resultados WHERE saida_id=$1
+        UNION ALL SELECT 1 FROM campo_designacoes WHERE observacoes=$2 AND
+        (data_conclusao IS NOT NULL OR data_transferencia IS NOT NULL OR designacao_anterior_id IS NOT NULL OR cardinality(quadras_concluidas)>0)`,
+      [id, `Entrega registrada pela saída ${id}.`]);
+      if (protectedWork.rows.length) throw fieldError('Há trabalho ou transferências nesta saída. Revise o histórico antes de excluir.', 409);
       const deleted = await client.query('DELETE FROM campo_saidas WHERE id = $1 RETURNING id', [id]);
       if (!deleted.rows.length) throw fieldError('Saída não encontrada.', 404);
       // Cancel only unused deliveries created by this outing. Recorded work,
       // including partial results whose outing was detached by the delete, stays.
       const deliveries = await client.query(`DELETE FROM campo_designacoes d
-        WHERE d.observacoes = $1 AND d.data_conclusao IS NULL AND d.data_transferencia IS NULL
+        WHERE d.observacoes = $1 AND d.data_conclusao IS NULL AND d.data_transferencia IS NULL AND d.data_devolucao IS NULL
           AND d.designacao_anterior_id IS NULL
           AND cardinality(d.quadras_concluidas) = 0
           AND NOT EXISTS (SELECT 1 FROM campo_saida_resultados r WHERE r.designacao_id = d.id)
@@ -84,6 +101,7 @@ export async function mutateFieldService(client, body, { validateOutingOnly = fa
     const record = (await client.query('SELECT *, data_designacao::text AS data_designacao FROM campo_designacoes WHERE id = $1 FOR UPDATE', [id])).rows[0];
     if (!record) throw fieldError('Designação não encontrada.', 404);
     if (record.data_conclusao) throw fieldError('Esta designação já foi concluída.', 409);
+    if (record.data_devolucao) throw fieldError('Esta entrega já foi devolvida.', 409);
     if (record.data_transferencia) throw fieldError('Esta entrega foi transferida. Registre a conclusão na entrega do responsável atual.', 409);
     const date = fieldDate(body.data_conclusao);
     if (date < record.data_designacao) throw fieldError('A conclusão não pode ser anterior à designação.');
@@ -92,8 +110,8 @@ export async function mutateFieldService(client, body, { validateOutingOnly = fa
   }
   const record = validateFieldRecord(body.entity, body.record);
   if (body.registrar_entrega !== undefined && typeof body.registrar_entrega !== 'boolean') throw fieldError('Opção de entrega inválida.');
-  const handover = body.registrar_entrega === true;
-  if (handover && (body.entity !== 'saidas' || record.modalidade !== 'territorio' || !record.dirigente_publicador_id || !record.territorios.length)) {
+  const handover = body.entity === 'saidas' && record.modalidade === 'territorio' && Boolean(record.dirigente_publicador_id && record.territorios.length);
+  if (!handover && (body.registrar_entrega === true || (!validateOutingOnly && body.entity === 'saidas' && record.territorios.length))) {
     throw fieldError('Para registrar a entrega, escolha um dirigente e pelo menos um território.');
   }
   const handoverDate = handover ? record.data : null;
@@ -117,6 +135,9 @@ export async function mutateFieldService(client, body, { validateOutingOnly = fa
       // Exact system-generated source marker also recognizes deliveries already saved.
       linkedDeliveries = (await client.query('SELECT *, data_designacao::text AS data_designacao FROM campo_designacoes WHERE observacoes = $1 FOR UPDATE',
         [`Entrega registrada pela saída ${record.id}.`])).rows;
+      if (!sameOutingPlan && linkedDeliveries.some(row => row.data_conclusao || row.quadras_concluidas?.length)) {
+        throw fieldError('Preserve a data e os territórios desta saída com trabalho registrado.', 409);
+      }
       if (linkedDeliveries.some(row => row.data_transferencia || row.designacao_anterior_id)
         && (!sameDate || !sameTerritories)) {
         throw fieldError('Esta saída tem transferências. Para retirar um território que não foi trabalhado, cancele a designação pendente no Histórico.', 409);
@@ -150,7 +171,7 @@ export async function mutateFieldService(client, body, { validateOutingOnly = fa
         publicador_id: record.publicador_id, data_transferencia: record.data_designacao, observacoes: record.observacoes }, mutateFieldService);
     }
     const overlap = await client.query(`SELECT id FROM campo_designacoes WHERE territorio_id = $1
-      AND (COALESCE(data_conclusao, data_transferencia) IS NULL OR COALESCE(data_conclusao, data_transferencia) > $2::date)
+      AND (COALESCE(data_conclusao, data_transferencia, data_devolucao) IS NULL OR COALESCE(data_conclusao, data_transferencia, data_devolucao) > $2::date)
       AND ($3::date IS NULL OR data_designacao < $3::date)`, [record.territorio_id, record.data_designacao, record.data_conclusao]);
     if (overlap.rows.length) throw fieldError('Este território já está designado nesse período. Transfira a pendência ao novo dirigente ou registre a conclusão.', 409);
   }
@@ -177,24 +198,20 @@ export async function mutateFieldService(client, body, { validateOutingOnly = fa
   if (validateOutingOnly) return { dates };
   const syncDeliveries = body.entity === 'saidas' && linkedDeliveries.length > 0;
   const deliveryChanges = [], transfers = [];
-  if (handover || syncDeliveries) {
-    // Same transaction and advisory lock as the outing. One handover per territory,
-    // starting on the first date even when the outing repeats weekly.
+  if (handover || syncDeliveries || (body.entity === 'saidas' && old.acompanhamento && !recordedTerritories.size)) {
+    // Only one active delivery per territory. Later dates stay in the queue.
     const responsibilityContextUnchanged = record.dirigente_publicador_id === old.dirigente_publicador_id;
-    const leaderChange = sameOutingPlan && !responsibilityContextUnchanged;
-    const linkedTerritories = new Set(linkedDeliveries.map(row => row.territorio_id));
+
     const targets = record.modalidade === 'territorio' && record.dirigente_publicador_id
-      ? record.territorios.filter(id => handover || !leaderChange || linkedTerritories.has(id)) : [];
+      ? record.territorios : [];
     // Saved results may point to pending deliveries, including partial work.
     const retained = new Set([...recordedTerritories, ...linkedDeliveries
       .filter(row => row.data_conclusao || row.data_transferencia).map(row => row.territorio_id)]);
-    const keepPending = leaderChange && !record.dirigente_publicador_id &&
-      (retained.size > 0 || linkedDeliveries.some(row => row.designacao_anterior_id || row.quadras_concluidas?.length));
     const firstOuting = { ...record, data: handoverDate || record.data };
     const responsible = new Map();
-    for (const delivery of linkedDeliveries.filter(row => !row.data_conclusao && !row.data_transferencia)) {
+    for (const delivery of linkedDeliveries.filter(row => !row.data_conclusao && !row.data_transferencia && !row.data_devolucao)) {
       const territoryId = delivery.territorio_id;
-      if (keepPending || recordedTerritories.has(territoryId) || (sameOutingPlan &&
+      if (recordedTerritories.has(territoryId) || (sameOutingPlan &&
         (delivery.designacao_anterior_id || delivery.quadras_concluidas?.length))) {
         retained.add(territoryId);
         continue;
@@ -214,14 +231,44 @@ export async function mutateFieldService(client, body, { validateOutingOnly = fa
         deliveryChanges.push(delivery);
       }
     }
+    const tracking = {};
+    for (const territory of record.territorios) {
+      const existing = linkedDeliveries.find(d => d.territorio_id === territory);
+      const previous = old.acompanhamento?.[territory];
+      if (previous?.review && !existing && !recordedTerritories.has(territory) && sameOutingPlan) retained.add(territory);
+      if (retained.has(territory)) {
+        tracking[territory] = previous || { owner: existing?.publicador_id, automatic: false };
+      } else if (handover) {
+        const owner = responsible.get(territory) ?? await fieldTerritoryResponsible(client, firstOuting, territory);
+        responsible.set(territory, owner);
+        tracking[territory] = { owner, automatic: !record.id || !old.territorios.includes(territory) || previous?.automatic === true };
+        if ((reserved?.has(territory) || previous?.queued) && !body.transferencias?.[territory]) {
+          tracking[territory].queued = true;
+          retained.add(territory);
+        }
+      }
+    }
     for (const territorioId of targets.filter(id => !retained.has(id))) {
-      const createdDelivery = await mutateFieldService(client, { entity: 'designacoes', action: 'save', transferir_de: body.transferencias?.[territorioId], record: {
+      // A manual transfer for this same day can already be the intended delivery.
+      if (!body.transferencias?.[territorioId]) {
+        const attached = await client.query(`WITH matched AS (
+          UPDATE campo_designacoes SET observacoes=$4 WHERE territorio_id=$1 AND publicador_id=$2
+          AND data_designacao=$3 AND data_conclusao IS NULL AND data_transferencia IS NULL AND data_devolucao IS NULL
+          AND designacao_anterior_id IS NOT NULL AND COALESCE(observacoes,'')='' RETURNING id
+        ) SELECT id FROM matched`, [territorioId, responsible.get(territorioId), handoverDate, `Entrega registrada pela saída ${created[0]}.`]);
+        if (attached.rowCount) continue;
+      }
+      const createdDelivery = await writeField(client, { entity: 'designacoes', action: 'save', transferir_de: body.transferencias?.[territorioId], record: {
         territorio_id: territorioId, publicador_id: responsible.get(territorioId) ?? await fieldTerritoryResponsible(client, firstOuting, territorioId),
         data_designacao: handoverDate || record.data, observacoes: `Entrega registrada pela saída ${created[0]}.`
       } });
       if (createdDelivery.transferencia) transfers.push(createdDelivery.transferencia);
     }
+    for (const [index, outingId] of created.entries()) {
+      const entries = index ? Object.fromEntries(Object.entries(tracking).map(([id, value]) => [id, { ...value, queued: true }])) : tracking;
+      await client.query('UPDATE campo_saidas SET acompanhamento=$2::jsonb WHERE id=$1', [outingId, JSON.stringify(entries)]);
+    }
   }
-  return { id: created[0], ids: created, transferencias: transfers, ...(handover ? { entregas: record.territorios.length } : {}),
+  return { id: created[0], ids: created, transferencias: transfers, ...(handover ? { entregas: record.territorios.filter(id => !recordedTerritories.has(id)).length } : {}),
     ...(syncDeliveries ? { entregas_sincronizadas: true, entregas_anteriores_removidas: deliveryChanges } : {}) };
 }

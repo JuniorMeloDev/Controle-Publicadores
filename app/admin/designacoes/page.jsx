@@ -19,7 +19,7 @@ function DesignacoesContent() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const highlightId = searchParams.get('highlight');
-  const abaInicial = searchParams.get('aba') === 'privilegios-mecanicos' ? 'privilegios-mecanicos' : 'vida-ministerio';
+  const abaInicial = ['servico-campo', 'privilegios-mecanicos'].includes(searchParams.get('aba')) ? searchParams.get('aba') : 'vida-ministerio';
   const isModalOpen = Boolean(highlightId);
 
   const handleCloseModal = () => {
@@ -72,7 +72,7 @@ function DesignacoesContent() {
                 <CleaningTab />
             </TabsContent>
             <TabsContent value="servico-campo">
-                <FieldServiceTab />
+                <FieldServiceTab initialSection={searchParams.get('secao')} />
             </TabsContent>
          </Tabs></DesignationPeriodProvider>
 

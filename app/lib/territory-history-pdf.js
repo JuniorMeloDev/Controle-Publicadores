@@ -6,7 +6,7 @@ export function territoryHistoryReport(data, serviceYear) {
   if (!Number.isInteger(year) || year < 1901 || year > 2200) throw new Error('Escolha um ano de serviço válido.');
   const start = `${year - 1}-09-01`, end = `${year}-08-31`;
   const names = new Map(data.publicadores.map(p => [p.id, p.nome]));
-  const assignments = data.designacoes.filter(d => d.data_designacao <= end && (!(d.data_conclusao || d.data_transferencia) || (d.data_conclusao || d.data_transferencia) >= start));
+  const assignments = data.designacoes.filter(d => !d.data_devolucao && d.data_designacao <= end && (!(d.data_conclusao || d.data_transferencia || d.data_devolucao) || (d.data_conclusao || d.data_transferencia || d.data_devolucao) >= start));
   const territories = data.territorios.filter(t => t.ativo || assignments.some(d => d.territorio_id === t.id)).sort((a, b) => a.numero - b.numero);
   return { year, start, end, count: assignments.filter(d => territories.some(t => t.id === d.territorio_id)).length,
     territories: territories.map(t => ({ numero: t.numero, weekend: territoryPeriod(t) === 'fim_semana',
@@ -22,7 +22,7 @@ export function territoryHistoryReport(data, serviceYear) {
 export function territoryHistoryYears(data, today) {
   const current = fieldServiceYear(today);
   return [...new Set([current, ...data.designacoes.flatMap(d => {
-    const first = fieldServiceYear(d.data_designacao), last = Math.max(first, (d.data_conclusao || d.data_transferencia) ? fieldServiceYear(d.data_conclusao || d.data_transferencia) : current);
+    const first = fieldServiceYear(d.data_designacao), last = Math.max(first, (d.data_conclusao || d.data_transferencia || d.data_devolucao) ? fieldServiceYear(d.data_conclusao || d.data_transferencia || d.data_devolucao) : current);
     return Array.from({ length: last - first + 1 }, (_, index) => first + index);
   })])].sort((a, b) => b - a);
 }

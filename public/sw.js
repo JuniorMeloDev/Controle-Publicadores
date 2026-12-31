@@ -90,7 +90,7 @@ const noticeHash = id => typeof id === 'string' && /^[1-9][0-9]{0,18}$/.test(id)
 const isGeneralId = id => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id);
 const isAlertId = id => typeof id === 'string' && id.length > 0 && id.length <= 512;
 const isBoardId = id => typeof id === 'string' && /^[1-9][0-9]{0,9}$/.test(id);
-const alertTitles = { designacao: 'Designações', limpeza: 'Limpeza', relatorio: 'Relatório mensal' };
+const alertTitles = { campo: 'Resultado do território', designacao: 'Designações', limpeza: 'Limpeza', relatorio: 'Relatório mensal' };
 
 self.addEventListener('push', event => {
   let payload;

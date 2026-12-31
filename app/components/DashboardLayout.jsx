@@ -6,7 +6,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect, useRef } from 'react';
 import {
-  Search, Home, Users, Calendar,
+  Search, MapPin, Home, Users, Calendar,
   LogOut, Menu, ChevronRight,
   User, Key, ChevronDown, X, Loader2, Eye, EyeOff,
   Clock, BarChart3, Settings, MessageSquare
@@ -26,6 +26,7 @@ const navigation = [
   { name: "Visão Geral", href: "/admin/dashboard", icon: Home },
   { name: 'Meus Dados', href: '/admin/meus-dados', icon: User },
   { name: 'Minhas Designações', href: '/admin/minhas-designacoes', icon: Calendar },
+  { name: 'Meus territórios', href: '/admin/meus-territorios', icon: MapPin },
   { name: 'Meu S-21', href: '/admin/meu-s21', icon: BarChart3 },
   { name: 'Minhas Configurações', href: '/admin/configuracoes/preferencias', icon: Settings },
   { name: "Publicadores", href: "/admin/gerenciar", icon: Users },
@@ -130,7 +131,7 @@ export function DashboardLayout({ children, compacto = false, contentClassName =
   };
 
   const pageKey = getPageKeyForPath(pathname);
-  const personalPaths = ['/admin/dashboard', '/admin/meus-dados', '/admin/minhas-designacoes', '/admin/meu-s21', '/admin/configuracoes/preferencias'];
+  const personalPaths = ['/admin/dashboard', '/admin/meus-dados', '/admin/minhas-designacoes', '/admin/meu-s21', '/admin/meus-territorios', '/admin/configuracoes/preferencias'];
   const canAccessPage = personalPaths.includes(pathname) || (pathname === '/admin/gestao-acessos' ? usuario.isSuperAdmin : Boolean(pageKey && isAllowed(permissions, pageKey, 'pages')));
 
   const filteredNavigation = isPermsLoading

@@ -5,7 +5,11 @@ import { readFieldService, mutateFieldService } from '@/app/lib/field-service-se
 import { readFieldOutingBlocks } from '@/app/lib/field-service-batch';
 import { registerAuditLog } from '@/app/lib/audit-log';
 import { getUserIdFromRequest } from '@/app/lib/server-access';
+import { personalAction } from '@/app/lib/personal-territories';
+import { fieldId } from '@/app/lib/field-service';
 import { prepareFieldMap, saveFieldMap } from '@/app/lib/field-map';
+import { deliverBellPushes } from '@/app/lib/bell-push';
+import { todayInBrazil } from '@/app/lib/alerts';
 import { deliverFieldPushes } from '@/app/lib/field-push';
 
 export const dynamic = 'force-dynamic';
@@ -53,13 +57,28 @@ export async function POST(request) {
     await client.query('BEGIN');
     transaction = true;
     let result;
-    try { result = await mutateFieldService(client, body); }
+    try {
+      if (body?.entity === 'designacoes' && ['result','blocks'].includes(body.action)) {
+        const id = fieldId(body.delivery);
+        const data = await personalAction(client, null, body, undefined, id);
+        if (body.action === 'blocks') {
+          await client.query('COMMIT');
+          transaction = false;
+          return NextResponse.json(data);
+        }
+        result = { ...data, id, ids: [id] };
+      } else result = await mutateFieldService(client, body);
+    }
     catch (error) { if (!error.code && !error.status) error.status = 400; throw error; }
     if (map) await saveFieldMap(client, result.id, map);
-    const { pushIds, cancelamento, ...response } = result;
-    await registerAuditLog(client, { userId: getUserIdFromRequest(request), action: `campo_${body.entity}_${body.action}`, entity: `campo_${body.entity}`, entityId: result.id, details: { ...body, ids: result.ids, ...(result.transferencia ? { transferencia: result.transferencia } : {}), ...(result.transferencias?.length ? { transferencias_registradas: result.transferencias } : {}), ...(result.entregas_anteriores_removidas ? { entregas_anteriores_removidas: result.entregas_anteriores_removidas } : {}), ...(cancelamento ? { cancelamento } : {}), ...(map ? { mapa: map.name } : {}) } });
+    const { pushIds, cancelamento, previousResult, previousDelivery, ...response } = result;
+    await registerAuditLog(client, { userId: getUserIdFromRequest(request), action: `campo_${body.entity}_${body.action}`, entity: `campo_${body.entity}`, entityId: result.id, details: { ...body, previousResult, previousDelivery, ids: result.ids, ...(result.transferencia ? { transferencia: result.transferencia } : {}), ...(result.transferencias?.length ? { transferencias_registradas: result.transferencias } : {}), ...(result.entregas_anteriores_removidas ? { entregas_anteriores_removidas: result.entregas_anteriores_removidas } : {}), ...(cancelamento ? { cancelamento } : {}), ...(map ? { mapa: map.name } : {}) } });
     await client.query('COMMIT');
     transaction = false;
+    if (result.reminderDelivery) after(async () => {
+      try { await deliverBellPushes(pool, { today: todayInBrazil(), fieldOnly: result.reminderDelivery }); }
+      catch (error) { console.error('Falha no lembrete de campo:', error.code || error.name); }
+    });
     if (pushIds?.length) after(async () => {
       try { await deliverFieldPushes(pool, pushIds); }
       catch (error) { console.error('Falha no envio de Web Push de campo:', error.code || error.name); }

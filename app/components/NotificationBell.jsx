@@ -20,7 +20,7 @@ const actionLink = 'inline-flex min-h-9 items-center rounded px-1 text-xs font-m
 
 function NotificationItem({ notice, permissions, disabled, onOpen, onRead, onRemove }) {
     const Icon = noticeIcons[notice.category] || Calendar;
-    const canOpen = notice.href && (noticeLinks[notice.category] || isAllowed(permissions, 'designacoes', 'pages'));
+    const canOpen = notice.href && (notice.href.startsWith('/admin/meus-territorios?') || noticeLinks[notice.category] || isAllowed(permissions, 'designacoes', 'pages'));
     const substituicao = acaoParaSubstituirRecusa(notice.origemRecusa);
     const canSuggest = substituicao && podeConsultar(permissions, substituicao);
     return <li className={`grid grid-cols-[2.25rem_minmax(0,1fr)] items-start gap-3 rounded-lg border p-3 sm:p-4 ${notice.read ? 'border-gray-200 bg-white' : notice.overdue ? 'border-rose-200 bg-red-50' : 'border-purple-100 bg-purple-50'}`}>
@@ -43,7 +43,7 @@ function NotificationItem({ notice, permissions, disabled, onOpen, onRead, onRem
                     {notice.links?.map(link => <a key={link.label} href={link.href} target="_blank" rel="noopener noreferrer" className={actionLink}>{link.label}</a>)}
                     {canOpen && (notice.category === 'mural'
                         ? <a className={actionLink} href={notice.href} onClick={onOpen}>Abrir anúncio</a>
-                        : <Link className={actionLink} href={notice.href} onClick={onOpen}>{noticeLinks[notice.category] || 'Ver programação'}</Link>)}
+                        : <Link className={actionLink} href={notice.href} onClick={onOpen}>{notice.href.startsWith('/admin/meus-territorios?') ? 'Informar resultado' : notice.category === 'campo' ? 'Ver pendências' : noticeLinks[notice.category] || 'Ver programação'}</Link>)}
                     {!notice.read && <Button type="button" variant="ghost" size="sm" className="min-h-9 px-2 text-gray-600 hover:bg-gray-100" disabled={disabled} onClick={onRead}>Marcar como lida</Button>}
                 </div>
                 <Button type="button" variant="ghost" size="sm" className="ml-auto min-h-9 px-2 text-red-600 hover:bg-red-50 hover:text-red-700" disabled={disabled} aria-label={`Excluir notificação: ${notice.title}`} onClick={onRemove}>

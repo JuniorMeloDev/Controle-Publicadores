@@ -1,3 +1,4 @@
+import { readFieldReminders } from './field-reminders';
 import { createHash } from 'node:crypto';
 import { getActiveAssignments } from './alert-service';
 import { assignmentVersion } from './assignment-response';
@@ -5,7 +6,7 @@ import { getBellNotifications } from './bell-notifications';
 import { getRefusalNotifications } from './assignment-refusals';
 import { deliverPushRows, fieldPushVapid } from './field-push';
 
-export async function deliverBellPushes(client, { today, settings, refusalVersion, vapid = fieldPushVapid() }) {
+export async function deliverBellPushes(client, { today, settings, refusalVersion, fieldOnly = false, vapid = fieldPushVapid() }) {
   if (!vapid) return null;
   await client.query('DELETE FROM web_push_inscricoes WHERE expira_em <= NOW()');
   const { rows: subscriptions } = await client.query(`SELECT aparelho_id, publicador_id, endpoint, chaves
@@ -15,7 +16,7 @@ export async function deliverBellPushes(client, { today, settings, refusalVersio
       WHERE n.versao = $2 AND n.destinatario_id = s.publicador_id)` : ''}
     ORDER BY publicador_id`, refusalVersion ? [vapid.publicKey, refusalVersion] : [vapid.publicKey]);
   if (!subscriptions.length) return { sent: 0, failed: 0, skipped: 0 };
-  const active = refusalVersion ? [] : await getActiveAssignments(client, { today });
+  const active = refusalVersion || fieldOnly ? [] : await getActiveAssignments(client, { today });
   const versions = refusalVersion ? [refusalVersion] : active.map(assignmentVersion);
   const assignments = new Map();
   for (const item of active) {
@@ -28,7 +29,8 @@ export async function deliverBellPushes(client, { today, settings, refusalVersio
   for (const device of subscriptions) {
     const id = device.publicador_id;
     if (!notices.has(id)) {
-      const items = refusalVersion ? await getRefusalNotifications(client, id, { versions })
+      const items = fieldOnly ? (await readFieldReminders(client, id, today)).filter(item => fieldOnly === true || item.id.startsWith('campo-resultado:entrega-' + fieldOnly + ':'))
+        : refusalVersion ? await getRefusalNotifications(client, id, { versions })
         : await getBellNotifications(client, id, today, {
           settings, versions, assignments: assignments.get(id) || [], includeField: false,
         });

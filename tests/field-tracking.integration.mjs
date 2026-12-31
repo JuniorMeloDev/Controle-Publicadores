@@ -1,0 +1,90 @@
+import assert from 'node:assert/strict';
+import nextEnv from '@next/env';
+import pg from 'pg';
+import { mutateFieldService } from '../app/lib/field-service-server.js';
+import { personalAction, personalTerritories } from '../app/lib/personal-territories.js';
+import { readFieldReminders } from '../app/lib/field-reminders.js';
+import { fieldToday, marker } from '../app/lib/field-status.js';
+
+nextEnv.loadEnvConfig(process.cwd());
+const client = new pg.Client({ connectionString: process.env.POSTGRES_URL });
+await client.connect();
+try {
+  await client.query('BEGIN');
+  await client.query('SELECT pg_advisory_xact_lock(73428191)');
+  const [owner, other] = (await client.query('SELECT id FROM publicadores ORDER BY id LIMIT 2')).rows.map(row => row.id);
+  const { rows: [t] } = await client.query('INSERT INTO campo_territorios (numero) SELECT max(numero)+1 FROM campo_territorios RETURNING id');
+  const date = '2001-01-01';
+  const save = body => mutateFieldService(client, { entity: 'saidas', ...body });
+  const { id } = await save({ action: 'save', record: { modalidade: 'territorio', data: date, horario: '04:28',
+    dirigente_publicador_id: owner, territorios: [t.id] } });
+  const own = async user => (await personalTerritories(client, user)).find(d => d.territorio_id === t.id);
+  const row = await own(owner);
+  assert.equal(row.saida_id, id);
+  assert.equal(await own(other), undefined);
+  const result = { delivery: row.id, action: 'result', expected: 'open', data: date, resultados: [{ territorio_id: t.id, resultado: 'nao_trabalhado' }] };
+  await assert.rejects(personalAction(client, other, result), { status: 403 });
+  assert.ok((await personalAction(client, owner, { delivery: row.id, action: 'blocks' }))[t.id]);
+  const command = { id, territorio_id: t.id };
+  const notices = async () => (await readFieldReminders(client, owner, fieldToday())).filter(n => n.href.endsWith('entrega=' + row.id));
+  assert.equal((await notices()).length,1);
+  await save({ ...command, action: 'remind' });
+  assert.match((await notices())[0].id, /manual/);
+  await assert.rejects(save({ ...command, action: 'remind' }), /hoje/);
+  await assert.rejects(personalAction(client, owner, result), /por que/);
+  result.resultados[0].observacoes = 'Chuva';
+  const response = await personalAction(client, owner, result);
+  assert.equal(await own(owner), undefined);
+  assert.equal((await notices()).length, 0);
+  await save({ ...command, action: 'reopen', resultado_id: response.ids[0], motivo: 'Correção de teste' });
+  const reopened = await own(owner);
+  assert.ok(reopened && reopened.id !== row.id);
+  result.delivery = reopened.id;
+  result.resultados[0] = { territorio_id: t.id, resultado: 'parcial', observacoes: 'Rua 1' };
+  await personalAction(client, owner, result);
+  await assert.rejects(personalAction(client, owner, result), { status: 409 });
+  result.expected = 'parcial';
+  result.resultados[0].observacoes = 'Rua 2';
+  await personalAction(client, owner, result);
+  assert.equal((await own(owner)).observacoes, 'Rua 2');
+  result.resultados[0] = { territorio_id: t.id, resultado: 'concluido' };
+  await personalAction(client, owner, result);
+  assert.equal(await own(owner), undefined);
+  const saved = (await client.query('SELECT data_conclusao::text FROM campo_designacoes WHERE observacoes=$1', [marker(id)])).rows;
+  assert.equal(saved[0].data_conclusao, date);
+  const legacy = (await client.query(`INSERT INTO campo_saidas (data,horario,modalidade,territorios,dirigente_publicador_id)
+    VALUES ('2001-01-02','04:29','territorio',$1,$2) RETURNING id`, [[t.id],owner])).rows[0];
+  await save({ id: legacy.id, territorio_id: t.id, action: 'link' });
+  const linked = await own(owner);
+  assert.equal(linked.saida_id, legacy.id);
+  assert.ok(!(await readFieldReminders(client, owner, fieldToday())).some(n => n.href.endsWith('entrega=' + linked.id)));
+  await assert.rejects(save({ id: legacy.id, territorio_id: t.id, action: 'link' }), { status: 409 });
+  // A transferred delivery can survive deletion of its original outing.
+  const transfer = await save({ entity: 'designacoes', action: 'transfer', id: linked.id, publicador_id: other, data_transferencia: '2001-01-03' });
+  const standalone = await own(other);
+  assert.equal(standalone.id, transfer.id);
+  assert.equal(standalone.saida_id, null);
+  const manual = { action: 'remind', designacao_id: transfer.id, territorio_id: t.id };
+  await save(manual);
+  await assert.rejects(save(manual), { status: 409 });
+  const alert = async () => (await readFieldReminders(client, other, fieldToday())).some(n => n.href.endsWith('entrega=' + transfer.id));
+  assert.equal(await alert(), true);
+  const report = { delivery: transfer.id, expected: 'open', data: '2001-01-03', action: 'result',
+    resultados: [{ territorio_id: t.id, resultado: 'parcial', observacoes: 'Falta uma rua.' }] };
+  await client.query('SAVEPOINT partial_delivery');
+  await personalAction(client, null, report, fieldToday(), transfer.id);
+  assert.equal((await own(other)).status, 'parcial');
+  assert.equal(await alert(), false);
+  await personalAction(client, other, { ...report, expected: 'parcial', resultados: [{ territorio_id: t.id, resultado: 'concluido' }] });
+  assert.equal(await own(other), undefined);
+  await client.query('ROLLBACK TO SAVEPOINT partial_delivery');
+  report.resultados[0] = { territorio_id: t.id, resultado: 'nao_trabalhado', observacoes: 'Chuva' };
+  await personalAction(client, other, report);
+  assert.equal(await own(other), undefined);
+  const returned = (await client.query('SELECT data_devolucao::text, data_conclusao, designacao_anterior_id FROM campo_designacoes WHERE id=$1', [transfer.id])).rows[0];
+  assert.deepEqual(returned, { data_devolucao: report.data, data_conclusao: null, designacao_anterior_id: linked.id });
+  console.log('Entrega, acesso pessoal, lembretes, justificativa, correção, parcial e conclusão verificados.');
+} finally {
+  await client.query('ROLLBACK');
+  await client.end();
+}

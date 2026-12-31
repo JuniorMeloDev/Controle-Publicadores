@@ -1,7 +1,7 @@
 import { getPageKeyForPath, isAllowed } from './access-control.js';
 
-const personalPages = new Set(['/admin/dashboard', '/admin/meus-dados', '/admin/minhas-designacoes', '/admin/meu-s21', '/admin/configuracoes/preferencias']);
-const personalApis = new Set(['/api/admin/notificacoes', '/api/admin/notificacoes/web-push', '/api/admin/alertas/preferencias']);
+const personalPages = new Set(['/admin/dashboard', '/admin/meus-dados', '/admin/minhas-designacoes', '/admin/meu-s21', '/admin/meus-territorios', '/admin/configuracoes/preferencias']);
+const personalApis = new Set(['/api/admin/meus-territorios', '/api/admin/notificacoes', '/api/admin/notificacoes/web-push', '/api/admin/alertas/preferencias']);
 const readGroups = {
   dashboard: ['dashboard/stats', 'get-status-relatorios'],
   publicadores: ['get-publicadores', 'get-publicador', 'get-historico', 'atualizacoes-cadastrais'],

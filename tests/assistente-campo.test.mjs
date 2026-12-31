@@ -450,6 +450,7 @@ test('a prévia repete um território no mês usando a última conclusão como r
 test('a gravação aceita a repetição no mesmo mês a partir de dez dias da conclusão e da reserva', async () => {
   let inserts = 0;
   const db = { query: async sql => {
+    if (sql.includes('FROM publicadores') && sql.includes('FOR SHARE')) return { rows: [{ id: 1 }] };
     if (sql.startsWith('SELECT id, periodo')) return { rows: [{ id: 20, periodo: 'ambos' }] };
     if (sql.includes('FROM campo_territorios') && sql.includes('FOR SHARE')) return { rows: [{ id: 20, ativo: true }] };
     if (sql.includes('MAX(data_conclusao)')) return { rows: [{ territorio_id: 20, data: '2027-01-06' }] };
@@ -458,10 +459,11 @@ test('a gravação aceita a repetição no mesmo mês a partir de dez dias da co
     return { rows: [] };
   } };
   const gravar = data => mutateFieldService(db, { entity: 'saidas', action: 'batch', intervalo: 10,
-    records: [{ data, horario: '09:00', modalidade: 'territorio', territorios: [20] }] });
+    records: [{ data, horario: '09:00', dirigente_publicador_id: 1, modalidade: 'territorio', territorios: [20] }] });
   await assert.rejects(gravar('2027-01-15'), error => error.status === 409);
   assert.equal(inserts, 0);
   assert.deepEqual((await gravar('2027-01-16')).ids, [1]);
+  assert.equal(inserts, 2);
 });
 
 test('consultar a agenda exige acesso a Designações e confirmar exige permissão para editar campo', async () => {

@@ -146,7 +146,7 @@ async function lerIndicadores(db, pedido, hoje, grupo) {
     ), abertas AS (
       SELECT territorio_id, min(data_designacao)::text AS entrega FROM campo_designacoes
       WHERE data_designacao <= $3::date AND (data_conclusao IS NULL OR data_conclusao > $3::date)
-        AND (data_transferencia IS NULL OR data_transferencia > $3::date) GROUP BY territorio_id
+        AND (data_devolucao IS NULL OR data_devolucao > $3::date) AND (data_transferencia IS NULL OR data_transferencia > $3::date) GROUP BY territorio_id
     )
     SELECT t.numero, t.id, t.ativo, h.ultima, coalesce(h.total,0) AS total, coalesce(h.ciclos,0) AS ciclos,
       coalesce(h.dias,0) AS dias, coalesce(r.parciais,0) AS parciais, coalesce(r.sem_trabalho,0) AS sem_trabalho,
@@ -251,7 +251,7 @@ async function progresso(db, id, hoje) {
   const { rows: [mapa] } = await db.query(`SELECT t.limites, t.mapa_layout, d.quadras_concluidas
     FROM campo_territorios t JOIN campo_designacoes d ON d.territorio_id = t.id
     WHERE t.id = $1 AND d.data_designacao <= $2::date AND (d.data_conclusao IS NULL OR d.data_conclusao > $2::date)
-      AND (d.data_transferencia IS NULL OR d.data_transferencia > $2::date)
+      AND (d.data_devolucao IS NULL OR d.data_devolucao > $2::date) AND (d.data_transferencia IS NULL OR d.data_transferencia > $2::date)
     ORDER BY d.data_designacao DESC, d.id DESC LIMIT 1`, [id, hoje]);
   if (!mapa?.quadras_concluidas?.length) return 'Sem marcação de quadras nesta entrega.';
   const quadras = territoryBlocks(withTerritoryDrawing(mapa).mapa_layout);

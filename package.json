@@ -11,7 +11,7 @@
     "migrate:calendar": "node scripts/migrate-meeting-calendar.mjs",
     "migrate:assistente": "node scripts/migrate-assistente.mjs",
     "migrate:field-service": "node scripts/migrate-field-service.mjs",
-    "verify:field-service": "node tests/field-service.integration.mjs",
+    "verify:field-service": "node tests/field-service.integration.mjs && node tests/field-tracking.integration.mjs",
     "verify:calendar": "node tests/meeting-calendar.integration.mjs",
     "verify:territories": "node tests/territory-boundaries.integration.mjs",
     "prepare:schematics": "node scripts/prepare-territory-schematics.mjs",

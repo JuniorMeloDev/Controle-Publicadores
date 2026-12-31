@@ -33,7 +33,7 @@ export function WeekendGroupTerritories({ form, groups, territories, onChange, o
         </li>)}</ul> : <p className="text-sm text-gray-500">Territórios a definir</p>}
         <div className="flex items-center gap-2">
           <select aria-label={`Selecionar território para ${label}`} value={pending} disabled={!available.length} className="min-h-11 w-full min-w-0 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900" onChange={event => setPendingSelections(current => ({ ...current, [groupId]: Number(event.target.value) || '' }))}>
-            <option value="">Selecione um território...</option>{available.map(t => <option key={t.id} value={t.id}>Território {t.numero}{t.mapa_grupo_id == null ? ' · Sem grupo no mapa' : ''}</option>)}
+            <option value="">Selecione um território...</option>{available.map(t => <option key={t.id} value={t.id}>Território {t.numero}{t.mapa_grupo_id == null ? ' · Sem grupo no mapa' : ''} · {t.situacao}</option>)}
           </select>
           <button type="button" aria-label={`Adicionar território para ${label}`} title="Adicionar território" disabled={!pending} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md bg-purple-600 text-white hover:bg-purple-700 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500 disabled:cursor-not-allowed disabled:opacity-50" onClick={() => {
             if (!pending) return;

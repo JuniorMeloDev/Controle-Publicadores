@@ -8,17 +8,17 @@ const fail = (message, status) => Object.assign(new Error(message), { status });
 const deliveryMarker = id => `Entrega registrada pela saída ${id}.`;
 
 export async function readTerritoryProgress(client, territory, user, today = todayInBrazil()) {
-  const assignment = (await client.query(`SELECT id, observacoes, quadras_concluidas,
-    data_designacao::text, data_conclusao::text, data_transferencia::text
+  const assignment = (await client.query(`SELECT id, publicador_id, observacoes, quadras_concluidas,
+    data_designacao::text, data_conclusao::text, data_transferencia::text, data_devolucao::text
     FROM campo_designacoes WHERE territorio_id = $1
-    ORDER BY (data_conclusao IS NULL AND data_transferencia IS NULL) DESC, data_designacao DESC, id DESC LIMIT 1`, [territory.id])).rows[0];
-  const open = assignment && !assignment.data_conclusao && !assignment.data_transferencia ? assignment : null;
+    ORDER BY (data_conclusao IS NULL AND data_transferencia IS NULL AND data_devolucao IS NULL) DESC, data_designacao DESC, id DESC LIMIT 1`, [territory.id])).rows[0];
+  const open = assignment && !assignment.data_conclusao && !assignment.data_transferencia && !assignment.data_devolucao ? assignment : null;
   const outings = (await client.query(`SELECT s.*, s.data::text, r.designacao_id, r.resultado
     FROM campo_saidas s LEFT JOIN campo_saida_resultados r ON r.saida_id = s.id AND r.territorio_id = $1
     WHERE s.data = $2 AND s.modalidade = 'territorio' AND $1 = ANY(s.territorios)
       AND s.dirigente_publicador_id IS NOT NULL
     ORDER BY s.id`, [territory.id, today])).rows;
-  const available = outings.filter(row => row.resultado !== 'concluido'
+  const available = outings.filter(row => !['concluido', 'nao_trabalhado'].includes(row.resultado)
     && (!row.designacao_id || row.designacao_id === open?.id));
   const led = available.filter(row => row.dirigente_publicador_id === user?.id);
   const outing = available.find(row => open && (row.designacao_id === open.id || open.observacoes === deliveryMarker(row.id)))
@@ -28,7 +28,7 @@ export async function readTerritoryProgress(client, territory, user, today = tod
   const newDelivery = !open && outing && assignment?.data_conclusao !== today
     && assignment?.observacoes !== deliveryMarker(outing.id);
   const current = open && open.data_designacao <= today ? open : null;
-  const canEdit = Boolean(user && (privileged || outing?.dirigente_publicador_id === user.id) && (current || newDelivery));
+  const canEdit = Boolean(user && (privileged || current?.publicador_id === user.id || (outing?.dirigente_publicador_id === user.id && (!current || current.observacoes === deliveryMarker(outing.id) || current.id === outing.designacao_id))) && (current || newDelivery));
   const blocks = territoryBlocks(territory.mapa_layout);
   const completedOn = newDelivery ? null : assignment?.data_conclusao || null;
   const blockIds = blocks.map(block => block.id);

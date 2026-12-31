@@ -16,7 +16,7 @@ export async function readFieldOutingBlocks(client, outingId) {
   catch { throw fail('Saída inválida.'); }
   const { rows } = await client.query(`SELECT t.id, t.limites, t.mapa_layout, d.quadras_concluidas
     FROM campo_saidas s JOIN campo_territorios t ON t.id = ANY(s.territorios)
-    LEFT JOIN campo_designacoes d ON d.territorio_id = t.id AND d.data_conclusao IS NULL AND d.data_transferencia IS NULL
+    LEFT JOIN campo_designacoes d ON d.territorio_id = t.id AND d.data_conclusao IS NULL AND d.data_transferencia IS NULL AND d.data_devolucao IS NULL
     WHERE s.id = $1 AND s.modalidade = 'territorio'`, [id]);
   return Object.fromEntries(rows.map(territory => {
     const layout = withTerritoryDrawing(territory).mapa_layout;
@@ -26,7 +26,7 @@ export async function readFieldOutingBlocks(client, outingId) {
   }));
 }
 
-async function savePartialBlocks(client, territoryId, deliveryId, input, notes) {
+export async function savePartialBlocks(client, territoryId, deliveryId, input, notes) {
   const { rows: [territory] } = await client.query('SELECT id, limites, mapa_layout FROM campo_territorios WHERE id = $1 FOR SHARE', [territoryId]);
   const blocks = territoryBlocks(withTerritoryDrawing(territory)?.mapa_layout);
   const ids = new Set(blocks.map(block => block.id));
@@ -53,6 +53,7 @@ export async function mutateFieldBatch(client, body, mutate) {
   if (body.entity === 'saidas' && body.action === 'batch') {
     const rows = list(body.records, 200).map(row => {
       const validated = validateFieldRecord('saidas', row);
+      if (validated.territorios.length && !validated.dirigente_publicador_id) throw fail('Escolha um dirigente para cada saída com territórios.');
       if (validated.id || validated.semanas !== 1) throw fail('A programação em lote deve conter apenas novas saídas individuais.');
       return validated;
     });
@@ -68,7 +69,7 @@ export async function mutateFieldBatch(client, body, mutate) {
     const selected = [...new Set(rows.flatMap(row => row.territorios))];
     const interval = Number(body.intervalo ?? 14);
     if (!Number.isInteger(interval) || interval < 1 || interval > 365) throw fail('Intervalo de programação inválido.');
-    const pending = await client.query('SELECT id FROM campo_designacoes WHERE territorio_id = ANY($1::int[]) AND data_conclusao IS NULL AND data_transferencia IS NULL', [selected]);
+    const pending = await client.query('SELECT id FROM campo_designacoes WHERE territorio_id = ANY($1::int[]) AND data_conclusao IS NULL AND data_transferencia IS NULL AND data_devolucao IS NULL', [selected]);
     if (pending.rows.length) throw fail('Um território ficou pendente após a prévia. Gere a programação novamente.', 409);
     const territories = (await client.query('SELECT id, periodo, mapa_grupo_id FROM campo_territorios WHERE id = ANY($1::int[]) AND ativo', [selected])).rows;
     const history = (await client.query('SELECT territorio_id, MAX(data_conclusao)::text AS data FROM campo_designacoes WHERE territorio_id = ANY($1::int[]) GROUP BY territorio_id', [selected])).rows;
@@ -88,7 +89,11 @@ export async function mutateFieldBatch(client, body, mutate) {
       planned.push(row);
     }
     const ids = [];
-    for (const record of rows) ids.push((await mutate(client, { entity: 'saidas', action: 'save', record })).id);
+    const reserved = new Set();
+    for (const record of rows.sort((a, b) => a.data.localeCompare(b.data))) {
+      ids.push((await mutate(client, { entity: 'saidas', action: 'save', record }, { reserved })).id);
+      if (record.dirigente_publicador_id) record.territorios.forEach(id => reserved.add(id));
+    }
     return { id: ids[0], ids };
   }
   if (body.entity === 'designacoes' && body.action === 'import') {
@@ -102,7 +107,7 @@ export async function mutateFieldBatch(client, body, mutate) {
       const duplicate = await client.query(`SELECT id FROM campo_designacoes WHERE territorio_id = $1 AND data_designacao = $2 AND data_conclusao = $3`, [row.territorio_id, row.data_designacao, row.data_conclusao]);
       if (duplicate.rows.length) { skipped++; continue; }
       const overlap = await client.query(`SELECT id FROM campo_designacoes WHERE territorio_id = $1
-        AND (COALESCE(data_conclusao, data_transferencia) IS NULL OR COALESCE(data_conclusao, data_transferencia) > $2::date) AND data_designacao < $3::date`, [row.territorio_id, row.data_designacao, row.data_conclusao]);
+        AND (COALESCE(data_conclusao, data_transferencia, data_devolucao) IS NULL OR COALESCE(data_conclusao, data_transferencia, data_devolucao) > $2::date) AND data_designacao < $3::date`, [row.territorio_id, row.data_designacao, row.data_conclusao]);
       if (overlap.rows.length) throw fail('O histórico importado se sobrepõe a uma designação existente. Confira as datas.', 409);
       ids.push((await client.query(`INSERT INTO campo_designacoes
         (territorio_id, publicador_id, responsavel_nome, data_designacao, data_conclusao, observacoes, origem_importacao)
@@ -122,7 +127,9 @@ export async function mutateFieldBatch(client, body, mutate) {
     const territoryId = fieldId(input.territorio_id);
     if (!outing.territorios.includes(territoryId) || seen.has(territoryId) || !Object.hasOwn(FIELD_RESULTS, input.resultado)) throw fail('Confira os territórios e seus resultados.');
     seen.add(territoryId);
+    if (outing.acompanhamento?.[territoryId]?.queued) throw fail('A entrega anterior ainda está aberta. Confira as pendências.', 409);
     let notes = typeof input.observacoes === 'string' ? input.observacoes.trim() : '';
+    if (input.resultado === 'nao_trabalhado' && !notes) throw fail('Informe por que o território não foi trabalhado.');
     const partial = input.resultado === 'parcial';
     const hasBlocks = partial && input.quadras_concluidas !== undefined;
     if (notes.length > 2000 || (partial && !notes && !hasBlocks)) throw fail('No resultado parcial, marque as quadras concluídas ou informe o que falta trabalhar (até 2000 caracteres).');
@@ -147,6 +154,16 @@ export async function mutateFieldBatch(client, body, mutate) {
       if (input.resultado === 'concluido' && !delivery.data_conclusao) await mutate(client, { entity: 'designacoes', action: 'complete', id: delivery.id, data_conclusao: date });
       if (hasBlocks) notes = await savePartialBlocks(client, territoryId, delivery.id, input, notes);
     } else if (delivery?.data_conclusao) throw fail('Este território já foi concluído. Confira o resultado.', 409);
+    if (input.resultado === 'nao_trabalhado' && delivery) {
+      // Keep inherited work open. Only an unused delivery can be released.
+      if (delivery.quadras_concluidas?.length && !delivery.designacao_anterior_id) throw fail('Já há quadras trabalhadas. Informe um resultado parcial.', 409);
+      if (!delivery.designacao_anterior_id) {
+        await client.query(`UPDATE campo_saidas SET acompanhamento = acompanhamento || jsonb_build_object($2::text,
+          jsonb_build_object('owner',$3::int,'automatic',false)) WHERE id=$1`, [id, String(territoryId), delivery.publicador_id]);
+        await client.query('DELETE FROM campo_designacoes WHERE id = $1', [delivery.id]);
+        delivery = null;
+      }
+    }
     ids.push((await client.query(`INSERT INTO campo_saida_resultados (saida_id, territorio_id, designacao_id, resultado, data, observacoes)
       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id`, [id, territoryId, delivery?.id || null, input.resultado, date, notes])).rows[0].id);
   }

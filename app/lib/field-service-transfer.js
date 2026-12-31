@@ -9,13 +9,13 @@ export async function transferFieldAssignment(client, input, mutate) {
   const previous = (await client.query(`SELECT *, data_designacao::text AS data_designacao
     FROM campo_designacoes WHERE id = $1 FOR UPDATE`, [id])).rows[0];
   if (!previous) throw fail('Entrega não encontrada.', 404);
-  if (previous.data_conclusao || previous.data_transferencia) throw fail('Esta entrega já foi concluída ou transferida. Atualize a lista.');
+  if (previous.data_conclusao || previous.data_transferencia || previous.data_devolucao) throw fail('Esta entrega já foi concluída ou transferida. Atualize a lista.');
   if (input.territorio_id && fieldId(input.territorio_id) !== previous.territorio_id) throw fail('A pendência pertence a outro território.');
   if (date < previous.data_designacao) throw fail('A transferência não pode ser anterior à entrega.', 400);
   const latest = (await client.query(`SELECT data::text AS data, resultado, observacoes FROM campo_saida_resultados
     WHERE designacao_id = $1 ORDER BY data DESC, id DESC LIMIT 1`, [id])).rows[0];
   if (latest && date < latest.data) throw fail('A transferência não pode ser anterior ao último resultado registrado.', 400);
-  const notes = latest?.observacoes || previous.orientacoes_continuacao
+  const notes = (latest?.resultado !== 'nao_trabalhado' && latest?.observacoes) || previous.orientacoes_continuacao
     || (!/^Entrega registrada pela saída \d+\.$/.test(previous.observacoes || '') ? previous.observacoes : '') || '';
   await client.query('UPDATE campo_designacoes SET data_transferencia = $2 WHERE id = $1', [id, date]);
   const next = await mutate(client, { entity: 'designacoes', action: 'save', record: {

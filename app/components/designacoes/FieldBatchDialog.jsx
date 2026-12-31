@@ -7,8 +7,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, Di
 export const fieldControl = 'w-full min-w-0 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900';
 export function BatchField({ label, children }) { return <label className="grid gap-1 text-sm text-gray-700">{label}{children}</label>; }
 
-export async function saveFieldBatch(body) {
-  const response = await fetch('/api/admin/servico-campo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+export async function saveFieldBatch(body, endpoint = '/api/admin/servico-campo') {
+  const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.message || 'Não foi possível salvar.');
   return result;

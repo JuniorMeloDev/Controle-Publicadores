@@ -21,6 +21,7 @@ export function FieldScheduleGenerator({ data, onClose, onSaved }) {
   return <FieldBatchDialog title="Gerar programação com territórios sugeridos" description="Crie várias saídas no período escolhido. O sistema sugere os números dos territórios, priorizando os que estão há mais tempo sem trabalhar. Depois, confira as sugestões e escolha o dirigente de cada saída antes de salvar."
     onClose={onClose} disabled={!preview?.rows.length} saveLabel="Salvar saídas na agenda" onSave={async () => {
       if (preview.rows.some(row => !row.territorios.length)) throw new Error('Remova as saídas sem territórios ou ajuste as regras e gere novamente.');
+      if (preview.rows.some(row => !row.dirigente_publicador_id)) throw new Error('Escolha o dirigente de cada saída para entregar os territórios.');
       const result = await saveFieldBatch({ entity: 'saidas', action: 'batch', records: preview.rows, periodos: periods, intervalo: config.intervalo });
       await onSaved(`${result.ids.length} saída(s) criada(s).`); onClose();
     }}>

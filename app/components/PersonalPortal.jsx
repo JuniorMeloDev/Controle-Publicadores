@@ -98,7 +98,7 @@ export default function PersonalPortal({ section = 'overview' }) {
         <Link href="/admin/minhas-designacoes" className={`${cardClass} block transition-colors hover:border-purple-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500`}><p className="text-sm text-gray-500">Próximas designações</p><p className="mt-2 text-3xl font-bold text-purple-700">{upcoming.length}</p><p className="mt-3 text-sm text-purple-700">Ver minhas designações</p></Link>
         <div className={cardClass}><p className="text-sm text-gray-500">Relatório de {previousMonth}</p><p className="mt-2 font-semibold text-gray-900">{submitted ? 'Enviado' : 'Aguardando envio'}</p><Link href="/relatorio-mensal" className="mt-3 inline-block text-sm text-purple-700">Enviar relatório</Link></div>
       </div>
-      <div className="flex flex-wrap gap-4 text-sm text-purple-700"><Link href="/admin/minhas-designacoes">Minhas designações</Link><Link href="/admin/meu-s21">Meu S-21</Link></div>
+      <div className="flex flex-wrap gap-4 text-sm text-purple-700"><Link href="/admin/minhas-designacoes">Minhas designações</Link><Link href="/admin/meus-territorios">Meus territórios</Link><Link href="/admin/meu-s21">Meu S-21</Link></div>
     </>}
     {section === 'assignments' && <section className={cardClass}>
       <div className="mb-4 flex flex-wrap items-end justify-between gap-4">

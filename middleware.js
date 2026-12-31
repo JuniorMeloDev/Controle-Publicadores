@@ -17,7 +17,7 @@ function redirectForSession(url) {
 export async function middleware(request) {
   const { pathname } = request.nextUrl;
   const protectedExtra = ['/api/recuperar-designacoes', '/api/enviar-relatorio-mensal/manual'].includes(pathname);
-  const personalPage = ['/admin/dashboard', '/admin/meus-dados', '/admin/minhas-designacoes', '/admin/meu-s21', '/admin/configuracoes/preferencias'].includes(pathname);
+  const personalPage = ['/admin/dashboard', '/admin/meus-dados', '/admin/minhas-designacoes', '/admin/meu-s21', '/admin/meus-territorios', '/admin/configuracoes/preferencias'].includes(pathname);
   const tokenCookie = request.cookies.get('auth_token');
 
   let hasVerifiedToken = false;

@@ -43,7 +43,7 @@ export function generateFieldSchedule(snapshot, config) {
   const interval = Number(config.intervalo ?? 14);
   if (!Number.isInteger(interval) || interval < 1 || interval > 365) throw new Error('O intervalo deve ser de 1 a 365 dias.');
   const periods = config.periodos || {};
-  const blocked = new Set(snapshot.designacoes.filter(d => !d.data_conclusao && !d.data_transferencia).map(d => d.territorio_id));
+  const blocked = new Set(snapshot.designacoes.filter(d => !d.data_conclusao && !d.data_transferencia && !d.data_devolucao).map(d => d.territorio_id));
   const territories = snapshot.territorios.filter(t => t.ativo && !blocked.has(t.id)
     && (config.numeroSolicitado == null || t.numero === config.numeroSolicitado));
   const planned = [...snapshot.saidas];

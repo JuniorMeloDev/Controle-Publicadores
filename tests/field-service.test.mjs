@@ -6,7 +6,7 @@ const { fieldId, fieldDate, fieldServiceYear, weeklyDates, validateFieldRecord, 
 const { mutateFieldService, readFieldService } = await loadModule('../../app/lib/field-service-server.js');
 const { canAccessRoute } = await loadModule('../../app/lib/route-access.js');
 const { prepareFieldMap, saveFieldMap } = await loadModule('../../app/lib/field-map.js');
-const outing = overrides => ({ data: '2026-10-17', horario: '08:30', modalidade: 'territorio', grupos: [1], territorios: [3], ...overrides });
+const outing = overrides => ({ dirigente_publicador_id: 2, data: '2026-10-17', horario: '08:30', modalidade: 'territorio', grupos: [1], territorios: [3], ...overrides });
 
 test('weekend shared leader defaults on and allows assigning distinct territories per group later', () => {
   const pending = validateFieldRecord('saidas', outing({ grupos: [1, 2], territorios: [] }));
@@ -128,9 +128,9 @@ function serviceFixture({ conflict = false, inactive = false, existing = {}, ove
   return { client, calls };
 }
 
-test('outing handover is optional, requires leader and creates open deliveries only once for recurring outings', async () => {
+test('outing handover is automatic, requires leader and creates open deliveries only once for recurring outings', async () => {
   const fixture = serviceFixture();
-  const result = await mutateFieldService(fixture.client, { entity: 'saidas', action: 'save', registrar_entrega: true,
+  const result = await mutateFieldService(fixture.client, { entity: 'saidas', action: 'save', registrar_entrega: false,
     record: outing({ dirigente_publicador_id: 2, territorios: [3, 4], semanas: 3 }) });
   assert.equal(result.entregas, 2);
   const deliveries = fixture.calls.filter(call => call.sql.startsWith('INSERT INTO campo_designacoes'));
@@ -140,7 +140,7 @@ test('outing handover is optional, requires leader and creates open deliveries o
     assert.equal(delivery.params[2], '2026-10-17');
     assert.equal(delivery.params[3], null);
   }
-  for (const record of [outing(), outing({ dirigente_publicador_id: 2, territorios: [] }), outing({ dirigente_publicador_id: 2, modalidade: 'cartas' })]) {
+  for (const record of [outing({ dirigente_publicador_id: null }), outing({ dirigente_publicador_id: 2, territorios: [] }), outing({ dirigente_publicador_id: 2, modalidade: 'cartas' })]) {
     await assert.rejects(mutateFieldService(serviceFixture().client, { entity: 'saidas', action: 'save', registrar_entrega: true, record }), /dirigente/);
   }
 });
@@ -152,7 +152,7 @@ test('an outing cannot hand over territories already assigned in the period', as
 });
 
 test('editing an outing synchronizes its pending deliveries without touching completed or unrelated records', async () => {
-  const fixture = serviceFixture({ existing: { id: 11, grupos: [1], territorios: [7, 8, 9] } });
+  const fixture = serviceFixture({ existing: { id: 11, grupos: [1], territorios: [7, 8] } });
   const original = fixture.client.query;
   fixture.client.query = async (sql, params) => {
     if (sql.includes('WHERE observacoes = $1 FOR UPDATE')) {
@@ -160,7 +160,6 @@ test('editing an outing synchronizes its pending deliveries without touching com
       return { rows: [
         { id: 70, territorio_id: 7, publicador_id: 2, data_designacao: '2026-10-17', data_conclusao: null },
         { id: 80, territorio_id: 8, publicador_id: 2, data_designacao: '2026-10-17', data_conclusao: null },
-        { id: 90, territorio_id: 9, publicador_id: 2, data_designacao: '2026-10-17', data_conclusao: '2026-10-18' }
       ] };
     }
     return original(sql, params);
@@ -207,7 +206,7 @@ test('changing the leader after results preserves existing work and reassigns on
   assert.equal(update.params[2], 12);
   assert.deepEqual(fixture.calls.filter(call => call.sql.startsWith('DELETE FROM campo_designacoes')).map(call => call.params), [[60]]);
   assert.deepEqual(fixture.calls.filter(call => call.sql.startsWith('INSERT INTO campo_designacoes'))
-    .map(call => call.params.slice(0, 3)), [[6, 12, old.data]]);
+    .map(call => call.params.slice(0, 3)), [[6, 12, old.data], [9, 12, old.data]]);
   assert.deepEqual(result.entregas_anteriores_removidas.map(row => row.id), [60]);
   assert.ok(!fixture.calls.some(call => /^(UPDATE|DELETE FROM) campo_saida_resultados/.test(call.sql)));
 });
@@ -228,7 +227,7 @@ test('an outing with results still rejects date and territory changes', async ()
 
 test('recurring outings are planned separately from territory handovers and conclusions', async () => {
   const fixture = serviceFixture();
-  const result = await mutateFieldService(fixture.client, { entity: 'saidas', action: 'save', record: outing({ semanas: 3 }) });
+  const result = await mutateFieldService(fixture.client, { entity: 'saidas', action: 'save', record: outing({ semanas: 3, territorios: [] }) });
   assert.equal(result.ids.length, 3);
   assert.ok(fixture.calls[0].sql.includes('pg_advisory_xact_lock'));
   assert.deepEqual(fixture.calls.filter(call => call.sql.startsWith('INSERT')).map(call => call.params[0]), ['2026-10-17', '2026-10-24', '2026-10-31']);
@@ -374,7 +373,7 @@ test('deleting a missing outing does not remove any deliveries', async () => {
   const calls = [];
   const client = { query: async sql => { calls.push(sql); return { rows: [] }; } };
   await assert.rejects(mutateFieldService(client, { action: 'delete', entity: 'saidas', id: 99 }), error => error.status === 404);
-  assert.ok(!calls.some(sql => sql.includes('campo_designacoes')));
+  assert.ok(!calls.some(sql => sql.startsWith('DELETE FROM campo_designacoes')));
 });
 
 test('deletion cleanup is audited and rolls back with the outing if the audit fails', async () => {

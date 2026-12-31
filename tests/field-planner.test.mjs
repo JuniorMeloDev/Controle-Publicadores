@@ -37,7 +37,7 @@ test('batch saving rechecks territory ownership when the map changes after previ
     return { rows: [] };
   } };
   await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'batch', records: [{
-    data: '2026-11-07', horario: '08:30', modalidade: 'territorio', grupos: [10], territorios: [1],
+    data: '2026-11-07', horario: '08:30', modalidade: 'territorio', dirigente_publicador_id: 1, grupos: [10], territorios: [1],
   }] }), error => error.status === 409 && /grupo responsável/i.test(error.message));
   assert.equal(inserts, 0);
 });
@@ -56,9 +56,11 @@ test('weekend group suggestions and batch saves accept unmapped territories', as
     if (sql.startsWith('INSERT')) return { rows: [{ id: ++inserted }] };
     return { rows: [] };
   } };
+  await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'batch', records: result.rows }), /dirigente/);
+  result.rows[0].dirigente_publicador_id = 1;
   const saved = await mutateFieldService(client, { entity: 'saidas', action: 'batch', records: result.rows });
   assert.equal(saved.ids.length, 1);
-  assert.equal(inserted, 1);
+  assert.equal(inserted, 2);
   const assigned = generateFieldSchedule({ ...state, territorios: [{ ...state.territorios[0], mapa_grupo_id: 20 }] },
     config({ inicio: '2026-11-07', fim: '2026-11-07', regras: [{ dia: 6, horario: '08:30', quantidade: 1, grupos: [10] }] }));
   assert.deepEqual(assigned.rows[0].territorios, []);

@@ -19,7 +19,7 @@ export async function cancelFieldAssignment(client, input) {
   const [current] = chain;
   if (current.data_transferencia) throw fail('Esta entrega foi transferida. Cancele pela designação que está pendente no Histórico.');
   if (chain.at(-1).designacao_anterior_id != null) throw fail('Não foi possível conferir todas as entregas desta transferência.');
-  if (chain.some(row => row.data_conclusao || row.quadras_concluidas?.length || row.origem_importacao)) {
+  if (chain.some(row => row.data_devolucao || row.data_conclusao || row.quadras_concluidas?.length || row.origem_importacao)) {
     throw fail('A designação tem conclusão, quadras trabalhadas ou histórico importado. O cancelamento é para territórios que não foram trabalhados.');
   }
   const ids = chain.map(row => row.id);

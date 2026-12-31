@@ -34,16 +34,16 @@ try {
   const record = { data: '2199-10-17', horario: '08:30', dirigente_publicador_id: publisher.id, local_id: location.id, grupos: [], territorios: [territory.id], modalidade: 'territorio', semanas: 3 };
   const outings = await mutateFieldService(client, { entity: 'saidas', action: 'save', record });
   assert.equal(outings.ids.length, 3);
-  assert.equal((await client.query('SELECT COUNT(*)::int AS total FROM campo_designacoes WHERE territorio_id = $1', [territory.id])).rows[0].total, 0);
+  const handover = (await client.query('SELECT id FROM campo_designacoes WHERE territorio_id=$1', [territory.id])).rows[0];
+  assert.ok(handover);
   await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'save', record }), /Já existe uma saída/);
-  const handover = await mutateFieldService(client, { entity: 'designacoes', action: 'save', record: { territorio_id: territory.id, publicador_id: publisher.id, data_designacao: '2199-10-17' } });
   await assert.rejects(mutateFieldService(client, { entity: 'designacoes', action: 'save', record: { territorio_id: territory.id, publicador_id: publisher.id, data_designacao: '2199-10-18' } }), /já está designado/);
   await mutateFieldService(client, { entity: 'designacoes', action: 'complete', id: handover.id, data_conclusao: '2199-10-18' });
-  const next = await mutateFieldService(client, { entity: 'designacoes', action: 'save', record: { territorio_id: territory.id, publicador_id: publisher.id, data_designacao: '2199-10-19' } });
-  assert.ok(next.id);
-  await mutateFieldService(client, { entity: 'saidas', action: 'delete', id: outings.id });
+  const next = (await client.query('SELECT id FROM campo_designacoes WHERE territorio_id=$1 AND data_designacao=$2', [territory.id, '2199-10-24'])).rows[0];
+  assert.ok(next);
+  await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'delete', id: outings.id }), /trabalho/);
   const snapshot = await readFieldService(client);
-  assert.equal(snapshot.saidas.filter(row => outings.ids.includes(row.id)).length, 2);
+  assert.equal(snapshot.saidas.filter(row => outings.ids.includes(row.id)).length, 3);
   assert.equal(snapshot.designacoes.filter(row => row.territorio_id === territory.id).length, 2);
   assert.equal(snapshot.territorios.find(row => row.id === territory.id).ultima_conclusao, '2199-10-18');
   assert.equal(snapshot.territorios.find(row => row.id === territory.id).mapa_url, 'https://maps.app.goo.gl/teste');
@@ -87,7 +87,7 @@ try {
   const mixed = await mutateFieldService(client, { entity: 'saidas', action: 'save', record: { data: '2198-11-04', horario: '04:13', modalidade: 'territorio', territorios: batchTerritories.slice(4), dirigente_publicador_id: publisher.id } });
   await mutateFieldService(client, { entity: 'saidas', action: 'result', id: mixed.id, data: '2198-11-04', resultados: [
     { territorio_id: batchTerritories[4], resultado: 'parcial', observacoes: 'Falta a quadra 2.' },
-    { territorio_id: batchTerritories[5], resultado: 'nao_trabalhado' }
+    { territorio_id: batchTerritories[5], resultado: 'nao_trabalhado', observacoes: 'Chuva' }
   ] });
   assert.equal((await client.query('SELECT COUNT(*)::int AS total FROM campo_designacoes WHERE territorio_id = $1 AND data_conclusao IS NULL', [batchTerritories[4]])).rows[0].total, 1);
   assert.equal((await client.query('SELECT COUNT(*)::int AS total FROM campo_designacoes WHERE territorio_id = $1', [batchTerritories[5]])).rows[0].total, 0);
@@ -99,7 +99,10 @@ try {
     inicio: '2198-12-01', fim: '2198-12-01', intervalo: 14, regras: [{ dia: new Date('2198-12-01T12:00:00Z').getUTCDay(), horario: '04:13', quantidade: 4 }]
   });
   assert.equal(generated.rows[0].territorios.length, 4);
+  generated.rows[0].dirigente_publicador_id = publisher.id;
   const saved = await mutateFieldService(client, { entity: 'saidas', action: 'batch', records: generated.rows });
+  assert.equal((await client.query('SELECT id FROM campo_designacoes WHERE observacoes=$1', [`Entrega registrada pela saída ${saved.id}.`])).rowCount, 4);
+  await mutateFieldService(client, { entity: 'saidas', action: 'delete', id: saved.id });
   assert.equal(saved.ids.length, 1);
   // A later conflict must roll back earlier inserts in the same batch.
   await client.query('SAVEPOINT batch_atomicity');
@@ -109,10 +112,10 @@ try {
   ] }), /Já existe uma saída/);
   await client.query('ROLLBACK TO SAVEPOINT batch_atomicity');
   assert.equal((await client.query("SELECT COUNT(*)::int AS total FROM campo_saidas WHERE data = '2198-12-10' AND horario = '04:13'")).rows[0].total, 0);
-  await mutateFieldService(client, { entity: 'saidas', action: 'delete', id: batchOuting.id });
-  assert.equal((await client.query('SELECT COUNT(*)::int AS total FROM campo_saida_resultados WHERE id = ANY($1::int[]) AND saida_id IS NULL', [concluded.ids])).rows[0].total, 4);
+  await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'delete', id: batchOuting.id }), /trabalho/);
+  assert.equal((await client.query('SELECT COUNT(*)::int AS total FROM campo_saida_resultados WHERE id = ANY($1::int[]) AND saida_id IS NOT NULL', [concluded.ids])).rows[0].total, 4);
   assert.equal((await client.query('SELECT COUNT(*)::int AS total FROM campo_designacoes WHERE territorio_id = ANY($1::int[]) AND data_conclusao = $2', [batchTerritories, '2198-11-03'])).rows[0].total, 4);
-  await mutateFieldService(client, { entity: 'saidas', action: 'delete', id: mixed.id });
+  await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'delete', id: mixed.id }), /trabalho/);
   assert.equal((await client.query('SELECT COUNT(*)::int AS total FROM campo_designacoes WHERE territorio_id = $1 AND data_conclusao IS NULL', [batchTerritories[4]])).rows[0].total, 1);
 
   const cancelRecord = { data: '2198-11-05', horario: '04:13', modalidade: 'territorio', territorios: [batchTerritories[5]], dirigente_publicador_id: publisher.id };
@@ -196,10 +199,12 @@ try {
     resultados: [{ territorio_id: continuationTerritory.id, resultado: 'parcial', observacoes: 'Faltam as quadras 3 e 4.' }] });
   const originalDelivery = (await readFieldService(client)).designacoes.find(d => d.territorio_id === continuationTerritory.id);
   const nextRecord = { data: continuationDate(5), horario: '04:23', modalidade: 'territorio', territorios: [continuationTerritory.id], dirigente_publicador_id: secondPublisher.id };
-  const nextOuting = await mutateFieldService(client, { entity: 'saidas', action: 'save', record: nextRecord });
-  assert.equal((await readFieldService(client)).designacoes.filter(d => d.territorio_id === continuationTerritory.id).length, 1);
-  const transferred = await mutateFieldService(client, { entity: 'saidas', action: 'save', registrar_entrega: true,
-    transferencias: { [continuationTerritory.id]: originalDelivery.id }, record: { ...nextRecord, id: nextOuting.id } });
+  await client.query('SAVEPOINT conflict');
+  await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'save', record: nextRecord }), /já está designado/);
+  await client.query('ROLLBACK TO SAVEPOINT conflict');
+  const transferred = await mutateFieldService(client, { entity: 'saidas', action: 'save',
+    transferencias: { [continuationTerritory.id]: originalDelivery.id }, record: nextRecord });
+  const nextOuting = transferred;
   assert.equal(transferred.transferencias.length, 1);
   let continuationState = await readFieldService(client);
   const secondDelivery = continuationState.designacoes.find(d => d.designacao_anterior_id === originalDelivery.id);
@@ -228,8 +233,8 @@ try {
   assert.equal(chain.length, 3);
   assert.equal(chain.filter(d => d.data_conclusao).length, 1);
   assert.equal(continuationState.territorios.find(t => t.id === continuationTerritory.id).ultima_conclusao, continuationDate(6));
-  await mutateFieldService(client, { entity: 'saidas', action: 'delete', id: firstOuting.id });
-  await mutateFieldService(client, { entity: 'saidas', action: 'delete', id: nextOuting.id });
+  await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'delete', id: firstOuting.id }), /trabalho/);
+  await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'delete', id: nextOuting.id }), /trabalho/);
   await client.query(cleanupMigration);
   assert.equal((await readFieldService(client)).designacoes.filter(d => d.territorio_id === continuationTerritory.id).length, 3);
   console.log('Transferências aprovadas: três responsáveis, parciais preservados, rollback, exclusão segura e apenas uma conclusão real.');
@@ -237,9 +242,9 @@ try {
   const resultTransferOld = await mutateFieldService(client, { entity: 'designacoes', action: 'save', record: {
     territorio_id: resultTransferTerritory.id, publicador_id: publisher.id, data_designacao: continuationDate(7), observacoes: 'Falta a rua de trás.'
   } });
-  const resultTransferOuting = await mutateFieldService(client, { entity: 'saidas', action: 'save', record: {
-    data: continuationDate(8), horario: '04:24', modalidade: 'territorio', territorios: [resultTransferTerritory.id], dirigente_publicador_id: secondPublisher.id
-  } });
+  // A legacy outing without delivery still supports explicit transfer at result time.
+  const resultTransferOuting = (await client.query(`INSERT INTO campo_saidas (data, horario, modalidade, territorios, dirigente_publicador_id)
+    VALUES ($1,'04:24','territorio',$2,$3) RETURNING id`, [continuationDate(8), [resultTransferTerritory.id], secondPublisher.id])).rows[0];
   await assert.rejects(mutateFieldService(client, { entity: 'saidas', action: 'result', id: resultTransferOuting.id, data: continuationDate(8),
     resultados: [{ territorio_id: resultTransferTerritory.id, resultado: 'concluido' }] }), /já está designado/);
   const resultTransfer = await mutateFieldService(client, { entity: 'saidas', action: 'result', id: resultTransferOuting.id, data: continuationDate(8),

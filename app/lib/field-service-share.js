@@ -27,7 +27,7 @@ export function buildFieldOutingMessage(outing, data, publicMapUrls = {}) {
   lines.push('', `\u{1F4CB} *Modalidade:* ${FIELD_MODES[outing.modalidade] || outing.modalidade}`);
   const territoryMessage = territory => {
     const message = buildTerritoryMessage(territory, publicMapUrls[territory.id] || '');
-    const current = (data.designacoes || []).find(d => d.territorio_id === territory.id && !d.data_conclusao && !d.data_transferencia);
+    const current = (data.designacoes || []).find(d => d.territorio_id === territory.id && !d.data_conclusao && !d.data_transferencia && !d.data_devolucao);
     const notes = current ? assignmentContinuationNotes(current, data.resultados) : '';
     return notes ? `${message}\n*CONTINUAÇÃO — O QUE FALTA TRABALHAR:*\n${notes}` : message;
   };

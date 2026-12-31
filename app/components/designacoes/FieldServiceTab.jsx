@@ -1,7 +1,7 @@
 'use client';
 
-import { cloneElement, useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Plus, Pencil, Loader2, MapPin, CheckCircle2 } from 'lucide-react';
+import { cloneElement, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { Plus, Pencil, Loader2, MapPin } from 'lucide-react';
 import { DesignationRowActions } from './DesignationRowActions';
 import { Button } from '@/app/components/ui/button';
 import { StatusToast } from '@/app/components/ui/status-toast';
@@ -16,36 +16,39 @@ import { FieldScheduleGenerator } from './FieldScheduleGenerator';
 import { FieldHistoryExport } from './FieldHistoryExport';
 import { FieldLeadersExport } from './FieldLeadersExport';
 import { TerritoryRecentHistory } from './TerritoryRecentHistory';
+import { fieldDashboard, statuses, ageDays, fieldToday as today } from '@/app/lib/field-status';
+import { FieldBadge, FieldSummary, TrackingActions, TrackingDialog, TrackingList } from './FieldTracking';
 import { recentTerritoryWork } from '@/app/lib/territory-recent-history';
 import { WeekendGroupTerritories } from './WeekendGroupTerritories';
 import { FieldAssignmentTransfer, PendingTerritoryNotice } from './FieldAssignmentTransfer';
-import { TERRITORY_PERIODS, FIELD_RESULTS, territoryPeriod } from '@/app/lib/field-planner';
+import { TERRITORY_PERIODS, territoryPeriod } from '@/app/lib/field-planner';
 import { buildFieldOutingMessage, fieldWhatsAppUrl } from '@/app/lib/field-service-share';
 import { TerritoryBoundaryEditor } from './TerritoryBoundaryEditor';
 import { CongregationSchematic } from './CongregationSchematic';
 import { usePermissions } from '@/app/components/PermissionsContext';
 import { isAllowed } from '@/app/lib/access-control';
-import { FIELD_MODES, fieldOutingResults, isFieldOutingCompleted, usesGroupTerritories, isTerritoryAllowedForOuting, isWeekendOuting, usesSingleFieldLeader, fieldOutingTerritorySummary } from '@/app/lib/field-service';
+import { FIELD_MODES, usesGroupTerritories, isTerritoryAllowedForOuting, isWeekendOuting, usesSingleFieldLeader, fieldOutingTerritorySummary } from '@/app/lib/field-service';
 import { useDesignationPeriod } from './DesignationPeriodContext';
 import { DesignationPeriodFilters, designationToolbarClass, designationListHeaderClass } from './DesignationLayout';
 
-const sections = { saidas: 'Agenda', locais: 'Locais', territorios: 'Territórios', conclusoes: 'Histórico' };
+const sections = { saidas: 'Agenda', locais: 'Locais', territorios: 'Territórios', pendencias: 'Pendências', conclusoes: 'Histórico', revisao: 'Revisão' };
 const titles = { saidas: 'saída', locais: 'local', territorios: 'território', designacoes: 'designação de território', complete: 'conclusão' };
 const months = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 const controlClass = 'w-full min-w-0 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-purple-500';
-const today = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(new Date());
 const displayDate = date => date ? date.slice(0, 10).split('-').reverse().join('/') : '—';
 const blankData = { saidas: [], locais: [], territorios: [], designacoes: [], publicadores: [], grupos: [], mapas: [], resultados: [] };
 
-export function FieldAgendaCard({ outing, data, groups, children }) {
+export function FieldAgendaCard({ outing, data, groups, children, controls, events }) {
   const leader = data.publicadores.find(row => row.id === outing.dirigente_publicador_id)?.nome;
   const location = data.locais.find(row => row.id === outing.local_id)?.nome;
   const territoryNumber = id => data.territorios.find(row => row.id === id)?.numero ?? '?';
-  const results = fieldOutingResults(outing, data.designacoes, data.resultados);
+  const available = events.filter(e => !e.entry.queued && (!e.entry.review || e.delivery));
+  const canInform = controls.canEdit && outing.dirigente_publicador_id && outing.data <= controls.today && available.some(e => !e.result);
+  const done = events.filter(e => e.status === 'concluido').length;
   const groupSummary = usesSingleFieldLeader(outing) && outing.grupos.length
     ? fieldOutingTerritorySummary(outing, data).split('\n').filter(Boolean) : [];
   const hasGroupSummary = groupSummary.length > 0;
-  const sideBySide = hasGroupSummary || results.length > 0;
+  const sideBySide = hasGroupSummary || outing.territorios.length > 0;
 
   return <article className="@container space-y-3 p-4">
     <header className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
@@ -53,9 +56,13 @@ export function FieldAgendaCard({ outing, data, groups, children }) {
         <h4 className="font-semibold text-gray-900">{displayDate(outing.data)} · {outing.horario}</h4>
         <p className="text-sm text-gray-700 [overflow-wrap:anywhere]">{leader || 'Dirigente a definir'}</p>
       </div>
-      <div className="flex flex-wrap items-center gap-2">{children}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        {canInform && <Button variant="outline" size="sm" onClick={() => controls.inform({ ...outing, territorios: available.map(e => e.id) })}>Informar resultado</Button>}
+        {events.length === 1 && <Button variant="outline" size="sm" onClick={() => controls.history(events[0].id)}>Histórico</Button>}
+        {children}
+      </div>
     </header>
-    <div className={`grid gap-x-5 gap-y-3 text-sm ${sideBySide ? '@2xl:grid-cols-2' : ''} ${hasGroupSummary && results.length ? '@5xl:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,2fr)]' : ''}`}>
+    <div className={`grid gap-x-5 gap-y-3 text-sm ${sideBySide ? '@2xl:grid-cols-2' : ''} ${hasGroupSummary && events.length ? '@5xl:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)_minmax(0,2fr)]' : ''}`}>
       <div className={`min-w-0 [overflow-wrap:anywhere] ${sideBySide ? 'space-y-1' : 'flex flex-wrap items-baseline gap-x-3 gap-y-1'}`}>
         <p className="font-medium text-gray-900">{location || 'Local a definir'}</p>
         <p className="text-gray-600">{groups}</p>
@@ -67,15 +74,19 @@ export function FieldAgendaCard({ outing, data, groups, children }) {
           {groupSummary.map((line, index) => <li key={index} className="max-w-full">{line}</li>)}
         </ul>
       </div>}
-      {results.length > 0 && <div className={`min-w-0 space-y-1 ${hasGroupSummary ? '@2xl:col-span-2 @5xl:col-span-1' : ''}`}>
-        <h5 className="font-medium text-gray-900">Resultados dos territórios</h5>
+      {outing.territorios.length > 0 && <div className={`min-w-0 space-y-1 ${hasGroupSummary ? '@2xl:col-span-2 @5xl:col-span-1' : ''}`}>
+        <h5 className="font-medium text-gray-900">{events.length === 1 ? 'Situação do território' : `${done} de ${events.length} concluídos`}</h5>
         <ul className={`grid gap-x-4 gap-y-1.5 ${hasGroupSummary ? '@2xl:grid-cols-2' : '@4xl:grid-cols-2'}`}>
-          {results.map(result => <li key={result.territorio_id} className="min-w-0 text-gray-600 [overflow-wrap:anywhere]">
-            <p className="flex flex-wrap items-baseline gap-x-2">
-              <span className="font-medium text-gray-900">Território {territoryNumber(result.territorio_id)}</span>
-              <span>{result.resultado === 'transferido' ? 'Transferido' : FIELD_RESULTS[result.resultado]} · {displayDate(result.data)}</span>
-            </p>
-            {result.observacoes && <p className="whitespace-pre-wrap">{result.observacoes}</p>}
+          {events.map(event => <li key={event.id} className="min-w-0 space-y-1 text-gray-600 [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-gray-900">Território {territoryNumber(event.id)}</span>
+              <FieldBadge {...event} today={controls.today} />
+              {event.result && <span>{displayDate(event.result.data)}</span>}
+            </div>
+            {event.owner !== outing.dirigente_publicador_id && <p>{data.publicadores.find(p => p.id === event.owner)?.nome}</p>}
+            {event.result?.observacoes && <p className="whitespace-pre-wrap">{event.result.observacoes}</p>}
+            {controls.canEdit && event.delivery && !event.result && event.date < controls.today && event.entry.reminder !== controls.today && event.delivery.lembrete_manual !== controls.today &&
+              <button className="text-xs font-medium text-purple-700 underline" onClick={() => controls.track({ action: 'remind', event })}>Enviar lembrete</button>}
           </li>)}
         </ul>
       </div>}
@@ -114,11 +125,11 @@ function Choices({ label, options, selected, onChange }) {
   </fieldset>;
 }
 
-export function FieldServiceTab() {
+export function FieldServiceTab({ initialSection }) {
   const { permissions } = usePermissions();
   const canEdit = isAllowed(permissions, 'servico_campo_editar', 'actions');
   const { month, year } = useDesignationPeriod();
-  const [section, setSection] = useState('saidas');
+  const [section, setSection] = useState(initialSection === 'pendencias' ? 'pendencias' : 'saidas');
   const [data, setData] = useState(blankData);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -139,7 +150,9 @@ export function FieldServiceTab() {
   const [mapTerritoryId, setMapTerritoryId] = useState(null);
   const [mapEditing, setMapEditing] = useState(false);
   const [showGeographicMap, setShowGeographicMap] = useState(false);
-  const [registerHandover, setRegisterHandover] = useState(false);
+  const [trackingRequest, setTrackingRequest] = useState(null);
+  const [filters, setFilters] = useState({});
+  const [oldest, setOldest] = useState(false);
   const [batchDialog, setBatchDialog] = useState(null);
   const [resultOuting, setResultOuting] = useState(null);
   const [transferAssignment, setTransferAssignment] = useState(null);
@@ -161,19 +174,35 @@ export function FieldServiceTab() {
   const territoryUrls = () => Object.fromEntries(data.territorios.filter(t => t.ativo && t.mapa_share_token && (t.limites || data.mapas.some(map => map.territorio_id === t.id)))
     .map(t => [t.id, new URL(`/mapa-territorio/${t.mapa_share_token}`, window.location.origin).toString()]));
   function shareOuting(row) { openShare(buildFieldOutingMessage(row, data, territoryUrls())); }
-  const agenda = data.saidas.filter(row => !isFieldOutingCompleted(row, data.designacoes, data.resultados) && (!year || row.data.startsWith(year)) && (!month || row.data.slice(5, 7) === month) && (!groupFilter || !row.grupos.length || row.grupos.includes(Number(groupFilter))));
-  const history = data.designacoes.filter(row =>
-    (!historyYear || row.data_designacao.slice(0, 4) === historyYear) &&
-    (!historyMonth || row.data_designacao.slice(5, 7) === historyMonth)
-  );
-  const openAssignments = data.designacoes.filter(row => !row.data_conclusao && !row.data_transferencia);
+  const agenda = data.saidas.filter(row => (!year || row.data.startsWith(year)) && (!month || row.data.slice(5, 7) === month) && (!groupFilter || !row.grupos.length || row.grupos.includes(Number(groupFilter))));
+  const now = today();
+  const board = useMemo(() => fieldDashboard(data, now), [data, now]);
+  const statusOf = id => board.current.find(e => e.id === id) || { id, status: 'disponivel' };
+  const matches = e => (!filters.status || filters.status === e.status) &&
+    (!filters.territory || e.id === Number(filters.territory)) &&
+    (!filters.owner || e.owner === Number(filters.owner)) &&
+    (!filters.group || data.territorios.find(t => t.id === e.id)?.mapa_grupo_id === Number(filters.group)) &&
+    (!filters.pending || ['atrasado','parcial'].includes(e.status));
+  const history = board.history.filter(e => {
+    const date = filters.byCompletion ? e.delivery?.data_conclusao : e.date;
+    return date && matches(e) && (!historyYear || date.startsWith(historyYear)) && (!historyMonth || date.slice(5,7) === historyMonth);
+  });
+  const catalog = (data[section] || []).filter(row => (showInactive || row.ativo) && (section !== 'territorios' || matches(statusOf(row.id))));
+  if (section === 'territorios' && oldest) catalog.sort((a,b) => (a.ultima_conclusao || '').localeCompare(b.ultima_conclusao || '') || a.numero - b.numero);
+  const go = (key, next = {}) => { setSection(key); setFeedback(''); setFilters(next); };
+  const chooseStatus = status => {
+    if (status === 'concluido') {
+      setHistoryMonth(now.slice(5,7)); setHistoryYear(now.slice(0,4)); go('conclusoes', { status, byCompletion: true });
+    } else go(['parcial','atrasado'].includes(status) ? 'pendencias' : 'territorios', { status });
+  };
+  const openAssignments = data.designacoes.filter(row => !row.data_conclusao && !row.data_transferencia && !row.data_devolucao);
   const completionCutoff = section === 'territorios' ? today() : null;
   const selectedPending = editor?.entity === 'saidas' ? openAssignments.filter(row => form.territorios?.includes(row.territorio_id)
     && row.observacoes !== `Entrega registrada pela saída ${editor.id}.`) : [];
-  const historyYears = [...new Set([today().slice(0, 4), ...data.designacoes.map(row => row.data_designacao.slice(0, 4))])].filter(Boolean).sort().reverse();
+  const historyYears = [...new Set([now.slice(0, 4), ...board.history.map(e => (filters.byCompletion ? e.delivery?.data_conclusao : e.date)?.slice(0, 4))])].filter(Boolean).sort().reverse();
   const options = entity => data[entity].filter(row => row.ativo !== false || row.id === Number(form[entity === 'locais' ? 'local_id' : 'territorio_id']) || (entity === 'grupos' ? form.grupos : form.territorios)?.includes(row.id))
     .filter(row => entity !== 'territorios' || editor?.entity !== 'saidas' || isTerritoryAllowedForOuting(row, form) || form.territorios?.includes(row.id))
-    .map(row => entity === 'territorios' && editor?.entity === 'saidas' ? { ...row, nome: `Território ${row.numero}${row.mapa_grupo_id ? ` · ${name('grupos', row.mapa_grupo_id)}` : ' · Sem grupo no mapa'}${!isTerritoryAllowedForOuting(row, form) ? ' · Fora dos grupos selecionados: remova para salvar' : ''}` } : row);
+    .map(row => entity === 'territorios' && editor?.entity === 'saidas' ? { ...row, nome: `Território ${row.numero}${row.mapa_grupo_id ? ` · ${name('grupos', row.mapa_grupo_id)}` : ' · Sem grupo no mapa'} · ${statuses[statusOf(row.id).status]}${!isTerritoryAllowedForOuting(row, form) ? ' · Fora dos grupos selecionados: remova para salvar' : ''}` } : row);
   const changeForm = patch => setForm(current => {
     const next = { ...current, ...patch };
     if (editor?.entity !== 'saidas') return next;
@@ -187,7 +216,6 @@ export function FieldServiceTab() {
   const update = (key, value) => changeForm({ [key]: value });
   const openEditor = (entity, row) => {
     if (!canEdit) return;
-    setRegisterHandover(false);
     setConfirmedTransfers({});
     setEditor({ entity, id: row?.id });
     setForm(entity === 'complete' ? defaults(entity) : { ...defaults(entity), ...row });
@@ -215,16 +243,19 @@ export function FieldServiceTab() {
     try {
       let body = editor.entity === 'complete' ? { action: 'complete', entity: 'designacoes', id: editor.id, data_conclusao: form.data_conclusao } : { action: 'save', entity: editor.entity, record: form };
       if (editor.entity === 'saidas') {
-        body.registrar_entrega = registerHandover && form.modalidade === 'territorio';
-        if (body.registrar_entrega) {
-          if (selectedPending.some(row => confirmedTransfers[row.territorio_id] !== row.id)) throw new Error('Confirme a transferência dos territórios pendentes antes de registrar a entrega.');
-          body.transferencias = Object.fromEntries(selectedPending.map(row => [row.territorio_id, row.id]));
+        if (form.modalidade === 'territorio' && form.territorios?.length) {
+          if (!form.dirigente_publicador_id) throw new Error('Escolha o dirigente para designar os territórios.');
+          const required = selectedPending.filter(row => !form.acompanhamento?.[row.territorio_id]?.queued);
+          if (required.some(row => row.data_designacao > now)) throw new Error('Já existe uma reserva futura. Edite a saída original antes de reutilizar o território.');
+          if (required.some(row => confirmedTransfers[row.territorio_id] !== row.id)) throw new Error('Confirme a transferência dos territórios pendentes antes de registrar a entrega.');
+          body.transferencias = Object.fromEntries(selectedPending.filter(row => confirmedTransfers[row.territorio_id] === row.id).map(row => [row.territorio_id, row.id]));
         }
       }
       if (editor.entity === 'territorios' && mapFile) {
         const multipart = new FormData(); multipart.append('dados', JSON.stringify(body)); multipart.append('arquivo', mapFile); body = multipart;
       }
       const result = await api(body);
+      window.dispatchEvent(new Event('alertas-atualizados'));
       setEditor(null);
       setFeedback(result.entregas ? `Saída salva e ${result.entregas} território(s) com entrega registrada.` : result.ids.length > 1 ? `${result.ids.length} saídas semanais criadas.` : 'Registro salvo com sucesso.');
       await refresh();
@@ -237,7 +268,7 @@ export function FieldServiceTab() {
     await refresh();
   }
   const openShare = message => { setShareMessage(message); setShareFeedback(''); };
-  const batchSaved = async message => { setFeedback(message); await refresh(undefined, true); };
+  const batchSaved = async message => { window.dispatchEvent(new Event("alertas-atualizados")); setFeedback(message); await refresh(undefined, true); };
   async function cancelAssignment() {
     await api({ action: 'cancel', entity: 'designacoes', id: pendingCancellation.id });
     setEditor(null);
@@ -267,6 +298,13 @@ export function FieldServiceTab() {
   const notes = (key, label) => <Field label={label}><textarea className={controlClass} rows={3} maxLength={2000} value={form[key] || ''} onChange={e => update(key, e.target.value)} /></Field>;
   const buttons = (entity, row) => canEdit && <Button type="button" variant="outline" size="sm" onClick={() => openEditor(entity, row)}><Pencil className="h-4 w-4 mr-1" />Editar</Button>;
 
+  const controls = { canEdit, today: now, map: setMapTerritoryId, track: setTrackingRequest, inform: setResultOuting,
+    transfer: setTransferAssignment, cancel: cancelAssignmentButton, edit: openEditor,
+    history: territory => { setHistoryMonth(''); setHistoryYear(''); go('conclusoes', { territory }); } };
+  const filter = (key, label, choices) => <select aria-label={label} className={controlClass + ' sm:w-48'} value={filters[key] || ''}
+    onChange={e => setFilters({ ...filters, [key]: e.target.value, byCompletion: key === 'status' ? false : filters.byCompletion })}>
+    <option value="">{label}</option>{choices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+  </select>;
   return <div className="min-w-0 space-y-4">
     <div className={designationToolbarClass}><div><h2 className="text-lg font-bold text-gray-900">Serviço de Campo</h2><p className="text-sm text-gray-500 mt-1">Organize as saídas, os dirigentes e o trabalho nos territórios.</p></div>
       <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:flex xl:w-auto xl:flex-wrap [&>button]:h-auto [&>button]:min-h-11 [&>button]:min-w-0 [&>button]:w-full [&>button]:whitespace-normal [&>button]:py-2 xl:[&>button]:w-auto">
@@ -276,7 +314,8 @@ export function FieldServiceTab() {
       {canEdit && ['saidas', 'locais'].includes(section) && <Button disabled={loading || Boolean(error)} className="bg-purple-600 hover:bg-purple-700 text-white" onClick={() => openEditor(section)}><Plus className="h-4 w-4 mr-2" />{section === 'saidas' ? 'Nova saída' : 'Novo local'}</Button>}</div>
     </div>
     {!canEdit && <p className="text-sm text-gray-500">Você tem acesso de leitura. A edição depende da permissão de Serviço de Campo na gestão de acessos.</p>}
-    <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 p-1 bg-gray-100 rounded-xl" role="tablist" aria-label="Seções do Serviço de Campo">{Object.entries(sections).map(([key, label]) => <button type="button" key={key} id={`campo-tab-${key}`} disabled={mapEditing} role="tab" aria-selected={section === key} aria-controls={`campo-panel-${key}`} onClick={() => { setSection(key); setFeedback(''); }} className={`h-10 rounded-lg text-sm font-medium focus-visible:ring-2 focus-visible:ring-purple-500 ${section === key ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:bg-white/50'}`}>{label}</button>)}</div>
+    {!loading && !error && <FieldSummary board={board} today={now} onChoose={chooseStatus} disabled={mapEditing} />}
+    <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-1 p-1 bg-gray-100 rounded-xl" role="tablist" aria-label="Seções do Serviço de Campo">{Object.entries(sections).map(([key, label]) => <button type="button" key={key} id={`campo-tab-${key}`} disabled={mapEditing} role="tab" aria-selected={section === key} aria-controls={`campo-panel-${key}`} onClick={() => go(key)} className={`h-10 rounded-lg text-sm font-medium focus-visible:ring-2 focus-visible:ring-purple-500 ${section === key ? 'bg-white shadow-sm text-purple-700' : 'text-gray-600 hover:bg-white/50'}`}>{label}{key === 'pendencias' && ' (' + board.pending.length + ')'}{key === 'revisao' && ' (' + board.review.length + ')'}</button>)}</div>
     {error && <div role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}<button className="ml-3 underline" onClick={() => refresh()}>Tentar novamente</button></div>}
     <StatusToast message={feedback} type="success" onClose={() => setFeedback('')} />
     {section === 'territorios' && !loading && !error && <>
@@ -284,6 +323,16 @@ export function FieldServiceTab() {
       <details className="rounded-xl border border-gray-200 bg-white p-4"><summary className="cursor-pointer text-sm font-medium text-gray-700">PDF geral de referência</summary><div className="mt-3"><FieldMapAttachment map={data.mapas.find(map => map.chave === 'geral')} canEdit={canEdit} onSaved={generalMapSaved} /></div></details>
       <details className="rounded-xl border border-gray-200 bg-white p-4" onToggle={event => setShowGeographicMap(event.currentTarget.open)}><summary onClick={event => { if (mapEditing) event.preventDefault(); }} className="cursor-pointer text-sm font-medium text-gray-700">Editar limites geográficos no Google Maps (opcional)</summary>{showGeographicMap && <div className="mt-3"><TerritoryBoundaryEditor canEdit={canEdit} territories={data.territorios} onEditingChange={setMapEditing} onSaved={() => refresh(undefined, true)} /></div>}</details>
     </>}
+    {!loading && !error && !['locais','saidas'].includes(section) && <div className="flex flex-wrap items-center gap-2">
+      {filter('territory', 'Todos os territórios', data.territorios.map(t => [t.id, 'Território ' + t.numero]))}
+      {filter('owner', 'Todos os responsáveis', data.publicadores.filter(p => board.events.some(e => e.owner === p.id)).map(p => [p.id,p.nome]))}
+      {filter('group', 'Todos os grupos', data.grupos.map(g => [g.id,g.nome]))}
+      {filter('status', 'Todas as situações', Object.entries(statuses))}
+      {section === 'territorios' && <label className="text-sm"><input type="checkbox" checked={oldest} onChange={e => setOldest(e.target.checked)} /> Há mais tempo sem trabalhar</label>}
+      {section === 'conclusoes' && <label className="text-sm"><input type="checkbox" checked={Boolean(filters.pending)} onChange={e => setFilters({ ...filters, pending: e.target.checked })} /> Somente pendências</label>}
+      {filters.byCompletion && <span className="text-sm">Por data de conclusão</span>}
+      <Button variant="outline" size="sm" onClick={() => { setFilters({}); setOldest(false); setHistoryMonth(''); setHistoryYear(''); }}>Limpar filtros</Button>
+    </div>}
     <section id={`campo-panel-${section}`} role="tabpanel" aria-labelledby={`campo-tab-${section}`} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
       <div className={designationListHeaderClass}><h3 className="font-semibold text-gray-900">{section === 'saidas' ? 'Programação de campo' : section === 'territorios' ? 'Cadastro e registro de territórios' : section === 'conclusoes' ? 'Histórico de designações' : sections[section]}</h3>
         {section === 'territorios' && canEdit && !loading && !error && <div className="flex flex-wrap items-center gap-2"><Button type="button" variant="outline" onClick={() => openEditor('territorios')}>Cadastrar território</Button><FieldMapBatchImport territories={data.territorios} onSaved={() => refresh(undefined, true)} /></div>}
@@ -292,32 +341,44 @@ export function FieldServiceTab() {
             <label className="text-sm text-gray-600">Mês<select className={`${controlClass} mt-1 sm:w-40`} value={historyMonth} onChange={e => setHistoryMonth(e.target.value)}><option value="">Todos</option>{months.map((value, index) => <option key={value} value={String(index + 1).padStart(2, '0')}>{value}</option>)}</select></label>
             <label className="text-sm text-gray-600">Ano<select className={`${controlClass} mt-1 sm:w-32`} value={historyYear} onChange={e => setHistoryYear(e.target.value)}><option value="">Todos</option>{historyYears.map(value => <option key={value} value={value}>{value}</option>)}</select></label>
           </div>
+            : ['pendencias','revisao'].includes(section) ? <span className="text-sm text-gray-500">{section === 'revisao' ? 'Confira vínculos e continuações. Registros antigos não geram alertas automáticos.' : 'Atrasos e trabalhos parciais de todos os meses'}</span>
             : <label className="flex items-center gap-2 text-sm text-gray-600"><input type="checkbox" checked={showInactive} onChange={e => setShowInactive(e.target.checked)} />Mostrar inativos</label>}
       </div>
       {loading ? <div role="status" aria-label="Carregando Serviço de Campo" className="p-10"><Loader2 className="mx-auto h-7 w-7 animate-spin text-purple-600" /></div> : error ? <p className="p-6 text-sm text-gray-500">Atualize os dados para continuar.</p> : <div className="divide-y divide-gray-100">
         {section === 'saidas' && (agenda.length ? agenda.map(row =>
-          <FieldAgendaCard key={row.id} outing={row} data={data} groups={groupsLabel(row.grupos)}>
-            {canEdit && row.modalidade === 'territorio' && row.territorios.length > 0 &&
-              <Button type="button" variant="outline" size="sm" onClick={() => setResultOuting(row)}>Registrar resultado</Button>}
+          <FieldAgendaCard key={row.id} outing={row} data={data} groups={groupsLabel(row.grupos)}
+            events={board.events.filter(e => e.outing === row)} controls={controls}>
             {buttons('saidas', row)}
             <DesignationRowActions label={`Saída de ${displayDate(row.data)} ${row.horario}`} showPdf={false}
               onNotify={canEdit ? () => setPendingNotification(row) : undefined} onWhatsApp={() => shareOuting(row)}
               onDelete={canEdit ? () => setPendingDelete(row) : undefined} />
           </FieldAgendaCard>
         ) : <p className="p-10 text-center text-sm text-gray-500">Nenhuma saída neste período. Escolha um publicador e um local para começar a programação.</p>)}
-        {['locais', 'territorios'].includes(section) && (data[section].filter(row => showInactive || row.ativo).length ? data[section].filter(row => showInactive || row.ativo).map(row => <article key={row.id} className="p-4 flex flex-col sm:flex-row gap-3"><div className="min-w-0 flex-1 space-y-1">
+        {['locais', 'territorios'].includes(section) && (catalog.length ? catalog.map(row => <article key={row.id} className="p-4 flex flex-col sm:flex-row gap-3"><div className="min-w-0 flex-1 space-y-1">
           <div className="font-semibold text-gray-900">{row.nome || `Território ${row.numero}`}{!row.ativo && <span className="ml-2 text-xs text-gray-500">Inativo</span>}</div>
           {section === 'locais' && <><p className="text-sm text-gray-600 break-words">{row.endereco || 'Endereço a cadastrar'}</p><p className="text-sm text-gray-500">{groupsLabel(row.grupos)}</p>{row.mapa_url && /^https?:\/\//i.test(row.mapa_url) && <a href={row.mapa_url} target="_blank" rel="noopener noreferrer" className="inline-flex gap-1 items-center text-sm text-purple-700 underline"><MapPin className="w-4 h-4" />Abrir mapa</a>}{row.observacoes && <p className="text-sm text-gray-600 whitespace-pre-wrap break-words">{row.observacoes}</p>}</>}
           {section === 'territorios' && <>
             <p className="text-sm text-gray-600 break-words">{row.descricao || 'Sem descrição'}{` · ${TERRITORY_PERIODS[territoryPeriod(row)]}`}</p>
             <p className="text-xs text-gray-500">Conclusões recentes: {recentTerritoryWork(data, row.id, completionCutoff).map(({ date }) => displayDate(date)).join(' · ') || 'Nenhuma registrada'}</p>
-            <p className="text-sm text-purple-700">{openAssignments.some(item => item.territorio_id === row.id) ? `Designado para ${name('publicadores', openAssignments.find(item => item.territorio_id === row.id).publicador_id)}` : 'Disponível'}</p>
+            <div className="flex flex-wrap items-center gap-2 text-sm text-gray-600">
+              <FieldBadge {...statusOf(row.id)} today={now} />
+              {name('publicadores', statusOf(row.id).owner)} {displayDate(statusOf(row.id).date) !== '—' && displayDate(statusOf(row.id).date)}
+            </div>
+            {row.ultima_conclusao && <p className="text-xs text-gray-500">Última conclusão há {ageDays(row.ultima_conclusao, now)} dia(s)</p>}
           </>}
-          </div><div className="flex flex-wrap gap-2 items-start">{section === 'territorios' && <Button type="button" variant="outline" size="sm" onClick={() => setMapTerritoryId(row.id)}>Mapa e referências</Button>}{buttons(section, row)}{section === 'territorios' && canEdit && openAssignments.some(d => d.territorio_id === row.id) && <Button variant="outline" size="sm" onClick={() => setTransferAssignment(openAssignments.find(d => d.territorio_id === row.id))}>Transferir pendência</Button>}{section === 'territorios' && canEdit && row.ativo && !openAssignments.some(item => item.territorio_id === row.id) && <Button variant="outline" size="sm" onClick={() => openEditor('designacoes', { territorio_id: row.id })}>Designar</Button>}</div></article>) : <p className="p-10 text-center text-sm text-gray-500">Nenhum cadastro encontrado.</p>)}
-            {section === 'conclusoes' && (history.length ? history.map(row => <article key={row.id} className="p-4 flex flex-col sm:flex-row gap-3"><div className="flex-1 min-w-0"><p className="font-medium text-gray-900">Território {data.territorios.find(item => item.id === row.territorio_id)?.numero} · {name('publicadores', row.publicador_id) || row.responsavel_nome || 'Responsável não informado'}{row.origem_importacao ? ' · Importado' : ''}</p><p className="text-sm text-gray-500 mt-1">Designado: {displayDate(row.data_designacao)} · {row.data_conclusao ? `Concluído: ${displayDate(row.data_conclusao)}` : row.data_transferencia ? `Transferido: ${displayDate(row.data_transferencia)} (sem conclusão)` : 'Conclusão pendente'}</p>{row.observacoes && <p className="text-sm text-gray-600 mt-1 whitespace-pre-wrap break-words">{row.observacoes}</p>}{row.designacao_anterior_id && <p className="text-sm text-purple-700 mt-1">Recebido por transferência de {name('publicadores', data.designacoes.find(d => d.id === row.designacao_anterior_id)?.publicador_id) || 'responsável anterior'}.</p>}{row.orientacoes_continuacao && <p className="text-sm text-gray-600 mt-1 whitespace-pre-wrap break-words">Pendências recebidas: {row.orientacoes_continuacao}</p>}{row.data_transferencia && <p className="text-sm text-purple-700 mt-1">Transferido para {name('publicadores', data.designacoes.find(d => d.designacao_anterior_id === row.id)?.publicador_id) || 'novo responsável'}.</p>}{(data.resultados || []).filter(result => result.designacao_id === row.id).map(result => <p key={result.id} className="text-sm text-gray-600 mt-1">{FIELD_RESULTS[result.resultado]} · {displayDate(result.data)}{result.observacoes && `: ${result.observacoes}`}</p>)}</div>{!row.data_conclusao && !row.data_transferencia && canEdit && <div className="flex flex-wrap gap-2 items-start"><Button variant="outline" size="sm" onClick={() => setTransferAssignment(row)}>Transferir território</Button>{cancelAssignmentButton(row)}<Button variant="outline" size="sm" onClick={() => openEditor('complete', row)}><CheckCircle2 className="h-4 w-4 mr-2" />Registrar conclusão</Button></div>}</article>) : <p className="p-8 text-sm text-center text-gray-500">Nenhuma designação encontrada para esse período.</p>)}
+          </div><div className="flex flex-wrap gap-2 items-start xl:max-w-[55%]">
+            {section === 'territorios' && <TrackingActions event={statusOf(row.id)} controls={controls} />}
+            {buttons(section, row)}
+            {section === 'territorios' && canEdit && row.ativo && statusOf(row.id).status === 'disponivel' &&
+              <Button variant="outline" size="sm" onClick={() => openEditor('designacoes', { territorio_id: row.id })}>Designar</Button>}
+          </div></article>) : <p className="p-10 text-center text-sm text-gray-500">Nenhum cadastro encontrado.</p>)}
+        {section === 'conclusoes' && <TrackingList history rows={history} data={data} controls={controls} />}
+        {section === 'pendencias' && <TrackingList rows={board.pending.filter(matches)} data={data} controls={controls} />}
+        {section === 'revisao' && <TrackingList rows={board.review.filter(matches)} data={data} controls={controls} />}
       </div>}
     </section>
     {batchDialog === 'schedule' && <FieldScheduleGenerator data={data} onClose={() => setBatchDialog(null)} onSaved={batchSaved} />}
+    {trackingRequest && <TrackingDialog request={trackingRequest} onClose={() => setTrackingRequest(null)} onSaved={batchSaved} />}
     {resultOuting && <FieldOutingResults outing={resultOuting} data={data} onClose={() => setResultOuting(null)} onSaved={batchSaved} />}
     {transferAssignment && <FieldAssignmentTransfer assignment={transferAssignment} data={data} onClose={() => setTransferAssignment(null)} onSaved={batchSaved} />}
     {pendingCancellation && <ConfirmationDialog destructive title="Cancelar designação?"
@@ -338,13 +399,13 @@ export function FieldServiceTab() {
         {editor?.entity === 'saidas' && isWeekendOuting(form) && <div className="space-y-2 rounded-lg border border-purple-200 p-3"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" className="accent-purple-600" checked={form.dirigente_unico !== false} onChange={event => update('dirigente_unico', event.target.checked)} />Dirigente Único</label><p className="text-sm text-gray-500">{form.dirigente_unico !== false ? 'Um dirigente faz a consideração para os grupos, que depois trabalham em territórios separados.' : 'Cadastre uma saída por grupo e escolha o dirigente de cada saída.'}</p></div>}
         {editor?.entity === 'saidas' && usesGroupTerritories(form) && <p role="status" className="text-sm text-gray-600">Nos fins de semana, você pode escolher os territórios dos grupos selecionados e os que ainda estão sem grupo no mapa. Enquanto os vínculos não forem definidos, os territórios sem grupo ficam disponíveis para qualquer grupo. Depois de definir o grupo responsável no mapa, o território fica disponível apenas para ele. Com Dirigente Único, distribua os territórios entre os grupos abaixo. Desmarque a opção para cadastrar uma saída por grupo.</p>}
         {editor?.entity === 'saidas' && usesGroupTerritories(form) && !data.territorios.some(t => t.ativo && isTerritoryAllowedForOuting(t, form)) && <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">Nenhum território ativo está disponível para esses grupos. Os territórios com grupo definido no mapa ficam disponíveis apenas para o grupo responsável. Você pode salvar a programação sem territórios e preenchê-los depois.</p>}
-        {editor?.entity === 'saidas' && <><div className="grid sm:grid-cols-2 gap-4"><Field label="Data">{input('data', 'date', true)}</Field><Field label="Horário"><div className="space-y-2"><label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={form.horario === 'Pós reunião'} onChange={e => update('horario', e.target.checked ? 'Pós reunião' : '08:30')} />Pós reunião</label>{form.horario !== 'Pós reunião' && input('horario', 'time', true)}</div></Field><PublisherCombobox label="Dirigente" value={form.dirigente_publicador_id} onChange={value => update('dirigente_publicador_id', value)} publishers={data.publicadores.map(row => ({ id: row.id, nome_completo: row.nome }))} placeholder="A definir" disabled={busy} /><Field label="Local da consideração">{select('local_id', 'locais', 'A definir', setLocation)}</Field></div><Choices label="Grupos (nenhum = congregação)" options={options('grupos')} selected={form.grupos || []} onChange={value => update('grupos', value)} /><Field label="Modalidade"><select className={controlClass} value={form.modalidade} onChange={e => update('modalidade', e.target.value)}>{Object.entries(FIELD_MODES).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></Field>{form.modalidade === 'territorio' && (usesSingleFieldLeader(form) && form.grupos.length > 0 ? <WeekendGroupTerritories form={form} groups={data.grupos} territories={data.territorios} onChange={changeForm} onConsult={setRecentTerritoryId} /> : <Choices label="Territórios planejados (opcional)" options={options('territorios')} selected={form.territorios || []} onChange={chooseOutingTerritories} />)}{!editor.id && <Field label="Repetir semanalmente"><select className={controlClass} value={form.semanas} onChange={e => update('semanas', Number(e.target.value))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{i ? `${i + 1} saídas, uma por semana` : 'Somente esta saída'}</option>)}</select></Field>}{notes('observacoes', 'Observações')}</>}
+        {editor?.entity === 'saidas' && <><div className="grid sm:grid-cols-2 gap-4"><Field label="Data">{input('data', 'date', true)}</Field><Field label="Horário"><div className="space-y-2"><label className="flex gap-2 items-center text-sm"><input type="checkbox" checked={form.horario === 'Pós reunião'} onChange={e => update('horario', e.target.checked ? 'Pós reunião' : '08:30')} />Pós reunião</label>{form.horario !== 'Pós reunião' && input('horario', 'time', true)}</div></Field><PublisherCombobox label="Dirigente" value={form.dirigente_publicador_id} onChange={value => update('dirigente_publicador_id', value)} publishers={data.publicadores.map(row => ({ id: row.id, nome_completo: row.nome }))} placeholder="A definir" disabled={busy} /><Field label="Local da consideração">{select('local_id', 'locais', 'A definir', setLocation)}</Field></div><Choices label="Grupos (nenhum = congregação)" options={options('grupos')} selected={form.grupos || []} onChange={value => update('grupos', value)} /><Field label="Modalidade"><select className={controlClass} value={form.modalidade} onChange={e => update('modalidade', e.target.value)}>{Object.entries(FIELD_MODES).map(([key, label]) => <option value={key} key={key}>{label}</option>)}</select></Field>{form.modalidade === 'territorio' && (usesSingleFieldLeader(form) && form.grupos.length > 0 ? <WeekendGroupTerritories form={form} groups={data.grupos} territories={data.territorios.map(t => ({ ...t, situacao: statuses[statusOf(t.id).status] }))} onChange={changeForm} onConsult={setRecentTerritoryId} /> : <Choices label="Territórios da saída (opcional)" options={options('territorios')} selected={form.territorios || []} onChange={chooseOutingTerritories} />)}{!editor.id && <Field label="Repetir semanalmente"><select className={controlClass} value={form.semanas} onChange={e => update('semanas', Number(e.target.value))}>{Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{i ? `${i + 1} saídas, uma por semana` : 'Somente esta saída'}</option>)}</select></Field>}{notes('observacoes', 'Observações')}</>}
         {editor?.entity === 'designacoes' && form.territorio_id && <Button type="button" variant="outline" size="sm" onClick={() => setRecentTerritoryId(Number(form.territorio_id))}>Consultar últimas 3 conclusões</Button>}
         {editor?.entity === 'saidas' && form.modalidade === 'territorio' && form.territorios?.length > 0 && <div className="flex flex-wrap gap-2">{form.territorios.map(id => <Button key={id} type="button" variant="outline" size="sm" onClick={() => setRecentTerritoryId(id)}>Histórico do território {data.territorios.find(row => row.id === id)?.numero}</Button>)}</div>}
         {editor?.entity === 'saidas' && form.modalidade === 'territorio' && <div className="rounded-lg border border-purple-200 p-3 space-y-2">
-          <label className="flex items-start gap-2 text-sm font-medium"><input type="checkbox" checked={registerHandover} onChange={event => setRegisterHandover(event.target.checked)} />Registrar entrega dos territórios aos responsáveis ao salvar</label>
-          {selectedPending.map(assignment => <PendingTerritoryNotice key={assignment.id} assignment={assignment} data={data}><label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-purple-600" disabled={!registerHandover} checked={confirmedTransfers[assignment.territorio_id] === assignment.id} onChange={event => setConfirmedTransfers(current => ({ ...current, [assignment.territorio_id]: event.target.checked ? assignment.id : undefined }))} />Transferir esta pendência para o responsável pelo território nesta saída ao registrar a entrega.</label>{!registerHandover && <p>Marque registrar entrega para efetivar a transferência. Apenas planejar a saída preserva o responsável atual.</p>}{cancelAssignmentButton(assignment)}</PendingTerritoryNotice>)}
-          <p className="text-xs text-gray-500">A entrega usa a data da saída (a primeira, se houver repetição). Ao trocar o dirigente, as entregas pendentes sem progresso acompanham a alteração. Resultados, progresso e transferências preservam os responsáveis já registrados.</p>
+          <p className="text-sm font-medium">Ao salvar, os territórios serão entregues automaticamente aos responsáveis.</p>
+          {selectedPending.map(assignment => <PendingTerritoryNotice key={assignment.id} assignment={assignment} data={data}><label className="flex items-start gap-2"><input type="checkbox" className="mt-1 accent-purple-600" disabled={assignment.data_designacao > now} checked={confirmedTransfers[assignment.territorio_id] === assignment.id} onChange={event => setConfirmedTransfers(current => ({ ...current, [assignment.territorio_id]: event.target.checked ? assignment.id : undefined }))} />{form.acompanhamento?.[assignment.territorio_id]?.queued ? 'Transferir agora para esta saída. Desmarcado, aguarda a entrega anterior.' : 'Transferir a pendência para o responsável desta saída.'}</label>{assignment.data_designacao > now && <p>Já reservado para uma saída futura.</p>}{cancelAssignmentButton(assignment)}</PendingTerritoryNotice>)}
+          <p className="text-xs text-gray-500">Nas repetições, a próxima entrega será ativada ao encerrar a anterior. Ao trocar o dirigente, as entregas pendentes sem progresso acompanham a alteração. Resultados, progresso e transferências preservam os responsáveis já registrados.</p>
         </div>}
         {editor?.entity === 'locais' && <><Field label="Nome do local">{input('nome', 'text', true, { maxLength: 120 })}</Field><Field label="Endereço">{input('endereco', 'text', false, { maxLength: 2000 })}</Field><Field label="Link do mapa (opcional)">{input('mapa_url', 'url', false, { maxLength: 1000 })}</Field><Choices label="Grupos habituais" options={options('grupos')} selected={form.grupos || []} onChange={value => update('grupos', value)} />{notes('observacoes', 'Observações')}</>}
         {editor?.entity === 'territorios' && <><Field label="Número do território">{input('numero', 'number', true, { min: 1, max: 2147483647, step: 1 })}</Field>{notes('descricao', 'Descrição / bairro')}<Field label="Link do Google Maps do território (opcional)">{input('mapa_url', 'url', false, { maxLength: 1000, placeholder: 'Cole o link do território ou ponto de referência' })}</Field>{notes('referencias', 'Referências das quadras e orientações')}<Field label="Mapa do território (PDF, até 10 MB)"><input type="file" accept=".pdf,application/pdf" className={controlClass} onChange={e => setMapFile(e.target.files?.[0] || null)} /></Field>{editor.id && <FieldMapLinks territoryId={editor.id} map={data.mapas.find(map => map.territorio_id === editor.id)} />}<Field label="Quando usar este território"><select className={controlClass} value={territoryPeriod(form)} onChange={e => update('periodo', e.target.value)}>{Object.entries(TERRITORY_PERIODS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></Field></>}

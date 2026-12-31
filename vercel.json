@@ -1,5 +1,6 @@
 {
   "crons": [
+    { "path": "/api/cron/territorios", "schedule": "0 11,22 * * *" },
     {
       "path": "/api/cron/lembretes",
       "schedule": "0 13 * * *"
