@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.13.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.15.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -45,7 +45,25 @@ A permissão independente `agenda_campo` vem desmarcada. Marque **Agenda de serv
 
 O POST de consulta recebe `{"operacao":"agenda_campo","inicio":"2030-01-07","fim":"2030-01-13"}` e aceita o filtro opcional `dirigente`, com nome ou apelido, e `pagina`. O período inclusivo é de até 63 dias e pode ser passado ou futuro. A resposta traz `texto` em tabela com data, horário, tipo da saída, local, dirigente e território, além de `acesso` e `paginacao` com até 200 saídas por página; continue com `paginacao.proximaPagina` e os mesmos filtros até o valor ser nulo.
 
-Somente saídas já salvas na agenda entram. Saídas apenas planejadas pelo Assistente e ainda não salvas não aparecem, e a ausência de saídas não indica falta de programação. A consulta é somente leitura: não cria, altera nem exclui saídas e não inclui dados de moradores ou revisitas.
+A consulta inclui apenas saídas salvas. O campo `saidas` traz o ID de cada saída para a edição. Observações, dados de moradores e detalhes de revisitas ficam fora da resposta.
+
+### Mapas dos territórios
+
+Habilite **Consultar mapas dos territórios** nas permissões do Muse e salve. A permissão independente `mapas_territorios` libera apenas a consulta dos links já cadastrados. Quem receber o link compartilhável poderá visualizar o mapa. Desativar a consulta mantém os links enviados anteriormente.
+
+Para “JJ, me mande os mapas dos territórios 15 e 16”, use `POST /api/muse/v1/consulta` com `{"operacao":"mapas_territorios","numeros":[15,16]}`. Consulte até 20 números por vez. A resposta traz o cartão do aplicativo e a localização do Google Maps quando disponíveis. O cartão requer o endereço HTTPS em `APP_URL`. O registro de progresso continua sujeito às permissões do aplicativo.
+
+Para “JJ, envie os mapas da saída de amanhã”, habilite também `agenda_campo`. Consulte a agenda e identifique a saída pelo horário ou dirigente em caso de dúvida. Use os números de `saidas[].territorios` para consultar os mapas. Envie ao solicitante somente os links dos territórios pedidos.
+
+### Criar, alterar e excluir saídas
+
+Em **Configurações → Integrações → Muse**, marque **Editar agenda de campo** e salve. A opção `editar_campo` inclui a consulta `agenda_campo`. A chave existente continua válida. No planejamento de outros perfis, a edição também exige acesso a Editar Serviço de Campo. O piloto continua fechado.
+
+1. Para criar, chame `POST /api/muse/v1/campo/preparar` com, por exemplo, `{"acao":"criar","data":"2030-01-10","horario":"09:00","modalidade":"territorio","territorios":[20],"semanas":2}`. A repetição inclui a primeira data e aceita até 12 semanas. A saída pode ficar sem dirigente ou local. Para sábado, quando houver dirigente, ele deve ser superintendente de grupo ativo.
+2. Para alterar ou excluir, consulte a agenda e identifique a saída pelo ID. Se houver dúvida, pergunte. Envie ao mesmo endpoint `{"acao":"alterar","id":42,"horario":"10:00"}` ou `{"acao":"excluir","id":42}`. Campos omitidos são preservados. Use nomes para local, dirigente e grupos, e números para territórios. A exclusão é definitiva e afeta só a data selecionada.
+3. Mostre a prévia completa. Após nova mensagem explícita de aprovação, envie `propostaId` e `confirmar: true` a `POST /api/muse/v1/campo/confirmar`. Cada prévia vale 15 minutos e substitui a anterior. Se os dados mudarem, faça nova prévia. Apenas `confirmada: true` indica sucesso.
+
+As operações são para hoje ou datas futuras. Saídas com resultados ou entregas vinculadas ficam protegidas. Alterações na distribuição de territórios por grupo precisam ser feitas no aplicativo. A criação salva a agenda sem registrar entregas nem enviar notificações.
 
 ## PDFs de designações
 

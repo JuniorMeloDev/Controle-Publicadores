@@ -7,7 +7,9 @@ export const escoposMuse = {
   registrar_presencas: 'Abrir a lista da reunião e registrar presenças por nome, presencialmente ou pelo Zoom, após confirmação',
   assistencia: 'Assistência das reuniões em números gerais',
   horas: 'Horas de serviço de campo por grupo, sem nomes',
+  editar_campo: 'Criar, alterar e excluir saídas de campo após confirmação',
   agenda_campo: 'Agenda de serviço de campo — saídas, dirigentes e territórios',
+  mapas_territorios: 'Consultar mapas dos territórios — links compartilháveis e localização no Google Maps',
   avisos_recusas: 'Sininho — recusas das áreas sob minha responsabilidade, com nome, parte e data',
   pdf_designacoes: 'Gerar PDFs das escalas por link temporário. Quem receber o link poderá baixar por 10 minutos.',
   sugerir_vida_ministerio: 'Sugerir a escala de Vida e Ministério com as partes importadas',
@@ -17,6 +19,7 @@ export const escoposMuse = {
 
 export function escoposValidos(lista) {
   return Array.isArray(lista) && lista.length > 0 &&
+    (!lista.includes('editar_campo') || lista.includes('agenda_campo')) &&
     (!lista.includes('gravar_vida_ministerio') || lista.includes('sugerir_vida_ministerio')) && lista.length === new Set(lista).size &&
     lista.every(item => typeof item === 'string' && Object.hasOwn(escoposMuse, item));
 }
@@ -27,6 +30,7 @@ const campos = {
   assistencia: ['tipo'],
   horas: ['grupo', 'modo'],
   agenda_campo: ['dirigente', 'pagina'],
+  mapas_territorios: ['numeros'],
   avisos_recusas: ['apos'],
   pdf_designacoes: ['area'],
   sugerir_vida_ministerio: [],
@@ -35,6 +39,14 @@ const campos = {
 export function planoMuse(dados, hoje) {
   const op = dados?.operacao;
   if (!escoposValidos([op]) || !Object.hasOwn(campos, op)) return { erro: 'Qual consulta deseja fazer? Escolha ' + Object.keys(campos).join(', ') + '.' };
+  if (op === 'mapas_territorios') {
+    const { numeros } = dados;
+    if (Object.keys(dados).some(k => k !== 'operacao' && k !== 'numeros') ||
+        !Array.isArray(numeros) || !numeros.length || numeros.length > 20 ||
+        numeros.some(n => !Number.isInteger(n) || n < 1 || n > 2147483647))
+      return { erro: 'De quais territórios deseja os mapas? Informe até 20 números positivos por consulta.' };
+    return { acao: op, numeros: [...new Set(numeros)] };
+  }
   if (op === 'avisos_recusas') {
     if (Object.keys(dados).some(k => k !== 'operacao' && k !== 'apos') ||
         ('apos' in dados && (typeof dados.apos !== 'string' || !/^(0|[1-9]\d{0,18})$/.test(dados.apos) ||

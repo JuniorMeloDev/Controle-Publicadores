@@ -1,5 +1,5 @@
 import { formatDateBR } from './date-format.js';
-import { FIELD_MODES, fieldOutingTerritorySummary } from './field-service.js';
+import { FIELD_MODES, fieldMapUrl, fieldOutingTerritorySummary } from './field-service.js';
 
 const POR_PAGINA = 200;
 const semAcentos = 'aaaaaeeeeiiiiooooouuuucAAAAAEEEEIIIIOOOOOUUUUC';
@@ -57,5 +57,53 @@ export async function agendaCampoMuse(db, { inicio, fim, dirigente }, pagina = 1
     '| Data | Horário | Saída | Local | Dirigente | Território |\n| --- | --- | --- | --- | --- | --- |\n' +
     linhas.join('\n') +
     '\n\nSomente saídas já salvas na agenda. Saídas apenas planejadas e ainda não salvas não entram nesta consulta.';
-  return { texto, paginacao };
+  return { texto, paginacao, saidas: saidas.map(s => ({
+    id: s.id, data: s.data, horario: s.horario, modalidade: s.modalidade, local: s.local, dirigente: s.dirigente,
+    grupos: s.grupos.map(id => grupos.find(g => g.id === id)?.nome).filter(Boolean),
+    territorios: s.territorios.map(id => territorios.find(t => t.id === id)?.numero).filter(Boolean),
+  })) };
+}
+
+function googleMaps(valor) {
+  if (!valor) return null;
+  try {
+    const url = new URL(fieldMapUrl(valor));
+    if (url.protocol !== 'https:' || url.port) return null;
+    const host = url.hostname;
+    if (host === 'maps.app.goo.gl' || (host === 'goo.gl' && url.pathname.startsWith('/maps/')) ||
+        /^maps\.google\.com(?:\.br)?$/.test(host) ||
+        (/^(?:www\.)?google\.com(?:\.br)?$/.test(host) && /^\/maps(?:\/|$)/.test(url.pathname)))
+      return url.href;
+  } catch { /* Um endereço inválido não impede o envio do cartão. */ }
+  return null;
+}
+
+export async function mapasTerritoriosMuse(db, numeros, appUrl = process.env.APP_URL) {
+  const { rows } = await db.query(`SELECT t.numero, t.mapa_url, t.mapa_share_token,
+    (t.mapa_layout IS NOT NULL OR t.limites IS NOT NULL OR EXISTS (
+      SELECT 1 FROM campo_mapas m WHERE m.territorio_id=t.id AND m.chave IS NOT NULL
+    )) AS disponivel
+    FROM campo_territorios t WHERE t.ativo=TRUE AND t.numero=ANY($1::int[])`, [numeros]);
+  const base = URL.canParse(appUrl) ? new URL(appUrl) : null;
+  const origem = base?.protocol === 'https:' && !base.username && !base.password ? base.origin : null;
+  const mapas = numeros.map(numero => {
+    const t = rows.find(row => row.numero === numero);
+    if (!t) return { numero, aviso: 'Território ativo não encontrado. Confira o número.' };
+    const token = t.mapa_share_token;
+    const cartao = t.disponivel && typeof token === 'string' && /^[A-Za-z0-9_-]{43}$/.test(token);
+    const mapa = cartao && origem ? origem + '/mapa-territorio/' + token : null;
+    const localizacao = googleMaps(t.mapa_url);
+    const avisos = [];
+    if (!mapa) avisos.push(cartao ? 'Configure o endereço HTTPS do aplicativo para abrir o mapa.' : 'Mapa compartilhável indisponível.');
+    if (!localizacao) avisos.push('Localização do Google Maps indisponível.');
+    return { numero, ...(mapa && { mapa }), ...(localizacao && { localizacao }),
+      ...(avisos.length && { aviso: avisos.join(' ') }) };
+  });
+  const texto = mapas.map(m => [
+    '🗺️ *Território ' + m.numero + '*',
+    m.mapa && 'Mapa do território\n' + m.mapa,
+    m.localizacao && '📍 Google Maps\n' + m.localizacao,
+    m.aviso,
+  ].filter(Boolean).join('\n\n')).join('\n\n');
+  return { mapas, texto };
 }

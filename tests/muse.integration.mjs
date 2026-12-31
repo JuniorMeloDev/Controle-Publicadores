@@ -1,3 +1,6 @@
+import { agendaCampoMuse, mapasTerritoriosMuse } from '../app/lib/muse-campo.js';
+import * as campoModelo from '../app/lib/field-service.js';
+import { fieldError, mutateFieldService } from '../app/lib/field-service-server.js';
 import { meetingVisitors, validateMeetingVisitors } from '../app/lib/meeting-visitors.js';
 import { getCalendarContext, withCalendarState } from '../app/lib/meeting-calendar-service.js';
 import { gravarAtribuicoesVidaMinisterio } from '../app/lib/life-ministry-save.js';
@@ -40,7 +43,9 @@ try {
     getActiveAssignments: async () => ativas,
   });
   const deps = {
-    ...server, ...muse, randomBytes, getUserIdFromRequest: () => id, getRefusalUpdates,
+    ...server, ...muse, agendaCampoMuse,
+    mapasTerritoriosMuse: (client, numeros) => mapasTerritoriosMuse(client, numeros, 'https://example.test'),
+    randomBytes, getUserIdFromRequest: () => id, getRefusalUpdates,
     poolMuse: { connect: async () => ({ query: db.query.bind(db), release() {} }) },
     executarConsultaAssistente: async (client, permissoes, plano) => {
       assert.equal((await client.query('SHOW transaction_read_only')).rows[0].transaction_read_only, 'on');
@@ -323,9 +328,11 @@ try {
   assert.equal(await quantidade(), 4);
   await alterar(escrita, leitura);
   assert.equal((await gravar(proposta)).status, 403);
+  const fonteAcao = readFileSync(new URL('../app/lib/muse-acao.js', import.meta.url), 'utf8')
+    .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
   const fontePresencas = readFileSync(new URL('../app/lib/muse-presencas.js', import.meta.url), 'utf8')
     .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
-  const presencas = vm.runInNewContext(fontePresencas + '\nprocessarPresencasMuse', {
+  const presencas = vm.runInNewContext(fonteAcao + fontePresencas + '\nprocessarPresencasMuse', {
     ...contexto, URL, process: { env: { APP_URL: 'https://example.test' } }, meetingVisitors, validateMeetingVisitors, randomUUID, getCalendarContext, withCalendarState, ...calendar, todayInBrazil: () => '2030-01-09',
   });
   const chamar = (dados, confirmar = false) => presencas(req('POST', dados, cred.chave), confirmar);
@@ -402,5 +409,77 @@ try {
   assert.equal(await contar(), 5);
   assert.deepEqual(await verVisitas(), { visitantes: 2, visitantes_presencial: 0, visitantes_zoom: 2 });
   assert.equal((await prepararVisitas(mista)).propostaId, undefined);
+  {
+    const fonteCampo = readFileSync(new URL('../app/lib/muse-saidas.js', import.meta.url), 'utf8')
+      .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
+    const campo = vm.runInNewContext(fonteAcao + fonteCampo + '\nprocessarCampoMuse', {
+      ...contexto, ...campoModelo, fieldError, mutateFieldService, todayInBrazil: () => '2030-01-09',
+    });
+    const prepararCampo = dados => campo(req('POST', dados, cred.chave), false);
+    const gravarCampo = propostaId => campo(req('POST', { propostaId, confirmar: true }, cred.chave), true);
+    await db.query('UPDATE muse_piloto SET consultas=0');
+    await alterar(['registrar_visitantes','registrar_presencas'], ['agenda_campo']);
+    const criar = { acao: 'criar', data: '2030-01-10', horario: '09:00', modalidade: 'territorio',
+      local: 'Ponto Alfa', dirigente: 'Perfil A', territorios: [20], semanas: 2 };
+    assert.equal((await prepararCampo(criar)).status, 403);
+    await alterar(['agenda_campo'], ['agenda_campo','editar_campo']);
+    await db.query('ALTER TABLE grupos ADD COLUMN nome_grupo text, ADD COLUMN superintendente_id int');
+    await db.query('CREATE TEMP TABLE campo_locais(id int, nome text, ativo boolean)');
+    await db.query("INSERT INTO campo_locais VALUES (1,'Ponto Alfa',true)");
+    await db.query('CREATE TEMP TABLE campo_territorios(id int, numero int, ativo boolean, mapa_grupo_id int)');
+    await db.query('INSERT INTO campo_territorios VALUES (7,20,true,null)');
+    await db.query('CREATE TEMP TABLE campo_saida_resultados(saida_id int, territorio_id int, designacao_id int)');
+    await db.query(`CREATE TEMP TABLE campo_designacoes(id int, observacoes text, data_designacao date, data_conclusao date,
+      data_transferencia date, designacao_anterior_id int, quadras_concluidas int[])`);
+    await db.query(`CREATE TEMP TABLE campo_saidas(id serial primary key, data date, horario text, modalidade text, local_id int,
+      dirigente_id int, dirigente_publicador_id int, grupos int[], territorios int[], observacoes text,
+      dirigente_unico boolean, territorios_por_grupo jsonb)`);
+    const totalCampo = async () => (await db.query('SELECT COUNT(*)::int AS n FROM campo_saidas')).rows[0].n;
+    assert.equal((await prepararCampo({ ...criar, dirigente: 'Perfil' })).status, 422);
+    assert.equal((await prepararCampo({ ...criar, data: '2030-01-12' })).status, 422);
+    const previaCampo = await (await prepararCampo(criar)).json();
+    assert.deepEqual(previaCampo.datas, ['2030-01-10','2030-01-17']);
+    assert.equal(await totalCampo(), 0);
+    assert.equal((await gravarCampo(randomUUID())).status, 409);
+    assert.equal((await gravarCampo(previaCampo.propostaId)).status, 200);
+    assert.equal((await gravarCampo(previaCampo.propostaId)).status, 200);
+    assert.equal(await totalCampo(), 2);
+    assert.equal((await prepararCampo(criar)).status, 409);
+    const editar = { acao: 'alterar', id: 1, horario: '10:00' };
+    const antiga = await (await prepararCampo(editar)).json();
+    await db.query("UPDATE campo_saidas SET observacoes='Preservar' WHERE id=1");
+    assert.equal((await gravarCampo(antiga.propostaId)).status, 409);
+    const nova = await (await prepararCampo(editar)).json();
+    assert.equal(nova.antes.horario, '09:00');
+    assert.equal(nova.depois.horario, '10:00');
+    assert.equal((await gravarCampo(nova.propostaId)).status, 200);
+    assert.deepEqual((await db.query('SELECT horario, observacoes, territorios FROM campo_saidas WHERE id=1')).rows[0],
+      { horario: '10:00', observacoes: 'Preservar', territorios: [7] });
+    const excluir = { acao: 'excluir', id: 1 };
+    const remocao = await (await prepararCampo(excluir)).json();
+    await db.query('INSERT INTO campo_saida_resultados VALUES (1,7,NULL)');
+    assert.equal((await gravarCampo(remocao.propostaId)).status, 409);
+    const outra = await (await prepararCampo({ ...excluir, id: 2 })).json();
+    assert.equal((await gravarCampo(outra.propostaId)).status, 200);
+    assert.equal(await totalCampo(), 1);
+    await alterar(['agenda_campo','editar_campo'], ['agenda_campo']);
+    assert.equal((await gravarCampo(outra.propostaId)).status, 403);
+    await db.query('UPDATE muse_piloto SET consultas=0');
+    await db.query('ALTER TABLE campo_territorios ADD COLUMN mapa_share_token text, ADD COLUMN mapa_url text, ADD COLUMN limites jsonb, ADD COLUMN mapa_layout jsonb');
+    await db.query('CREATE TEMP TABLE campo_mapas(territorio_id int, chave text)');
+    await db.query("UPDATE campo_territorios SET mapa_share_token=repeat('a',43), mapa_layout='{}'::jsonb");
+    await db.query("INSERT INTO campo_territorios(id,numero,ativo,mapa_share_token,limites) VALUES (8,21,false,repeat('b',43),'{}')");
+    const consulta = dados => api.POST(req('POST', dados, cred.chave));
+    const agenda = await (await consulta({ operacao: 'agenda_campo', inicio: criar.data, fim: criar.data })).json();
+    assert.deepEqual(agenda.saidas[0].territorios, [20]);
+    assert.ok(!JSON.stringify(agenda).includes('a'.repeat(43)));
+    const mapas = { operacao: 'mapas_territorios', numeros: [20, 21] };
+    assert.equal((await consulta(mapas)).status, 403);
+    await alterar(['agenda_campo'], ['mapas_territorios']);
+    const links = await (await consulta(mapas)).json();
+    assert.equal(links.mapas[0].mapa, 'https://example.test/mapa-territorio/' + 'a'.repeat(43));
+    assert.ok(!JSON.stringify(links).includes('b'.repeat(43)));
+    assert.equal((await consulta({ operacao: 'agenda_campo', inicio: criar.data, fim: criar.data })).status, 403);
+  }
   console.log('Muse — integração com PostgreSQL concluída em tabelas temporárias.');
 } finally { await db.end(); }

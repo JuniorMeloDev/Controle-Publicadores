@@ -44,7 +44,8 @@ function sameTerritoriesByGroup(current, previous) {
   return [...groups].every(id => sameIds(current[id], previous[id]));
 }
 
-export async function mutateFieldService(client, body) {
+export async function mutateFieldService(client, body, { validateOutingOnly = false } = {}) {
+  if (validateOutingOnly && (body?.entity !== 'saidas' || body.action !== 'save' || body.registrar_entrega)) throw fieldError('Prévia inválida.');
   if (body && ['result', 'batch', 'import'].includes(body.action)) return mutateFieldBatch(client, body, mutateFieldService);
   if (!body || !Object.hasOwn(tables, body.entity)) throw fieldError('Cadastro inválido.');
   const table = tables[body.entity];
@@ -163,6 +164,7 @@ export async function mutateFieldService(client, body) {
       [date, record.horario, record.id, record.dirigente_publicador_id, record.grupos]);
       if (conflicts.rows.length) throw fieldError(`Já existe uma saída para o dirigente ou os grupos em ${date.split('-').reverse().join('/')} às ${record.horario}.`, 409);
     }
+    if (validateOutingOnly) continue;
     const columns = Object.keys(record).filter(key => !['id', 'semanas'].includes(key));
     const values = columns.map(key => record[key]);
     let sql;
@@ -172,6 +174,7 @@ export async function mutateFieldService(client, body) {
     } else sql = `INSERT INTO ${table} (${columns.join(', ')}) VALUES (${columns.map((_, index) => `$${index + 1}`).join(', ')}) RETURNING id`;
     created.push((await client.query(sql, values)).rows[0].id);
   }
+  if (validateOutingOnly) return { dates };
   const syncDeliveries = body.entity === 'saidas' && linkedDeliveries.length > 0;
   const deliveryChanges = [], transfers = [];
   if (handover || syncDeliveries) {

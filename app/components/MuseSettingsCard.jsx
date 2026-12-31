@@ -7,9 +7,11 @@ import MuseAccessPanel from './MuseAccessPanel';
 
 const botao = 'inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50';
 const data = valor => new Date(valor).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const permiteGravacao = id => ['substituir', 'gravar_vida_ministerio', 'registrar_presencas', 'registrar_visitantes'].includes(id);
+const permiteGravacao = id => ['editar_campo', 'substituir', 'gravar_vida_ministerio', 'registrar_presencas', 'registrar_visitantes'].includes(id);
 const eventos = {
   registrar_visitantes: 'Registro de visitantes',
+  mapas_territorios: 'Mapas dos territórios',
+  preparar_campo: 'Prévia da saída de campo', confirmar_campo: 'Gravação de saída de campo',
   abrir_presencas: 'Abertura da lista de presença', registrar_presencas: 'Registro de presenças', preparar_presencas: 'Prévia de presenças', confirmar_presencas: 'Confirmação de presenças',
   gravar_vida_ministerio: 'Gravação da escala de Vida e Ministério',
   sugerir_vida_ministerio: 'Prévia de Vida e Ministério',
@@ -98,6 +100,8 @@ export default function MuseSettingsCard() {
       'Para visitantes use prepararPresencas. Confira a modalidade e se a quantidade é total ou acréscimo. Preserve modalidades não mencionadas e mostre os valores antes e depois.',
       'Para fazer a chamada ou registrar a assistência de uma reunião, use abrirListaPresencas e envie o link oficial. Não gere uma página própria nem peça uma lista de nomes. A finalização é no aplicativo.',
       'Para registrar presenças por nome no chat use prepararPresencas. Confira data, nomes e modalidade, apresente a prévia completa e aguarde nova mensagem explícita antes de confirmarPresencas. Nunca registre presenças automaticamente.',
+      'Para mapas e localização use mapas_territorios com os números solicitados. Para mapas de uma saída, consulte agenda_campo, esclareça qual saída se houver dúvida e use os números de saidas[].territorios. Envie os links retornados somente ao solicitante.',
+      'Para criar, editar ou excluir saídas use prepararSaidaCampo. Para alterar ou excluir consulte agenda_campo antes e use o ID retornado. Mostre a prévia completa, pergunte se houver dúvida e só use confirmarSaidaCampo após nova confirmação explícita.',
       'Para montar escalas de Vida e Ministério use sugerir_vida_ministerio. A agenda só mostra partes já atribuídas. Não peça a apostila antes de consultar a programação importada.',
       'Para gravar a escala, apresente a prévia completa e aguarde uma nova mensagem de aprovação explícita. Só então use confirmarEscalaVidaMinisterio com o propostaId recebido. Nunca grave automaticamente.',
       'Para recomendar substitutos use sempre sugerirSubstitutos. Respeite o requisito da parte e indique apenas os nomes retornados. Nunca deduza elegibilidade pela escala ou histórico.',
@@ -150,14 +154,17 @@ export default function MuseSettingsCard() {
             onChange={e => { setAviso(''); const lista = new Set(escopos);
               if (e.target.checked) {
                 lista.add(id);
+                if (id === 'editar_campo') lista.add('agenda_campo');
                 if (id === 'gravar_vida_ministerio') lista.add('sugerir_vida_ministerio');
               } else {
                 lista.delete(id);
+                if (id === 'agenda_campo') lista.delete('editar_campo');
                 if (id === 'sugerir_vida_ministerio') lista.delete('gravar_vida_ministerio');
               }
               setRascunho([...lista]); }} />
-          {permiteGravacao(id) ? <span><strong>{id.startsWith('registrar_') ? 'Editar assistência' : 'Alterar escala'}</strong><br />{label}</span> : label}
+          {permiteGravacao(id) ? <span><strong>{id === 'editar_campo' ? 'Editar agenda de campo' : id.startsWith('registrar_') ? 'Editar assistência' : 'Alterar escala'}</strong><br />{label}</span> : label}
         </label>)}
+        {escopos.includes('mapas_territorios') && <p className="sm:col-span-2 text-sm">Quem receber o link compartilhável poderá visualizar o mapa. Desmarcar esta opção impede novas consultas pelo Muse e mantém os links já enviados.</p>}
         {escopos.some(permiteGravacao) && <p className="sm:col-span-2 rounded-lg border border-amber-500 p-3">
           Esta chave poderá gravar as alterações selecionadas. Configure o Muse para sempre pedir sua aprovação antes de confirmar. O aplicativo valida a proposta, mas não vê quem respondeu na conversa. Cada prévia vale por 15 minutos e substitui a anterior.
         </p>}

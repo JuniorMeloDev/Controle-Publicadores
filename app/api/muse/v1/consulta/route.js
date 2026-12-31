@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { criarLinkPdf } from '@/app/lib/muse-link-pdf';
 import { dadosPdfMuse } from '@/app/lib/muse-pdf';
-import { agendaCampoMuse } from '@/app/lib/muse-campo';
+import { agendaCampoMuse, mapasTerritoriosMuse } from '@/app/lib/muse-campo';
 import { sugerirParaAvisoMuse } from '@/app/lib/muse-substituicoes';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusalUpdates } from '@/app/lib/assignment-refusals';
@@ -63,7 +63,8 @@ export async function POST(request) {
       : undefined;
     const pdf = evento === 'pdf_designacoes';
     const campo = evento === 'agenda_campo';
-    const resultado = pdf ? await dadosPdfMuse(db, plano) : campo
+    const mapas = evento === 'mapas_territorios';
+    const resultado = mapas ? await mapasTerritoriosMuse(db, plano.numeros) : pdf ? await dadosPdfMuse(db, plano) : campo
       ? await agendaCampoMuse(db, plano, dados.pagina ?? 1) : sininho
       ? await getRefusalUpdates(db, piloto.publicador_id, hoje, plano.apos, sugerir)
       : await executarConsultaAssistente(db, permissoes, plano, hoje, opcoes);
@@ -125,7 +126,7 @@ export async function POST(request) {
       return respostaMuse(resposta);
     }
     await auditarMuse(db, evento, 200);
-    return respostaMuse({ operacao: evento, acesso: atual, texto, paginacao: resultado.paginacao });
+    return respostaMuse({ operacao: evento, acesso: atual, texto, ...(mapas && { mapas: resultado.mapas }), ...(campo && { saidas: resultado.saidas ?? [] }), paginacao: resultado.paginacao });
   } catch {
     await db?.query('ROLLBACK').catch(() => {});
     if (evento) await auditarMuse(db, evento, 503).catch(() => {});

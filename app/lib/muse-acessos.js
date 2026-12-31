@@ -13,6 +13,8 @@ export const recursosMuse = {
   registrar_presencas: 'Registrar presenças individuais após confirmação',
   assistencia: 'Ver assistência geral das reuniões',
   horas: 'Ver horas por grupo, sem nomes',
+  editar_campo: 'Criar, alterar e excluir saídas de campo após confirmação',
+  mapas_territorios: 'Consultar mapas dos territórios',
   agenda_campo: 'Ver a agenda de serviço de campo',
   avisos_recusas: 'Receber as recusas destinadas à conta',
   ...Object.fromEntries(areasMuse.flatMap(area => [
@@ -28,7 +30,8 @@ export function recursosDisponiveis(conta) {
   for (const op of ['designacoes', 'confirmacoes', 'assistencia', 'horas']) {
     if (podeConsultar(permissoes, op === 'horas' ? 'horas-servico' : op)) disponiveis.push(op);
   }
-  if (podeConsultar(permissoes, 'agenda-campo')) disponiveis.push('agenda_campo');
+  if (podeConsultar(permissoes, 'planejar-campo')) disponiveis.push('editar_campo');
+  if (podeConsultar(permissoes, 'agenda-campo')) disponiveis.push('agenda_campo', 'mapas_territorios');
   if (permissoes.pages.reunioes && permissoes.actions.reunioes_editar) disponiveis.push('registrar_presencas', 'registrar_visitantes');
   if (disponiveis.includes('designacoes') && permissoes.actions.designacoes_pdf) disponiveis.push('pdf_designacoes');
   if (conta.areas.length || permissoes.actions.designacoes_confirmacoes) disponiveis.push('avisos_recusas');
@@ -45,6 +48,7 @@ export function recursosDisponiveis(conta) {
 
 export function selecaoValida(selecao, disponiveis) {
   return Array.isArray(selecao) &&
+    (!selecao.includes('editar_campo') || selecao.includes('agenda_campo')) &&
     (!selecao.includes('gravar_vida_ministerio') || selecao.includes('sugerir_vida_ministerio')) && new Set(selecao).size === selecao.length &&
     selecao.every(op => disponiveis.includes(op) && (!op.startsWith('substituir:') ||
       selecao.includes(op.replace('substituir:', 'sugerir:'))));
