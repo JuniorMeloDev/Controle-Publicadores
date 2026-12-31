@@ -55,6 +55,8 @@ Para “JJ, me mande os mapas dos territórios 15 e 16”, use `POST /api/muse/v
 
 Para “JJ, envie os mapas da saída de amanhã”, habilite também `agenda_campo`. Consulte a agenda e identifique a saída pelo horário ou dirigente em caso de dúvida. Use `{"operacao":"mapas_territorios","saidaId":42}` com o ID retornado. O aplicativo monta a mensagem com data, horário, dirigente, grupos, modalidade e distribuição dos mapas. Os grupos sem território mantêm a indicação “Territórios a definir”. Observações internas, referências e histórico de trabalho ficam fora do texto.
 
+Para consultar as regras vigentes e os números dos territórios vinculados a cada grupo, envie `incluirDistribuicao: true` na consulta `agenda_campo`. A resposta inclui `distribuicao` mesmo quando a agenda está vazia. As regras são editadas em **Designações → Serviço de Campo → Regras** e são as mesmas usadas pelo Assistente.
+
 Desde a versão 1.17.2, quando há links em `mapas_territorios`, o campo `formato` indica `bloco_codigo`. A JJ deve apresentar `texto` em um único bloco de código copiável sem linguagem, com os links e asteriscos literais. Copie o conteúdo do bloco e cole na conversa de destino para usar a formatação do WhatsApp. As respostas sem links usam `texto_simples`. A exibição final depende do cliente. O compartilhamento manual do aplicativo continua usando o texto original.
 
 ### Criar, alterar e excluir saídas
@@ -62,6 +64,10 @@ Desde a versão 1.17.2, quando há links em `mapas_territorios`, o campo `format
 Em **Configurações → Integrações → Muse**, marque **Editar agenda de campo** e salve. A opção `editar_campo` inclui a consulta `agenda_campo`. A chave existente continua válida. No planejamento de outros perfis, a edição também exige acesso a Editar Serviço de Campo. O piloto continua fechado.
 
 1. Para criar, chame `POST /api/muse/v1/campo/preparar` com, por exemplo, `{"acao":"criar","data":"2030-01-10","horario":"09:00","modalidade":"territorio","dirigente":"Ana Silva","territorios":[20],"semanas":2}`. A repetição inclui a primeira data e aceita até 12 semanas. Ao incluir territórios, informe o dirigente. O local é opcional. O dirigente pode ser qualquer publicador cadastrado, inclusive aos sábados.
+
+Para sugerir territórios por grupo em uma saída de fim de semana, envie `sugerirPorGrupo: true` e omita as listas de territórios. Se os grupos forem omitidos, entram os grupos ativos. O aplicativo respeita o mapa, o período, as reservas, as entregas abertas, a prioridade e o intervalo salvo. O número na regra do dia indica quantos territórios serão sugeridos por grupo. Para uma distribuição informada pelo usuário, envie `territoriosPorGrupo: [{"grupo":"Grupo Alfa","territorios":[20]}]`. Mostre a distribuição e os avisos retornados antes de pedir confirmação.
+
+Depois de publicar esta alteração, reimporte o OpenAPI 1.19.0 e atualize as instruções do JJ em **Configurações → Integrações → Muse**.
 2. Para alterar ou excluir, consulte a agenda e identifique a saída pelo ID. Se houver dúvida, pergunte. Envie ao mesmo endpoint `{"acao":"alterar","id":42,"horario":"10:00"}` ou `{"acao":"excluir","id":42}`. Campos omitidos são preservados. Use nomes para local, dirigente e grupos, e números para territórios. A exclusão é definitiva e afeta só a data selecionada.
 3. Mostre a prévia completa. Após nova mensagem explícita de aprovação, envie `propostaId` e `confirmar: true` a `POST /api/muse/v1/campo/confirmar`. Cada prévia vale 15 minutos e substitui a anterior. Se os dados mudarem, faça nova prévia. Apenas `confirmada: true` indica sucesso.
 

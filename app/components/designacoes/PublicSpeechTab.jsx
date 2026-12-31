@@ -30,6 +30,7 @@ import { PublicSpeechHistory, PublicSpeechHistoryEntries } from './PublicSpeechH
 import { HistorySidebar } from '@/app/components/designacoes/HistorySidebar';
 import { useDesignationPeriod } from './DesignationPeriodContext';
 import { DesignationPeriodFilters, designationToolbarClass, designationActionClass, designationListHeaderClass } from './DesignationLayout';
+import { DesignationRules } from './DesignationRules';
 
 // Helper to format date consistent with backend
 const formatDate = (dateStr) => {
@@ -355,6 +356,7 @@ export function PublicSpeechTab() {
                 )}
 
                 <div className="grid grid-cols-2 gap-2 w-full sm:flex sm:flex-wrap sm:w-auto">
+                    <DesignationRules id="discursos_publicos" className={designationActionClass} />
                     <PublicSpeechHistory history={history} loading={loading} error={error} />
                     <Button
                         variant="outline"

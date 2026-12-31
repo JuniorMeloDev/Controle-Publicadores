@@ -137,7 +137,8 @@ export async function POST(request) {
       return respostaMuse(resposta);
     }
     await auditarMuse(db, evento, 200);
-    return respostaMuse({ operacao: evento, acesso: atual, texto, ...(campo && { saidas: resultado.saidas ?? [] }), paginacao: resultado.paginacao });
+    return respostaMuse({ operacao: evento, acesso: atual, texto, ...(campo && { saidas: resultado.saidas ?? [],
+      ...(resultado.distribuicao && { distribuicao: resultado.distribuicao }) }), paginacao: resultado.paginacao });
   } catch {
     await db?.query('ROLLBACK').catch(() => {});
     if (evento) await auditarMuse(db, evento, 503).catch(() => {});

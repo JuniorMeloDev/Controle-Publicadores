@@ -1,6 +1,8 @@
 import { buildFieldOutingMessage, buildTerritoryMessage } from './field-service-share.js';
 import { formatDateBR } from './date-format.js';
 import { FIELD_MODES, fieldMapUrl, fieldOutingTerritorySummary } from './field-service.js';
+import { responsavelDasRegrasDoAssistente } from './assistente/regras.js';
+import { lerRegrasSetoriais, setoresComRegras } from './assistente/regras-setoriais.js';
 
 const POR_PAGINA = 200;
 const semAcentos = 'aaaaaeeeeiiiiooooouuuucAAAAAEEEEIIIIOOOOOUUUUC';
@@ -13,7 +15,17 @@ const celula = valor => String(valor ?? '').replaceAll('|', '\\|').replace(/\s*\
 
 // Somente saídas já salvas em campo_saidas. Não inclui observações nem
 // dados de moradores/revisitas.
-export async function agendaCampoMuse(db, { inicio, fim, dirigente }, pagina = 1) {
+export async function agendaCampoMuse(db, { inicio, fim, dirigente, incluirDistribuicao }, pagina = 1) {
+  let contexto = {};
+  if (incluirDistribuicao) {
+    const setor = setoresComRegras.find(item => item.id === 'servico_campo');
+    const [salvas] = await lerRegrasSetoriais(db, await responsavelDasRegrasDoAssistente(db), [setor]);
+    const { rows: mapa } = await db.query(`SELECT t.numero, t.periodo, g.nome_grupo AS grupo
+      FROM campo_territorios t LEFT JOIN grupos g ON g.id=t.mapa_grupo_id
+      WHERE t.ativo ORDER BY g.nome_grupo NULLS LAST, t.numero`);
+    contexto = { distribuicao: { regras: salvas?.textos || [], mapa,
+      criterio: 'No fim de semana, use o mapa para distribuir territórios pelos grupos participantes. Territórios sem grupo podem preencher vagas. O dirigente único pode ser qualquer publicador. A entrega vai ao dirigente no próprio grupo e ao superintendente nos demais.' } };
+  }
   const termos = dirigente ? normalizar(dirigente).split(' ').filter(Boolean) : [];
   const filtro = termos.length
     ? `AND p.id IS NOT NULL AND concat_ws(' ', ${normalizarNomeSQL('p.nome_completo')},
@@ -36,7 +48,7 @@ export async function agendaCampoMuse(db, { inicio, fim, dirigente }, pagina = 1
   const periodo = inicio === fim ? formatDateBR(inicio) : `${formatDateBR(inicio)} a ${formatDateBR(fim)}`;
   const paginacao = { pagina, paginas, total, proximaPagina: pagina < paginas ? pagina + 1 : null };
   if (!saidas.length) {
-    return { paginacao, texto: `Nenhuma saída de campo salva na agenda no período de ${periodo}` +
+    return { ...contexto, paginacao, texto: `Nenhuma saída de campo salva na agenda no período de ${periodo}` +
       (dirigente ? ` para o dirigente ${dirigente}` : '') +
       '. Saídas apenas planejadas e ainda não salvas não entram nesta consulta.' };
   }
@@ -58,7 +70,7 @@ export async function agendaCampoMuse(db, { inicio, fim, dirigente }, pagina = 1
     '| Data | Horário | Saída | Local | Dirigente | Território |\n| --- | --- | --- | --- | --- | --- |\n' +
     linhas.join('\n') +
     '\n\nSomente saídas já salvas na agenda. Saídas apenas planejadas e ainda não salvas não entram nesta consulta.';
-  return { texto, paginacao, saidas: saidas.map(s => ({
+  return { ...contexto, texto, paginacao, saidas: saidas.map(s => ({
     id: s.id, data: s.data, horario: s.horario, modalidade: s.modalidade, local: s.local, dirigente: s.dirigente,
     grupos: s.grupos.map(id => grupos.find(g => g.id === id)?.nome).filter(Boolean),
     territorios: s.territorios.map(id => territorios.find(t => t.id === id)?.numero).filter(Boolean),

@@ -6,8 +6,14 @@ export const setoresComRegras = [
   { id: 'servico_campo', nome: 'Serviço de Campo', permissao: 'servico_campo_editar', termo: 'servi[cç]o de campo', assunto: /\b(?:servi[cç]o de campo|prega[cç][aã]o|territ[oó]rios?|considera[cç](?:[aã]o|[oõ]es) de campo)\b/iu },
 ];
 
+export const setoresDasDesignacoes = [
+  ...setoresComRegras,
+  { id: 'vida_ministerio', nome: 'Vida e Ministério', permissao: 'designacoes_salvar', assunto: /vida e minist[eé]rio/iu },
+  { id: 'privilegios_mecanicos', nome: 'Privilégios Mecânicos', permissao: 'privilegios_mecanicos_editar', assunto: /privil[eé]gios mec[aâ]nicos/iu },
+];
+
 export function chaveDaRegraDeCampo(linha) {
-  return /^(prioridade dos territorios|intervalo minimo|terca|quarta|quinta|sexta|sabado)(?:-feira)?\s*:/.exec(
+  return /^(prioridade dos territorios|intervalo minimo|segunda|terca|quarta|quinta|sexta|sabado|domingo)(?:-feira)?\s*:/.exec(
     linha.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase())?.[1];
 }
 
@@ -20,7 +26,7 @@ export function limitesDePrioridade(linha) {
 
 export function setoresPermitidosParaRegras(permissoes) {
   if (!isAllowed(permissoes, 'designacoes')) return [];
-  return setoresComRegras.filter(setor => isAllowed(permissoes, setor.permissao, 'actions'));
+  return setoresDasDesignacoes.filter(setor => isAllowed(permissoes, setor.permissao, 'actions'));
 }
 
 export function interpretarRegrasSetoriais(pergunta) {
@@ -35,10 +41,10 @@ export function interpretarRegrasSetoriais(pergunta) {
 }
 
 function assuntosDaConversa(pergunta, mensagens) {
-  const atuais = setoresComRegras.filter(setor => setor.assunto.test(pergunta));
+  const atuais = setoresDasDesignacoes.filter(setor => setor.assunto.test(pergunta));
   if (atuais.length || !/^(?:e\b|agora\b|ent[aã]o\b|nesse caso\b|nessa escala\b)/iu.test(pergunta)) return atuais;
   const anterior = mensagens.findLast(msg => msg.role === 'user');
-  return setoresComRegras.filter(setor => setor.assunto.test(anterior?.content || ''));
+  return setoresDasDesignacoes.filter(setor => setor.assunto.test(anterior?.content || ''));
 }
 
 async function tabelaDisponivel(db) {

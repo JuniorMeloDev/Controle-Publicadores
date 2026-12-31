@@ -12,7 +12,8 @@ export default function MinhasRegras({ regras, onClose }) {
     { id: 'mecanicas', nome: 'Privilégios Mecânicos', textos: regras.mecanicas },
     { id: 'vida-ministerio', nome: 'Vida e Ministério', textos: regras.vidaMinisterio },
     { id: 'substituicoes', nome: 'Substituições', textos: regras.substituicoes?.nomes || [] },
-    ...regras.setoriais,
+    ...regras.setoriais.map(setor => ['vida_ministerio', 'privilegios_mecanicos'].includes(setor.id)
+      ? { ...setor, nome: `Orientações de ${setor.nome}` } : setor),
   ];
 
   function navegarGuias(event) {
@@ -57,7 +58,7 @@ export default function MinhasRegras({ regras, onClose }) {
           {guia.id === 'vida-ministerio' && <p className="border-t border-gray-200 pt-3 text-sm text-gray-600">
             Envie cada regra pelo chat começando com “Adicione uma regra para Vida e Ministério”. Ela só será aplicada depois que o super admin aprovar a sugestão.
           </p>}
-          {!['exclusoes', 'substituicoes', 'vida-ministerio'].includes(guia.id) && <p className="border-t border-gray-200 pt-3 text-sm text-gray-600">
+          {!['exclusoes', 'substituicoes', 'vida-ministerio', 'vida_ministerio', 'privilegios_mecanicos'].includes(guia.id) && <p className="border-t border-gray-200 pt-3 text-sm text-gray-600">
             Para acrescentar regras, comece a mensagem com “Adicione uma regra para {guia.nome}”.
           </p>}
           {guia.id === 'servico_campo' && <p className="text-sm text-gray-600">

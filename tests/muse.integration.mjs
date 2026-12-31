@@ -2,7 +2,11 @@ import { dadosPdfMuse, gerarPdfMuse } from '../app/lib/muse-pdf.js';
 import { agendaCampoMuse, mapasTerritoriosMuse, mensagemSaidaMuse } from '../app/lib/muse-campo.js';
 import { fieldTerritoryResponsible } from '../app/lib/field-territory-responsibility.js';
 import * as campoModelo from '../app/lib/field-service.js';
-import { fieldError, mutateFieldService } from '../app/lib/field-service-server.js';
+import { fieldError, mutateFieldService, readFieldService } from '../app/lib/field-service-server.js';
+import { generateFieldSchedule } from '../app/lib/field-planner.js';
+import { prioridadeDosTerritorios } from '../app/lib/assistente/campo.js';
+import { responsavelDasRegrasDoAssistente } from '../app/lib/assistente/regras.js';
+import * as regrasSetoriais from '../app/lib/assistente/regras-setoriais.js';
 import { meetingVisitors, validateMeetingVisitors } from '../app/lib/meeting-visitors.js';
 import { getCalendarContext, withCalendarState } from '../app/lib/meeting-calendar-service.js';
 import { gravarAtribuicoesVidaMinisterio } from '../app/lib/life-ministry-save.js';
@@ -416,7 +420,8 @@ try {
     const fonteCampo = readFileSync(new URL('../app/lib/muse-saidas.js', import.meta.url), 'utf8')
       .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
     const campo = vm.runInNewContext(fonteAcao + fonteCampo + '\nprocessarCampoMuse', {
-      ...contexto, ...campoModelo, fieldTerritoryResponsible, fieldError, mutateFieldService, todayInBrazil: () => '2030-01-09',
+      ...contexto, ...campoModelo, ...regrasSetoriais, fieldTerritoryResponsible, fieldError, mutateFieldService,
+      readFieldService, generateFieldSchedule, prioridadeDosTerritorios, responsavelDasRegrasDoAssistente, todayInBrazil: () => '2030-01-09',
     });
     const prepararCampo = dados => campo(req('POST', dados, cred.chave), false);
     const gravarCampo = propostaId => campo(req('POST', { propostaId, confirmar: true }, cred.chave), true);
@@ -519,7 +524,32 @@ try {
       '', '*Grupo Beta*', '🧭 *TERRITÓRIO 20*', '🗺️ *MAPA DO TERRITÓRIO:*',
       'https://example.test/mapa-territorio/' + 'a'.repeat(43), '', '*Grupo Alfa*', 'Territórios a definir',
     ].join('\n'));
-    await alterar(['mapas_territorios', 'agenda_campo'], ['mapas_territorios']);
+    await alterar(['mapas_territorios', 'agenda_campo'], ['agenda_campo', 'editar_campo']);
+    await db.query('UPDATE muse_piloto SET consultas=0');
+    await db.query("UPDATE grupos SET superintendente_id=(SELECT dirigente_publicador_id FROM campo_saidas WHERE id=1) WHERE id IN (81,82)");
+    await db.query("ALTER TABLE campo_territorios ADD COLUMN periodo text DEFAULT 'ambos'");
+    await db.query("ALTER TABLE campo_saida_resultados ADD COLUMN data date, ADD COLUMN resultado text");
+    await db.query('CREATE TEMP TABLE assistente_regras_setoriais(responsavel_id int, setor text, textos jsonb)');
+    await db.query(`INSERT INTO assistente_regras_setoriais
+      SELECT min(publicador_id), 'servico_campo', '["Sábado: 08:30 | Perfil A | 1","Intervalo mínimo: 10"]'
+      FROM acessos_app WHERE super_admin`);
+    await db.query("INSERT INTO campo_territorios(id,numero,ativo,mapa_grupo_id) VALUES (9,22,true,81),(10,23,true,82)");
+    const porGrupo = { acao: 'criar', data: '2030-01-26', horario: '08:30', modalidade: 'territorio',
+      dirigente: 'Perfil A', grupos: ['Grupo Alfa','Grupo Beta'] };
+    const mapa = await (await consulta({ operacao: 'agenda_campo', inicio: porGrupo.data, fim: porGrupo.data, incluirDistribuicao: true })).json();
+    assert.ok(mapa.distribuicao?.mapa.some(item => item.grupo === 'Grupo Alfa' && item.numero === 22), mapa.erro);
+    assert.equal((await prepararCampo({ ...porGrupo, territoriosPorGrupo: [{ grupo: 'Grupo Alfa', territorios: [23] }] })).status, 422);
+    const respostaPorGrupo = await prepararCampo({ ...porGrupo, horario: undefined, sugerirPorGrupo: true });
+    const previaPorGrupo = await respostaPorGrupo.json();
+    assert.equal(respostaPorGrupo.status, 200, previaPorGrupo.erro);
+    assert.equal(previaPorGrupo.depois.horario, '08:30');
+    assert.deepEqual(previaPorGrupo.depois.territoriosPorGrupo, [
+      { grupo: 'Grupo Alfa', territorios: [22] }, { grupo: 'Grupo Beta', territorios: [23] },
+    ]);
+    assert.equal((await gravarCampo(previaPorGrupo.propostaId)).status, 200);
+    const { rows: [salva] } = await db.query('SELECT territorios_por_grupo FROM campo_saidas WHERE data=$1', [porGrupo.data]);
+    assert.deepEqual(salva.territorios_por_grupo, { 81: [9], 82: [10] });
+    await alterar(['agenda_campo','editar_campo'], ['mapas_territorios']);
     assert.equal((await consulta({ operacao: 'agenda_campo', inicio: criar.data, fim: criar.data })).status, 403);
   }
   console.log('Muse — integração com PostgreSQL concluída em tabelas temporárias.');

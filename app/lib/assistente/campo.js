@@ -199,11 +199,11 @@ function regrasDoPeriodo(pedido, config, dados, inicio) {
   const grupos = dados.grupos.filter(grupo => grupo.ativo);
   const gruposAtivos = grupos.map(grupo => grupo.id);
   const regras = [], avisos = [], faltamHorarios = [];
-  for (const dia of [2, 3, 4, 5, 6]) {
+  for (const dia of [0, 1, 2, 3, 4, 5, 6]) {
     const primeiraData = addCalendarDays(inicio, (dia - diaDaSemana(inicio) + 7) % 7);
     if (primeiraData > pedido.fim) continue;
     const chave = dias[dia], valor = config.get(chave);
-    if ((!valor && dia === 5) || /^inativ[oa]$/iu.test(valor || '')) continue;
+    if ((!valor && [0, 1, 5].includes(dia)) || /^inativ[oa]$/iu.test(valor || '')) continue;
     const [horarioSalvo, nomeSalvo, qtdSalva, ...extras] = (valor || '').split('|').map(parte => parte.trim());
     const horario = pedido.horario || (/^pos reuniao$/.test(normalizar(horarioSalvo)) ? 'Pós reunião' : horarioSalvo);
     const quantidade = pedido.quantidade ?? (qtdSalva ? Number(qtdSalva) : 1);
@@ -211,13 +211,13 @@ function regrasDoPeriodo(pedido, config, dados, inicio) {
       faltamHorarios.push(chave);
       continue;
     }
-    const sabado = dia === 6;
+    const fimDeSemana = dia === 0 || dia === 6;
     if ((!horaValida.test(horario) && horario !== 'Pós reunião') || !Number.isInteger(quantidade)
-      || quantidade < 1 || quantidade * (sabado ? Math.max(1, grupos.length) : 1) > 100 || extras.length) {
+      || quantidade < 1 || quantidade * (fimDeSemana ? Math.max(1, grupos.length) : 1) > 100 || extras.length) {
       return { erro: `Confira a regra de ${chave}. Use “${chave}: 09:00 | nome do dirigente | 1”.` };
     }
-    if (sabado && !grupos.length) {
-      avisos.push('Sábado ficou fora da prévia porque não há grupos ativos cadastrados.');
+    if (fimDeSemana && !grupos.length) {
+      avisos.push(`${chave} ficou fora da prévia porque não há grupos ativos cadastrados.`);
       continue;
     }
     const nome = pedido.dirigente || nomeSalvo || padrao[chave];
@@ -227,13 +227,13 @@ function regrasDoPeriodo(pedido, config, dados, inicio) {
       : dados.publicadores.filter(pessoa => normalizar(pessoa.nome).startsWith(nomeNormalizado + ' '));
     if (nome && encontrados.length !== 1) avisos.push(`Confira o dirigente de ${chave}. “${nome}” não foi identificado de forma única entre os nomes permitidos.`);
     regras.push({ dia, horario, quantidade, dirigente_publicador_id: encontrados.length === 1 ? encontrados[0].id : null,
-      grupos: sabado ? gruposAtivos : [], reservarPorGrupo: sabado, modalidade: dia === 5 ? 'cartas' : 'territorio' });
+      grupos: fimDeSemana ? gruposAtivos : [], reservarPorGrupo: fimDeSemana, modalidade: dia === 5 ? 'cartas' : 'territorio' });
   }
   if (faltamHorarios.length) return { erro: `Informe o horário de ${faltamHorarios.join(', ')} nas regras do chat ou indique um horário para esta prévia, como “Monte a programação de campo do próximo mês às 09:00”.` };
   return { regras, avisos };
 }
 
-async function prioridadeDosTerritorios(db, dados, hoje, fim, limites) {
+export async function prioridadeDosTerritorios(db, dados, hoje, fim, limites) {
   const inicio = inicioDaCobertura(hoje);
   const historico = new Map(dados.territorios.map(t => [t.id, { ultima: null, total: 0 }]));
   for (const { territorio_id, data_conclusao } of dados.designacoes) {

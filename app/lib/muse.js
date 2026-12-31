@@ -41,7 +41,7 @@ const campos = {
   confirmacoes: ['pessoa', 'estado', 'pagina'],
   assistencia: ['tipo'],
   horas: ['grupo', 'modo'],
-  agenda_campo: ['dirigente', 'pagina'],
+  agenda_campo: ['dirigente', 'pagina', 'incluirDistribuicao'],
   territorios_campo: ['visao', 'numero', 'responsavel', 'pagina'],
   mapas_territorios: ['numeros', 'saidaId'],
   avisos_recusas: ['apos'],
@@ -109,7 +109,8 @@ export function planoMuse(dados, hoje) {
     if (fim > addCalendarDays(inicio, 62)) return { erro: 'Qual intervalo de até 63 dias deseja consultar?' };
     if ('dirigente' in dados && (typeof dados.dirigente !== 'string' || dados.dirigente.length > 100 || !/\p{L}/u.test(dados.dirigente)))
       return { erro: 'Qual é o nome ou apelido do dirigente?' };
-    return { acao: op, inicio, fim, dirigente: dados.dirigente };
+    if ('incluirDistribuicao' in dados && typeof dados.incluirDistribuicao !== 'boolean') return { erro: 'Confira a opção de incluir a distribuição.' };
+    return { acao: op, inicio, fim, dirigente: dados.dirigente, ...(dados.incluirDistribuicao ? { incluirDistribuicao: true } : {}) };
   }
   if (['designacoes', 'confirmacoes'].includes(op)) {
     if ('pagina' in dados && (!Number.isSafeInteger(dados.pagina) || dados.pagina < 1))

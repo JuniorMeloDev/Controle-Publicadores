@@ -75,6 +75,12 @@ export function generateFieldSchedule(snapshot, config) {
         for (const grupo of rule.grupos) {
           porGrupo[grupo] = candidates.filter(t => t.mapa_grupo_id === grupo).slice(0, rule.quantidade).map(t => t.id);
         }
+        if (config.usarTerritoriosSemGrupo) {
+          const livres = candidates.filter(t => t.mapa_grupo_id == null).map(t => t.id);
+          for (const grupo of rule.grupos) {
+            porGrupo[grupo].push(...livres.splice(0, rule.quantidade - porGrupo[grupo].length));
+          }
+        }
       }
       const record = { data: date, horario: rule.horario, modalidade: rule.modalidade, local_id: rule.local_id,
         grupos: rule.grupos, territorios: rule.reservarPorGrupo ? Object.values(porGrupo).flat() : candidates.slice(0, rule.quantidade).map(t => t.id),

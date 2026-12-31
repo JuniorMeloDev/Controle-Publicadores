@@ -22,7 +22,7 @@ export async function readFieldService(client, { planejamento = false } = {}) {
     (SELECT MAX(d.data_conclusao)::text FROM campo_designacoes d WHERE d.territorio_id = t.id) AS ultima_conclusao
     FROM campo_territorios t ORDER BY numero`)).rows;
   result.saidas = (await client.query('SELECT s.*, s.data::text AS data FROM campo_saidas s ORDER BY s.data, s.horario, s.id')).rows;
-  result.designacoes = (await client.query(`SELECT ${planejamento ? 'd.territorio_id' : 'd.*'}, d.data_designacao::text AS data_designacao, d.data_conclusao::text AS data_conclusao, d.data_transferencia::text AS data_transferencia, d.data_devolucao::text AS data_devolucao, d.lembrete_manual::text AS lembrete_manual
+  result.designacoes = (await client.query(`SELECT ${planejamento ? 'd.id, d.territorio_id' : 'd.*'}, d.data_designacao::text AS data_designacao, d.data_conclusao::text AS data_conclusao, d.data_transferencia::text AS data_transferencia, d.data_devolucao::text AS data_devolucao, d.lembrete_manual::text AS lembrete_manual
     FROM campo_designacoes d ORDER BY d.data_designacao DESC, d.id DESC`)).rows;
   if (planejamento) return result;
   result.mapas = (await client.query('SELECT chave, territorio_id, nome, tamanho, atualizado_em FROM campo_mapas ORDER BY chave')).rows;

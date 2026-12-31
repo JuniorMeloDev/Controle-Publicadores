@@ -28,6 +28,7 @@ import { CongregationSchematic } from './CongregationSchematic';
 import { usePermissions } from '@/app/components/PermissionsContext';
 import { isAllowed } from '@/app/lib/access-control';
 import { FIELD_MODES, usesGroupTerritories, isTerritoryAllowedForOuting, isWeekendOuting, usesSingleFieldLeader, fieldOutingTerritorySummary } from '@/app/lib/field-service';
+import { DesignationRules } from './DesignationRules';
 import { useDesignationPeriod } from './DesignationPeriodContext';
 import { DesignationPeriodFilters, designationToolbarClass, designationListHeaderClass } from './DesignationLayout';
 
@@ -310,6 +311,7 @@ export function FieldServiceTab({ initialSection }) {
       <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:grid-cols-2 xl:flex xl:w-auto xl:flex-wrap [&>button]:h-auto [&>button]:min-h-11 [&>button]:min-w-0 [&>button]:w-full [&>button]:whitespace-normal [&>button]:py-2 xl:[&>button]:w-auto">
       {section === 'conclusoes' && isAllowed(permissions, 'designacoes_pdf', 'actions') && <FieldHistoryExport data={data} disabled={loading || Boolean(error)} />}
       {section === 'conclusoes' && isAllowed(permissions, 'designacoes_pdf', 'actions') && <FieldLeadersExport data={data} initialYear={historyYear} initialMonth={historyMonth} disabled={loading || Boolean(error)} />}
+      <DesignationRules id="servico_campo" />
       {canEdit && !loading && !error && section === 'saidas' && <Button variant="outline" onClick={() => setBatchDialog('schedule')}>Gerar programação automática</Button>}
       {canEdit && ['saidas', 'locais'].includes(section) && <Button disabled={loading || Boolean(error)} className="bg-purple-600 hover:bg-purple-700 text-white" onClick={() => openEditor(section)}><Plus className="h-4 w-4 mr-2" />{section === 'saidas' ? 'Nova saída' : 'Novo local'}</Button>}</div>
     </div>

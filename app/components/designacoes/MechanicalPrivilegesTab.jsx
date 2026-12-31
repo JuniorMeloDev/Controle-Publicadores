@@ -16,6 +16,7 @@ import { usePermissions } from '@/app/components/PermissionsContext';
 import { isAllowed } from '@/app/lib/access-control';
 import { useDesignationPeriod } from './DesignationPeriodContext';
 import { DesignationPeriodFilters, designationToolbarClass, designationActionClass, designationListHeaderClass } from './DesignationLayout';
+import { DesignationRules } from './DesignationRules';
 import { addDateDays, getWeekStart, isMechanicalTypeApplicable } from '@/app/lib/mechanical-assignments';
 
 export const formatMechanicalDate = value => String(value).slice(0, 10).split('-').reverse().join('/');
@@ -122,6 +123,7 @@ export function MechanicalPrivilegesTab() {
                     <h2 className="text-lg font-bold text-gray-900">Privilégios Mecânicos</h2>
                     <p className="text-sm text-gray-500 mt-1">Escolha uma semana para organizar as designações das reuniões.</p>
                 </div>
+                <DesignationRules id="privilegios_mecanicos" className={designationActionClass} />
                 <Button variant="outline" disabled={!canEdit} onClick={() => setTypesOpen(true)} className={designationActionClass}>
                     <Settings className="w-4 h-4" /> Tipos de privilégios
                 </Button>

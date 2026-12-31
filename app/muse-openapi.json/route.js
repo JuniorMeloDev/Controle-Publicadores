@@ -69,6 +69,10 @@ const dadosSaida = {
   local: { type: 'string', nullable: true, description: 'Nome do local cadastrado' },
   grupos: { type: 'array', items: { type: 'string' }, description: 'Nomes dos grupos participantes' },
   territorios: { type: 'array', items: { type: 'integer' }, description: 'Números dos territórios, apenas em modalidade territorio' },
+  territoriosPorGrupo: { type: 'array', description: 'Distribuição explícita no fim de semana. Respeite os vínculos do mapa.',
+    items: { type: 'object', additionalProperties: false, required: ['grupo', 'territorios'],
+      properties: { grupo: { type: 'string' }, territorios: { type: 'array', items: { type: 'integer' } } } } },
+  sugerirPorGrupo: { type: 'boolean', description: 'Use true para o aplicativo sugerir territórios de uma saída de fim de semana, seguindo o mapa e as regras salvas. Omita as listas de territórios. Sem grupos explícitos, usa os grupos ativos.' },
 };
 const idSaida = { type: 'integer', minimum: 1, description: 'ID retornado em saidas de agenda_campo' };
 const resumoSaida = { type: 'object', properties: { ...dadosSaida, territorios: { type: 'string' } } };
@@ -115,7 +119,7 @@ function campo(confirmar) {
     summary: confirmar ? 'Gravar mudança aprovada na agenda de campo' : 'Preparar criação, alteração ou exclusão de saída de campo',
     description: confirmar
       ? 'Só após nova mensagem de aprovação explícita da prévia completa. Use a última propostaId de campo, válida por 15 minutos. Nunca confirme automaticamente. Confira confirmada antes de anunciar sucesso.'
-      : 'Exige editar_campo. Territórios exigem dirigente. Salvar entrega automaticamente e reserva repetições. Só altere entregas sem progresso. Para criar, informe data de hoje em diante, horário e modalidade. Pergunte se houver dúvida. Para alterar ou excluir consulte agenda_campo, identifique uma única saída e use seu id. Nunca adivinhe o ID. Para excluir envie só acao e id e avise que a exclusão é definitiva. Para alterar envie apenas campos solicitados. Null limpa local ou dirigente, [] limpa a lista. Mostre antes, depois e todas as datas. Aguarde nova mensagem explícita antes de confirmarSaidaCampo. Se o usuário mudar algo prepare outra prévia.',
+      : 'Exige editar_campo. Territórios exigem dirigente. Para sugerir territórios por grupo no fim de semana, use sugerirPorGrupo=true e mostre a distribuição e os avisos retornados. Para consultar as regras e o mapa por grupo use agenda_campo com incluirDistribuicao=true. Para grupos e números indicados pelo usuário use territoriosPorGrupo. Salvar entrega automaticamente e reserva repetições. Só altere entregas sem progresso. Para criar, informe data de hoje em diante, modalidade e horário quando não for usar a regra salva. Para alterar ou excluir consulte agenda_campo, identifique uma única saída e use seu id. Nunca adivinhe o ID. Para excluir envie só acao e id e avise que a exclusão é definitiva. Null limpa local ou dirigente, [] limpa a lista. Mostre antes, depois e todas as datas. Aguarde nova mensagem explícita antes de confirmarSaidaCampo. Se o usuário mudar algo prepare outra prévia.',
     requestBody: { required: true, content: { 'application/json': { schema } } },
     responses: {
       200: { description: 'Prévia ou resultado da gravação', content: { 'application/json': { schema: {
@@ -124,6 +128,7 @@ function campo(confirmar) {
           confirmada: { type: 'boolean' }, texto: { type: 'string' }, acao: { type: 'string' },
           id: idSaida, ids: { type: 'array', items: idSaida }, antes: resumoSaida, depois: resumoSaida,
           datas: { type: 'array', items: dadosSaida.data },
+          avisos: { type: 'array', items: { type: 'string' } },
         },
       } } } },
       400: { description: 'Pergunte pelo dado indicado' }, 401: { description: 'Chave inválida' },
@@ -206,6 +211,7 @@ export async function GET(request) {
     }, ['grupo', 'modo']),
     consulta('agenda_campo', 'Saídas de serviço de campo já salvas na agenda, em até 63 dias, passado ou futuro, com data, horário, tipo da saída, local, dirigente e território. Para compartilhar a saída ou seus mapas, use mapas_territorios com saidaId igual ao id da saída escolhida. Saídas apenas planejadas e não salvas não entram. Pergunte se o período ou o dirigente estiver ambíguo e preserve os filtros.', {
       dirigente: { type: 'string', maxLength: 100, description: 'Nome ou apelido do dirigente' }, pagina,
+      incluirDistribuicao: { type: 'boolean', description: 'Use true para consultar as regras gravadas e os territórios vinculados a cada grupo no mapa, inclusive quando não houver saídas no período.' },
     }),
     {
       type: 'object', additionalProperties: false, required: ['operacao','visao'],
@@ -237,7 +243,7 @@ export async function GET(request) {
     consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Envie uma mensagem por reunião. Preserve a formatação do WhatsApp com 📅 *Reunião de DD/MM/AAAA*, 🔹 *Parte — Nome* e 📋 _Últimas designações_. Deixe uma linha em branco entre esses blocos, antes do histórico e entre pessoas. Cada data deve iniciar uma linha própria. Abaixo de cada pessoa sugerida, inclusive ajudantes e leitores, mantenha as últimas três designações com data e parte ou a indicação de histórico ausente. Use apenas os dados retornados. Não peça a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.18.0' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.19.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
@@ -316,6 +322,12 @@ export async function GET(request) {
               data: { type: 'string', format: 'date' }, urgente: { type: 'boolean' },
             } } },
             saidas: { type: 'array', items: { type: 'object', properties: { id: idSaida, ...dadosSaida } } },
+            distribuicao: { type: 'object', properties: {
+              regras: { type: 'array', items: { type: 'string' } }, criterio: { type: 'string' },
+              mapa: { type: 'array', items: { type: 'object', properties: {
+                numero: { type: 'integer' }, periodo: { type: 'string', nullable: true }, grupo: { type: 'string', nullable: true },
+              } } },
+            } },
             paginacao: { type: 'object', properties: {
               pagina: { type: 'integer' }, paginas: { type: 'integer' }, total: { type: 'integer' },
               proximaPagina: { type: 'integer', nullable: true },

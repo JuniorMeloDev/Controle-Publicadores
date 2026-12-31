@@ -19,6 +19,7 @@ import { useDesignationPeriod } from './DesignationPeriodContext';
 import { getCleaningResponsibles, changeCleaningGroup } from '@/app/lib/cleaning-responsibles';
 import { cleaningDefaultTasks } from '@/app/lib/cleaning-defaults';
 import { designationToolbarClass, designationActionClass, designationListHeaderClass, DesignationPeriodFilters } from './DesignationLayout';
+import { DesignationRules } from './DesignationRules';
 
 export function CleaningTab() {
   const { month, year } = useDesignationPeriod();
@@ -244,6 +245,7 @@ export function CleaningTab() {
           <h2 className="text-lg font-bold text-gray-900">Limpeza Semanal</h2>
           <p className="text-sm text-gray-500 mt-1">Organize os grupos e as tarefas de cada reunião.</p>
         </div>
+        <DesignationRules id="limpeza_semanal" className={designationActionClass} />
         <Button variant="outline" disabled={!canEdit || defaultsLoading} onClick={() => { setDefaultsDraft({ ...taskDefaults }); setDefaultsError(''); setDefaultsOpen(true); }} className={designationActionClass}>Tarefas padrão</Button>
         <Button variant="outline" onClick={() => openNewModal(true)} disabled={!canEdit || groupsLoading || defaultsLoading} className={designationActionClass}>Limpeza Geral</Button>
         <Button onClick={() => openNewModal()} disabled={!canEdit || groupsLoading || defaultsLoading} className={`${designationActionClass} bg-purple-600 hover:bg-purple-700 text-white`}>

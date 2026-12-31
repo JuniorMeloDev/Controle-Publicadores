@@ -20,6 +20,7 @@ import { requestMeetingProgram } from '@/app/lib/import-programs-client';
 import { fetchLifeMinistryExportDetails, meetingExportKey } from '@/app/lib/life-ministry-export';
 import { buildLifeMinistryWhatsAppMessage, lifeMinistryWhatsAppUrl } from '@/app/lib/life-ministry-whatsapp';
 import { DesignationPeriodFilters, designationToolbarClass, designationActionClass, designationListHeaderClass } from './DesignationLayout';
+import { DesignationRules } from './DesignationRules';
 import { LifeMinistryHistory } from './LifeMinistryHistory';
 
 // --- CONSTANTES ---
@@ -905,6 +906,7 @@ export function LifeMinistryTab() {
           </div>
 
           <div className="flex w-full flex-wrap gap-2 sm:w-auto sm:justify-end">
+            <DesignationRules id="vida_ministerio" className={designationActionClass} />
             <LifeMinistryHistory />
             <label role="button" tabIndex={isParsing || !canImport ? -1 : 0} aria-disabled={isParsing || !canImport}
               onKeyDown={event => {
