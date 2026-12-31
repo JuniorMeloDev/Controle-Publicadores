@@ -7,6 +7,7 @@ export const escoposMuse = {
   registrar_presencas: 'Abrir a lista da reunião e registrar presenças por nome, presencialmente ou pelo Zoom, após confirmação',
   assistencia: 'Assistência das reuniões em números gerais',
   horas: 'Horas de serviço de campo por grupo, sem nomes',
+  agenda_campo: 'Agenda de serviço de campo — saídas, dirigentes e territórios',
   avisos_recusas: 'Sininho — recusas das áreas sob minha responsabilidade, com nome, parte e data',
   pdf_designacoes: 'Gerar PDFs das escalas por link temporário. Quem receber o link poderá baixar por 10 minutos.',
   sugerir_vida_ministerio: 'Sugerir a escala de Vida e Ministério com as partes importadas',
@@ -25,6 +26,7 @@ const campos = {
   confirmacoes: ['pessoa', 'estado', 'pagina'],
   assistencia: ['tipo'],
   horas: ['grupo', 'modo'],
+  agenda_campo: ['dirigente', 'pagina'],
   avisos_recusas: ['apos'],
   pdf_designacoes: ['area'],
   sugerir_vida_ministerio: [],
@@ -56,6 +58,14 @@ export function planoMuse(dados, hoje) {
       return { erro: 'Qual PDF deseja gerar? Vida e Ministério, privilégios mecânicos ou limpeza?' };
     if (fim > addCalendarDays(inicio, 30)) return { erro: 'Qual período de até 31 dias deseja exportar?' };
     return { acao: op, inicio, fim, area: dados.area };
+  }
+  if (op === 'agenda_campo') {
+    if ('pagina' in dados && (!Number.isSafeInteger(dados.pagina) || dados.pagina < 1))
+      return { erro: 'Qual página deseja consultar? Informe um número inteiro a partir de 1.' };
+    if (fim > addCalendarDays(inicio, 62)) return { erro: 'Qual intervalo de até 63 dias deseja consultar?' };
+    if ('dirigente' in dados && (typeof dados.dirigente !== 'string' || dados.dirigente.length > 100 || !/\p{L}/u.test(dados.dirigente)))
+      return { erro: 'Qual é o nome ou apelido do dirigente?' };
+    return { acao: op, inicio, fim, dirigente: dados.dirigente };
   }
   if (['designacoes', 'confirmacoes'].includes(op)) {
     if ('pagina' in dados && (!Number.isSafeInteger(dados.pagina) || dados.pagina < 1))

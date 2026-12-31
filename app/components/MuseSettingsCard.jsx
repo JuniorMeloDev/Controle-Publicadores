@@ -16,7 +16,7 @@ const eventos = {
   pdf_designacoes: 'Link de PDF', download_pdf: 'Download de PDF',
   acesso: 'Verificação de acesso', ativacao: 'Chave gerada', permissoes: 'Permissões atualizadas',
   revogacao: 'Chave revogada', limite: 'Limite atingido', invalida: 'Pedido inválido',
-  designacoes: 'Designações', confirmacoes: 'Confirmações', horas: 'Horas', assistencia: 'Assistência',
+  designacoes: 'Designações', confirmacoes: 'Confirmações', horas: 'Horas', assistencia: 'Assistência', agenda_campo: 'Agenda de campo',
   avisos_recusas: 'Sininho · Recusas', substituir: 'Substituições', sugerir_troca: 'Sugestão de substitutos', preparar_troca: 'Prévia de troca', confirmar_troca: 'Confirmação de troca',
 };
 
