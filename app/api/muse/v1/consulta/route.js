@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { criarLinkPdf } from '@/app/lib/muse-link-pdf';
 import { dadosPdfMuse } from '@/app/lib/muse-pdf';
+import { agendaCampoMuse } from '@/app/lib/muse-campo';
 import { sugerirParaAvisoMuse } from '@/app/lib/muse-substituicoes';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusalUpdates } from '@/app/lib/assignment-refusals';
@@ -61,7 +62,9 @@ export async function POST(request) {
       ? (item, area) => acesso.areasSugestao.includes(area) ? sugerirParaAvisoMuse(db, piloto.publicador_id, item, hoje) : null
       : undefined;
     const pdf = evento === 'pdf_designacoes';
-    const resultado = pdf ? await dadosPdfMuse(db, plano) : sininho
+    const campo = evento === 'agenda_campo';
+    const resultado = pdf ? await dadosPdfMuse(db, plano) : campo
+      ? await agendaCampoMuse(db, plano, dados.pagina ?? 1) : sininho
       ? await getRefusalUpdates(db, piloto.publicador_id, hoje, plano.apos, sugerir)
       : await executarConsultaAssistente(db, permissoes, plano, hoje, opcoes);
     await db.query('COMMIT');

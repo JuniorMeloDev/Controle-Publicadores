@@ -19,7 +19,7 @@ Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente
 
 ## Substituições no piloto
 
-O contrato 1.12.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
+O contrato 1.13.0 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.
 
 Para recomendar nomes, chame `POST /api/muse/v1/substituicoes/sugerir` com o aviso ou a identificação da designação. Apresente o requisito e apenas os nomes retornados em `alternativas`. Essa consulta usa os mesmos critérios do assistente e preserva a prévia pendente. Estar livre na agenda não comprova que o publicador pode fazer a parte.
 
@@ -38,6 +38,14 @@ O servidor identifica a chave e confere os dados da proposta. A confirmação hu
 3. Usar um único contrato de conector. Novas funções e mudanças de responsáveis devem valer pela configuração do aplicativo, sem exigir prompts individuais para habilitar recursos. Confirmar suporte da Meta ao fluxo de conexão e agendamento antes de prometer ativação automática.
 4. Testar duas chaves simultâneas, troca e remoção de responsáveis, revogação de uma chave sem afetar a outra, isolamento dos avisos e tentativa de declarar outra identidade pelo cliente.
 
+
+## Agenda de serviço de campo
+
+A permissão independente `agenda_campo` vem desmarcada. Marque **Agenda de serviço de campo — saídas, dirigentes e territórios** em Configurações → Integrações → Muse e salve as permissões da chave. No planejamento de outros perfis, a opção depende das permissões do Assistente e de Designações, como a consulta interna da agenda de campo.
+
+O POST de consulta recebe `{"operacao":"agenda_campo","inicio":"2030-01-07","fim":"2030-01-13"}` e aceita o filtro opcional `dirigente`, com nome ou apelido, e `pagina`. O período inclusivo é de até 63 dias e pode ser passado ou futuro. A resposta traz `texto` em tabela com data, horário, tipo da saída, local, dirigente e território, além de `acesso` e `paginacao` com até 200 saídas por página; continue com `paginacao.proximaPagina` e os mesmos filtros até o valor ser nulo.
+
+Somente saídas já salvas na agenda entram. Saídas apenas planejadas pelo Assistente e ainda não salvas não aparecem, e a ausência de saídas não indica falta de programação. A consulta é somente leitura: não cria, altera nem exclui saídas e não inclui dados de moradores ou revisitas.
 
 ## PDFs de designações
 

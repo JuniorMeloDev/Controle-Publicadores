@@ -131,6 +131,9 @@ export async function GET(request) {
       grupo: { type: 'string', enum: ['todos', 'regular', 'auxiliar', 'especial', 'anciao', 'servo_ministerial'] },
       modo: { type: 'string', enum: ['total', 'mensal'] },
     }, ['grupo', 'modo']),
+    consulta('agenda_campo', 'Saídas de serviço de campo já salvas na agenda, em até 63 dias, passado ou futuro, com data, horário, tipo da saída, local, dirigente e território. Saídas apenas planejadas e não salvas não entram. Pergunte se o período ou o dirigente estiver ambíguo e preserve os filtros.', {
+      dirigente: { type: 'string', maxLength: 100, description: 'Nome ou apelido do dirigente' }, pagina,
+    }),
     {
       type: 'object', additionalProperties: false, required: ['operacao'],
       description: 'Recusas ainda ativas dos publicadores nas áreas autorizadas pelo sininho. Super admin recebe todas. Sem apos, inicializa sem histórico. Depois envie o cursor anterior em apos. Processe cada ID uma vez e repita enquanto temMais for verdadeiro. Não marque como lido.',
@@ -145,7 +148,7 @@ export async function GET(request) {
     consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Envie uma mensagem por reunião. Preserve a formatação do WhatsApp com 📅 *Reunião de DD/MM/AAAA*, 🔹 *Parte — Nome* e 📋 _Últimas designações_. Deixe uma linha em branco entre esses blocos, antes do histórico e entre pessoas. Cada data deve iniciar uma linha própria. Abaixo de cada pessoa sugerida, inclusive ajudantes e leitores, mantenha as últimas três designações com data e parte ou a indicação de histórico ausente. Use apenas os dados retornados. Não peça a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
   ];
   return Response.json({
-    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.12.0' },
+    openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.13.0' },
     servers: [{ url: new URL(request.url).origin }],
     components: { securitySchemes: { chave: { type: 'http', scheme: 'bearer' } } },
     security: [{ chave: [] }],
