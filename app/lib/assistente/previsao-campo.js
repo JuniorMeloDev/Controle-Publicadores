@@ -90,18 +90,15 @@ function listar(itens, descrever) {
 }
 
 export async function alertasDeCampo(db, itens, pedido, hoje, limites) {
-  // Mesma associação de entregas que fieldOutingResults. A ausência de um
-  // resultado explícito não implica pendência se a entrega já foi encerrada.
-  const { rows } = await db.query(`SELECT s.id, s.data::text AS data, s.horario,
+  const { rows } = await db.query(`SELECT s.id, d.data_designacao::text AS data, s.horario,
       array_agg(DISTINCT t.numero ORDER BY t.numero) AS numeros
-    FROM campo_saidas s JOIN campo_territorios t ON t.id = ANY(s.territorios) AND t.ativo
-    WHERE s.modalidade = 'territorio' AND s.data >= $1::date AND s.data < $2::date
-      AND NOT EXISTS (SELECT 1 FROM campo_saida_resultados r WHERE r.saida_id = s.id
-        AND r.territorio_id = t.id AND r.data <= $2::date)
-      AND NOT EXISTS (SELECT 1 FROM campo_designacoes d WHERE d.territorio_id = t.id
-        AND d.observacoes = 'Entrega registrada pela saída ' || s.id || '.'
-        AND (d.data_conclusao <= $2::date OR d.data_transferencia <= $2::date))
-    GROUP BY s.id, s.data, s.horario ORDER BY s.data, s.horario, s.id`, [pedido.inicio, hoje]);
+    FROM campo_designacoes d JOIN campo_territorios t ON t.id=d.territorio_id AND t.ativo
+    LEFT JOIN campo_saidas s ON d.observacoes = concat('Entrega registrada pela saída ',s.id,'.') AND t.id=ANY(s.territorios)
+    WHERE d.data_designacao >= $1::date AND d.data_designacao < $2::date
+      AND d.data_conclusao IS NULL AND d.data_transferencia IS NULL AND d.data_devolucao IS NULL
+      AND NOT EXISTS (SELECT 1 FROM campo_saida_resultados r WHERE r.designacao_id=d.id
+        OR (r.saida_id=s.id AND r.territorio_id = t.id))
+    GROUP BY s.id, d.data_designacao, s.horario ORDER BY d.data_designacao, s.horario, s.id`, [pedido.inicio, hoje]);
   const urgentes = itens.filter(i => i.estado === 'Urgente').sort((a, b) => b.idade - a.idade);
   const semHistorico = itens.filter(i => !i.ultima && !i.aberto);
   const atrasadas = itens.filter(i => i.entrega && diasEntre(i.entrega, hoje) > 30)
@@ -113,10 +110,10 @@ export async function alertasDeCampo(db, itens, pedido, hoje, limites) {
     '| Sem histórico e sem entrega aberta | ' + listar(semHistorico, i => i.numero) + ' |\n' +
     '| Mais de ' + limites[2] + ' dias sem conclusão e sem entrega aberta | ' + listar(urgentes, i => i.numero + ' (' + i.idade + ' dias)') + ' |\n' +
     '| Entregas abertas há mais de 30 dias | ' + listar(atrasadas, i => i.numero + ' (' + diasEntre(i.entrega, hoje) + ' dias)') + ' |',
-    'Desde ' + formatDateBR(pedido.inicio) + ', **' + rows.length + (rows.length === 1 ? ' saída anterior a hoje tem' : ' saídas anteriores a hoje têm') + ' território sem resultado registrado.'];
-  if (rows.length) partes.push(rows.slice(0, 6).map(s => '- ' + formatDateBR(s.data) + ' às ' + String(s.horario).slice(0, 5) +
+    'Desde ' + formatDateBR(pedido.inicio) + ', **' + rows.reduce((total, row) => total + row.numeros.length, 0) + '** território(s) com entrega anterior a hoje e sem resultado registrado.'];
+  if (rows.length) partes.push(rows.slice(0, 6).map(s => '- ' + formatDateBR(s.data) + (s.horario ? ' às ' + String(s.horario).slice(0, 5) : ' · Entrega sem saída vinculada') +
     ' · ' + (s.numeros.length === 1 ? 'Território ' : 'Territórios ') + s.numeros.join(', ')).join('\n') +
-    (rows.length > 6 ? '\n- Mais ' + (rows.length - 6) + ' saídas.' : ''));
+    (rows.length > 6 ? '\n- Mais ' + (rows.length - 6) + ' registros.' : ''));
   if (faltam && repetidos.length) partes.push('No mesmo período, ' + faltam + (faltam === 1 ? ' território ficou' : ' territórios ficaram') +
     ' sem conclusão. Territórios com repetições no período · ' + listar(repetidos, i => i.numero + ' (' + i.total + ' vezes)') + '.');
   if (!rows.length && !urgentes.length && !semHistorico.length && !atrasadas.length && !(faltam && repetidos.length)) partes.push('Nenhum alerta pelos critérios atuais.');

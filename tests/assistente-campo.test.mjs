@@ -105,8 +105,8 @@ test('alertas distinguem esquecidos, entregas vencidas, repetições e saídas s
     ] };
     if (sql.includes('to_regclass')) return { rows: [{ tabela: true }] };
     if (sql.startsWith('SELECT setor')) return { rows: [{ setor: 'servico_campo', textos: ['Prioridade dos territórios: 20, 40, 80'] }] };
-    assert.match(sql, /s.data < \$2::date/);
-    assert.match(sql, /d.data_transferencia <= \$2::date/);
+    assert.match(sql, /d.data_designacao < \$2::date/);
+    assert.match(sql, /d.data_transferencia IS NULL AND d.data_devolucao IS NULL/);
     assert.match(sql, /r.territorio_id = t.id/);
     assert.deepEqual(params, ['2026-08-19', hoje]);
     return { rows: [{ data: '2026-12-15', horario: '08:30', numeros: [10, 12] }] };
@@ -542,4 +542,19 @@ test('consulta com “desse mes” retorna apenas as saídas do mês atual', asy
   assert.deepEqual(proximo, { acao: 'agenda-campo', inicio: '2027-01-01', fim: '2027-01-31' });
   const vazia = await executarPedidoDeCampo(banco(), permissoes, proximo, 42, hoje);
   assert.match(vazia.texto, /Nenhuma saída cadastrada no período de 01\/01\/2027 a 31\/01\/2027/);
+});
+
+test('acompanhamento de territórios distingue consulta, resultado, transferência e lembrete em lote', async () => {
+  const pedir = texto => pedidoDeCampo(texto, hoje);
+  assert.equal(pedir('Qual a situação do território 14?').visao, 'situacao');
+  assert.equal(pedir('Histórico completo do território 14').visao, 'historico');
+  assert.equal(pedir('Territórios disponíveis').visao, 'disponiveis');
+  assert.equal(pedir('Territórios atrasados').visao, 'atrasados');
+  assert.equal(pedir('Pendências de campo do Paulo').responsavel, 'paulo');
+  assert.deepEqual(pedir('Registre o território 14 como parcial, falta a quadra 3').comando,
+    { acao: 'resultado', resultado: 'parcial', numero: 14, observacoes: 'falta a quadra 3', data: hoje });
+  assert.equal(pedir('Transfira o território 21 para Ana').comando.responsavel, 'ana');
+  assert.deepEqual(pedir('Envie lembretes para todos os territórios atrasados').comando, { acao: 'lembrar', todos: true });
+  assert.ok(!pedir('Não envie lembretes para todos os territórios atrasados')?.comando);
+  assert.match((await executarPedidoDeCampo({}, {}, pedir('Marque o território 14 como concluído'), 7, hoje)).texto, /permissão/);
 });

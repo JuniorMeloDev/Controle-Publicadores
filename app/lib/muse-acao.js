@@ -3,7 +3,7 @@ import { acessoMuse, auditarMuse, autenticarMuse, hashMuse, lerPedidoMuse, poolM
 const camposConfirmacao = (item, permitidos) => item && typeof item === 'object' && !Array.isArray(item) &&
   Object.keys(item).length === permitidos.length && permitidos.every(k => Object.hasOwn(item, k));
 
-export async function processarAcaoMuse(request, { confirmar, evento, acao, executar, conflito, negado, falha }) {
+export async function processarAcaoMuse(request, { confirmar, evento, acao, executar, conflito, negado, falha, aposGravar }) {
   const auth = request.headers.get('authorization') || '';
   if (!/^Bearer muse_[0-9a-f]{64}$/.test(auth)) return respostaMuse({ erro: 'Chave inválida.' }, 401);
   const hash = hashMuse(auth.slice(7));
@@ -23,8 +23,8 @@ export async function processarAcaoMuse(request, { confirmar, evento, acao, exec
       WHERE p.publicador_id=$1 AND p.chave_hash=$2 AND p.expira_em>clock_timestamp()
       AND a.super_admin IS TRUE FOR UPDATE OF p FOR SHARE OF a`, [piloto.publicador_id, hash]);
     const acesso = atual && await acessoMuse(db, atual);
-    let [status, body] = acesso?.acoes?.includes(acao)
-      ? await executar(db, piloto.publicador_id, pedido, atual.proposta, confirmar, acesso.registros)
+    let [status, body, avisos] = acesso?.acoes?.includes(acao)
+      ? await executar(db, piloto.publicador_id, pedido, atual.proposta, confirmar, acesso.registros, acesso)
       : [403, { erro: negado }];
     if (status === 200 && !(await db.query('SELECT 1 FROM muse_piloto WHERE publicador_id=$1 AND expira_em>clock_timestamp()', [piloto.publicador_id])).rows.length) {
       status = 401;
@@ -33,6 +33,7 @@ export async function processarAcaoMuse(request, { confirmar, evento, acao, exec
     if (status !== 200) await db.query('ROLLBACK');
     await auditarMuse(db, evento, status);
     if (status === 200) await db.query('COMMIT');
+    if (status === 200 && avisos?.length) aposGravar?.(avisos);
     return respostaMuse(body, status);
   } catch (e) {
     await db?.query('ROLLBACK').catch(() => {});

@@ -3,6 +3,7 @@ import { todayInBrazil } from './alerts.js';
 import { registerAuditLog } from './audit-log.js';
 import { hashMuse } from './muse-server.js';
 import { processarAcaoMuse } from './muse-acao.js';
+import { fieldTerritoryResponsible } from './field-territory-responsibility.js';
 import { fieldError, mutateFieldService } from './field-service-server.js';
 import { validateFieldRecord, fieldOutingTerritorySummary, usesSingleFieldLeader } from './field-service.js';
 
@@ -47,8 +48,11 @@ async function planejar(db, p, hoje) {
     if (!anterior) throw fieldError('Saída não encontrada. Confira a agenda.', 404);
     if (anterior.data < hoje) throw fieldError('A saída já passou. O histórico foi preservado.', 409);
     const vinculos = await db.query(`SELECT 1 FROM campo_saida_resultados WHERE saida_id=$1
-      UNION ALL SELECT 1 FROM campo_designacoes WHERE observacoes=$2 LIMIT 1`,
+      UNION ALL SELECT 1 FROM campo_designacoes WHERE observacoes=$2 AND
+      (data_conclusao IS NOT NULL OR data_transferencia IS NOT NULL OR data_devolucao IS NOT NULL
+       OR designacao_anterior_id IS NOT NULL OR cardinality(quadras_concluidas)>0) LIMIT 1`,
     [p.id, 'Entrega registrada pela saída ' + p.id + '.']);
+    anterior.entregas = (await db.query('SELECT id,territorio_id,publicador_id FROM campo_designacoes WHERE observacoes=$1 ORDER BY id', ['Entrega registrada pela saída ' + p.id + '.'])).rows;
     if (vinculos.rows.length) throw fieldError('Essa saída tem resultados ou entregas vinculadas. Confira o histórico no aplicativo.', 409);
   }
   const pessoas = (await db.query(`SELECT p.id, p.nome_completo AS nome, p.nome_chamado AS apelido,
@@ -99,9 +103,25 @@ async function planejar(db, p, hoje) {
     throw fieldError('Confira o dirigente do cadastro anterior antes de alterar a saída.', 422);
   if (anterior && Object.keys(record).every(k => k === 'semanas' || JSON.stringify(record[k]) === JSON.stringify(anterior[k])))
     throw fieldError('A saída já está assim. Qual informação deseja mudar?', 422);
+  if (record.territorios.length && !record.dirigente_publicador_id) throw fieldError('Quem vai dirigir? Salvar com território registra a entrega automaticamente.', 422);
+  const entregas = [];
+  for (const id of record.territorios) {
+    const fila = anterior?.acompanhamento?.[id]?.queued;
+    const numero = territorios.find(t => t.id === id)?.numero;
+    const anteriorMesmo = anterior?.dirigente_publicador_id === record.dirigente_publicador_id && anterior.entregas.find(d => d.territorio_id === id);
+    const responsavel = anteriorMesmo?.publicador_id || await fieldTerritoryResponsible(db, record, id);
+    if (!fila) {
+      const conflito = await db.query(`SELECT id FROM campo_designacoes WHERE territorio_id=$1
+        AND ($2::text IS NULL OR observacoes IS DISTINCT FROM $2) AND (COALESCE(data_conclusao,data_transferencia,data_devolucao) IS NULL
+          OR COALESCE(data_conclusao,data_transferencia,data_devolucao)>$3)`,
+      [id, anterior ? 'Entrega registrada pela saída ' + p.id + '.' : null, record.data]);
+      if (conflito.rows.length) throw fieldError('O território ' + numero + ' já tem entrega nesse período. Confira as pendências antes de programar.', 409);
+    }
+    entregas.push({ numero, responsavel, nome: pessoas.find(p => p.id === responsavel)?.nome, fila: Boolean(fila) });
+  }
   const body = { entity: 'saidas', action: 'save', record };
   const { dates } = await mutateFieldService(db, body, { validateOutingOnly: true });
-  return { anterior, antes, depois: descrever(record), datas: dates, body };
+  return { anterior, antes, entregas, depois: descrever(record), datas: dates, body };
 }
 
 async function executarCampo(db, titular, pedido, oferta, confirmar) {
@@ -122,12 +142,14 @@ async function executarCampo(db, titular, pedido, oferta, confirmar) {
     await salvar(proposta);
     return [200, { confirmada: false, propostaId: proposta.id, expiraEm: new Date(proposta.expira).toISOString(),
       acao: pedido.acao, id: pedido.id, antes: plano.antes, depois: plano.depois, datas: plano.datas,
-      texto: 'Nada foi gravado. Mostre a ação, os dados anteriores e novos e todas as datas. Aguarde confirmação explícita em nova mensagem.' }];
+      texto: (plano.entregas?.length ? plano.entregas.map(e => (e.fila ? 'Reserva' : 'Entrega automática') + ' do território ' + e.numero + ' para ' + e.nome).join('\n') + (plano.datas.length > 1 ? '\nAs datas seguintes ficam reservadas até encerrar a entrega anterior.' : '') + '\n' : '') +
+        (plano.anterior?.entregas?.some(d => !plano.body.record?.territorios.includes(d.territorio_id)) ? 'As entregas retiradas sem progresso serão liberadas. ' : '') +
+        'Nada foi gravado. Mostre a ação, os dados anteriores e novos e todas as datas. Aguarde confirmação explícita em nova mensagem.' }];
   }
   if (assinatura !== oferta.assinatura) return [409, { erro: conflito }];
   const { id, ids } = await mutateFieldService(db, plano.body);
   await registerAuditLog(db, { userId: titular, action: 'muse_campo_' + pedido.acao, entity: 'campo_saidas',
-    entityId: String(id), details: { origem: 'muse', ids, antes: plano.antes, depois: plano.depois, datas: plano.datas } });
+    entityId: String(id), details: { origem: 'muse', ids, entregas: plano.entregas, antes: plano.antes, depois: plano.depois, datas: plano.datas } });
   if (oferta.expira <= Date.now()) return [409, { erro: conflito }];
   const resultado = { confirmada: true, acao: pedido.acao, ids, texto: 'Agenda de campo atualizada.' };
   await salvar({ tipo: 'campo', id: oferta.id, confirmada: true, resultado });

@@ -593,10 +593,13 @@ function Chat({ permissoes, nome, isSuperAdmin }) {
       </div>
       {paraExcluir && <ConfirmationDialog destructive title="Excluir conversa?" description={paraExcluir.titulo}
         confirmLabel="Excluir" onConfirm={excluirConversa} onCancel={() => setParaExcluir(null)} />}
+      {previa?.tipo === 'territorio' && <ConfirmationDialog title="Confirmar alteração de território?"
+        description={<span className="block max-h-[50vh] overflow-y-auto whitespace-pre-line">{previa.texto}</span>}
+        confirmLabel="Confirmar" onCancel={() => setPrevia(null)} onConfirm={() => confirmarPrevia('/confirmar-campo', [])} />}
       {previa?.tipo === 'campo' && <RevisarCampo previa={previa} onClose={() => setPrevia(null)}
         onConfirm={selecao => confirmarPrevia('/confirmar-campo', selecao)} />}
       {previa?.tipo === 'vida_ministerio' && <RevisarVidaMinisterio previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarVidaMinisterio} />}
-      {previa && !['campo', 'vida_ministerio'].includes(previa.tipo) && <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />}
+      {previa && !['campo', 'territorio', 'vida_ministerio'].includes(previa.tipo) && <RevisarPrivilegios previa={previa} onClose={() => setPrevia(null)} onConfirm={confirmarPrivilegios} />}
       {importacao && <RevisarImportacao previa={importacao} onClose={() => setImportacao(null)} onConfirm={confirmarImportacao} />}
       {edicaoPrivilegios && <EditarEscalaPrivilegios {...edicaoPrivilegios} onClose={() => setEdicaoPrivilegios(null)} />}
       {avaliando && !semAcesso && <AvaliarResposta mensagem={avaliando} ocupado={ocupado} erro={erro}

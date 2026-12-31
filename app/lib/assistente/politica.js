@@ -28,8 +28,8 @@ export function podeConsultar(permissoes, acao) {
       (isAllowed(permissoes, 'publicadores') || isAllowed(permissoes, 'relatorios'));
   }
   const designacoes = isAllowed(permissoes, 'designacoes');
-  if (['designacoes', 'comparar-pessoas', 'distribuicao', 'rodizio', 'vida_ministerio', 'historico-campo', 'metricas-campo'].includes(acao)) return designacoes;
-  if (acao === 'agenda-campo' || acao === 'planejar-campo') {
+  if (['designacoes', 'comparar-pessoas', 'distribuicao', 'rodizio', 'vida_ministerio', 'historico-campo', 'metricas-campo', 'territorios-campo'].includes(acao)) return designacoes;
+  if (acao === 'agenda-campo' || acao === 'planejar-campo' || acao === 'atualizar-territorio-campo') {
     return designacoes && (acao === 'agenda-campo' || isAllowed(permissoes, 'servico_campo_editar', 'actions'));
   }
   if (acao === 'confirmacoes') return designacoes && isAllowed(permissoes, 'designacoes_confirmacoes', 'actions');

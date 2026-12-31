@@ -1,10 +1,12 @@
 import { Pool } from 'pg';
-import { NextResponse } from 'next/server';
+import { prepararTerritorio, aplicarTerritorio } from '@/app/lib/assistente/territorios';
+import { deliverBellPushes } from '@/app/lib/bell-push';
+import { after, NextResponse } from 'next/server';
 import { authorizeRequest } from '@/app/lib/request-authorization';
 import { getUserAccess, getUserIdFromRequest } from '@/app/lib/server-access';
 import { registerAuditLog } from '@/app/lib/audit-log';
 import { todayInBrazil } from '@/app/lib/alerts';
-import { executarPedidoDeCampo, prepararGravacaoDeCampo, verificarComprovanteDeCampo } from '@/app/lib/assistente/campo';
+import { validarPreviaTerritorio, executarPedidoDeCampo, prepararGravacaoDeCampo, verificarComprovanteDeCampo } from '@/app/lib/assistente/campo';
 import { podeConsultar } from '@/app/lib/assistente/politica';
 import { bloquearRegrasDoResponsavel, responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { mutateFieldService } from '@/app/lib/field-service-server';
@@ -32,7 +34,17 @@ export async function POST(request) {
     await client.query('BEGIN');
     transacao = true;
     const acesso = await getUserAccess(client, userId);
-    if (!podeConsultar(acesso?.permissions, 'planejar-campo')) return retornar('Acesso negado para confirmar a programação.', 403);
+    if (!podeConsultar(acesso?.permissions, comprovante.pedido.acao)) return retornar('Acesso negado para confirmar a programação.', 403);
+    if (comprovante.pedido.acao === 'atualizar-territorio-campo') {
+      await client.query('SELECT pg_advisory_xact_lock(73428191)');
+      const plano = await prepararTerritorio(client, comprovante.pedido.comando, todayInBrazil());
+      if (!validarPreviaTerritorio(plano, comprovante)) return retornar('A entrega mudou. Peça uma nova prévia.', 409);
+      const avisos = await aplicarTerritorio(client, plano, userId, 'assistente');
+      await client.query('COMMIT');
+      transacao = false;
+      if (avisos.length) after(() => deliverBellPushes(pool, { today: todayInBrazil(), fieldOnly: avisos }));
+      return retornar(avisos.length ? 'Lembretes registrados no aplicativo.' : 'Território atualizado.', 200);
+    }
     const regrasId = await responsavelDasRegrasDoAssistente(client);
     if (regrasId) await bloquearRegrasDoResponsavel(client, regrasId);
     await client.query('SELECT pg_advisory_xact_lock(73428191)');

@@ -50,10 +50,10 @@ test('sininho não aceita destinatário, datas nem cursores inválidos', () => {
 
 test('OpenAPI separa leitura, prévia e confirmação e o corpo é limitado', async () => {
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
-  assert.deepEqual(Object.keys(spec.paths).sort(), ['/api/muse/v1/campo/confirmar', '/api/muse/v1/campo/preparar', '/api/muse/v1/consulta', '/api/muse/v1/presencas/abrir', '/api/muse/v1/presencas/confirmar', '/api/muse/v1/presencas/preparar', '/api/muse/v1/substituicoes/confirmar', '/api/muse/v1/substituicoes/preparar', '/api/muse/v1/substituicoes/sugerir', '/api/muse/v1/vida-ministerio/confirmar']);
+  assert.deepEqual(Object.keys(spec.paths).sort(), ['/api/muse/v1/campo/confirmar', '/api/muse/v1/campo/preparar', '/api/muse/v1/consulta', '/api/muse/v1/presencas/abrir', '/api/muse/v1/presencas/confirmar', '/api/muse/v1/presencas/preparar', '/api/muse/v1/substituicoes/confirmar', '/api/muse/v1/substituicoes/preparar', '/api/muse/v1/substituicoes/sugerir', '/api/muse/v1/territorios/confirmar', '/api/muse/v1/territorios/preparar', '/api/muse/v1/vida-ministerio/confirmar']);
   assert.equal(spec.paths['/api/muse/v1/substituicoes/sugerir'].post.operationId, 'sugerirSubstitutos');
   const schema = spec.paths['/api/muse/v1/consulta'].post.requestBody.content['application/json'].schema;
-  assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), ['acesso', ...Object.keys(escoposMuse).filter(op => op !== 'editar_campo' && op !== 'substituir' && op !== 'gravar_vida_ministerio' && op !== 'registrar_presencas' && op !== 'registrar_visitantes')]);
+  assert.deepEqual(schema.oneOf.map(op => op.properties.operacao.enum[0]), ['acesso', ...Object.keys(escoposMuse).filter(op => !['registrar_resultado_campo','transferir_campo','lembrar_campo'].includes(op) && op !== 'editar_campo' && op !== 'substituir' && op !== 'gravar_vida_ministerio' && op !== 'registrar_presencas' && op !== 'registrar_visitantes')]);
   assert.ok(plano({ operacao: 'substituir' }).erro);
   assert.ok(plano({ operacao: 'gravar_vida_ministerio' }).erro);
   assert.equal(escoposValidos(['gravar_vida_ministerio']), false);

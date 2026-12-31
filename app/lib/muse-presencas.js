@@ -156,7 +156,7 @@ export async function processarPresencasMuse(request, confirmar, abrir = false) 
     confirmar, conflito,
     evento: abrir ? 'abrir_presencas' : confirmar ? 'confirmar_presencas' : 'preparar_presencas',
     acao: abrir ? 'abrirListaPresencas' : confirmar ? 'confirmarPresencas' : 'prepararPresencas',
-    executar: (...args) => executar(...args, abrir),
+    executar: (db, titular, pedido, oferta, confirmar, registros) => executar(db, titular, pedido, oferta, confirmar, registros, abrir),
     negado: 'Sem permissão para registrar presenças.',
     falha: 'Não foi possível verificar as presenças. Confira a reunião antes de tentar novamente.',
   });

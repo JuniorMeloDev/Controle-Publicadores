@@ -29,7 +29,7 @@ export async function deliverBellPushes(client, { today, settings, refusalVersio
   for (const device of subscriptions) {
     const id = device.publicador_id;
     if (!notices.has(id)) {
-      const items = fieldOnly ? (await readFieldReminders(client, id, today)).filter(item => fieldOnly === true || item.id.startsWith('campo-resultado:entrega-' + fieldOnly + ':'))
+      const items = fieldOnly ? (await readFieldReminders(client, id, today)).filter(item => fieldOnly === true || [fieldOnly].flat().some(delivery => item.id.startsWith('campo-resultado:entrega-' + delivery + ':')))
         : refusalVersion ? await getRefusalNotifications(client, id, { versions })
         : await getBellNotifications(client, id, today, {
           settings, versions, assignments: assignments.get(id) || [], includeField: false,

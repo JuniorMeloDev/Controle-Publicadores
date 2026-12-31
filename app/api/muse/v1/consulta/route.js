@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { responsavelDasRegrasDoAssistente } from '@/app/lib/assistente/regras';
 import { criarLinkPdf } from '@/app/lib/muse-link-pdf';
 import { dadosPdfMuse } from '@/app/lib/muse-pdf';
+import { consultarTerritorios } from '@/app/lib/assistente/territorios';
 import { agendaCampoMuse, mapasTerritoriosMuse, mensagemSaidaMuse } from '@/app/lib/muse-campo';
 import { sugerirParaAvisoMuse } from '@/app/lib/muse-substituicoes';
 import { todayInBrazil } from '@/app/lib/alerts';
@@ -66,7 +67,8 @@ export async function POST(request) {
     const pdf = evento === 'pdf_designacoes';
     const campo = evento === 'agenda_campo';
     const mapas = evento === 'mapas_territorios';
-    const resultado = compartilhar ? await mensagemSaidaMuse(db, plano.saidaId)
+    const resultado = evento === 'territorios_campo' ? await consultarTerritorios(db, plano, hoje)
+      : compartilhar ? await mensagemSaidaMuse(db, plano.saidaId)
       : mapas ? await mapasTerritoriosMuse(db, plano.numeros) : pdf ? await dadosPdfMuse(db, plano) : campo
       ? await agendaCampoMuse(db, plano, dados.pagina ?? 1) : sininho
       ? await getRefusalUpdates(db, piloto.publicador_id, hoje, plano.apos, sugerir)

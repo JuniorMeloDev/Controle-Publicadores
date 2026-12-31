@@ -2,7 +2,7 @@ import { Pool } from '@neondatabase/serverless';
 import { createHash } from 'node:crypto';
 import { NextResponse } from 'next/server.js';
 import { REFUSAL_ASSIGNMENT_TYPES, refusalRecipientCondition } from './assignment-refusal-responsibles.js';
-import { escoposMuse } from './muse.js';
+import { escoposMuse, escoposTerritorio } from './muse.js';
 import { areasMuse, listarPerfisMuse } from './muse-acessos.js';
 
 export const poolMuse = new Pool({ connectionString: process.env.POSTGRES_URL });
@@ -12,7 +12,7 @@ export async function acessoMuse(db, titular) {
   const admin = titular.super_admin === true;
   const perfil = admin ? null : (await listarPerfisMuse(db, titular.publicador_id))[0];
   const permite = op => admin || (perfil?.salvos.includes(op) && perfil.disponiveis.includes(op));
-  const consultas = Object.keys(escoposMuse).filter(op => op !== 'editar_campo' && op !== 'substituir' && op !== 'gravar_vida_ministerio' && op !== 'registrar_presencas' && op !== 'registrar_visitantes' && titular.escopos.includes(op) && permite(op));
+  const consultas = Object.keys(escoposMuse).filter(op => !escoposTerritorio.includes(op) && op !== 'editar_campo' && op !== 'substituir' && op !== 'gravar_vida_ministerio' && op !== 'registrar_presencas' && op !== 'registrar_visitantes' && titular.escopos.includes(op) && permite(op));
   const acesso = { consultas, areasRecusas: [] };
   if (consultas.includes('avisos_recusas')) {
     if (admin) acesso.areasRecusas = Object.values(REFUSAL_ASSIGNMENT_TYPES);
@@ -28,6 +28,11 @@ export async function acessoMuse(db, titular) {
       permite('gravar_vida_ministerio')) acesso.acoes = ['confirmarEscalaVidaMinisterio'];
   if (consultas.includes('agenda_campo') && titular.escopos.includes('editar_campo') && permite('editar_campo'))
     acesso.acoes = [...(acesso.acoes ?? []), 'prepararSaidaCampo', 'confirmarSaidaCampo'];
+  const autorizadas = escoposTerritorio.filter(op => consultas.includes('territorios_campo') && titular.escopos.includes(op) && permite(op));
+  if (autorizadas.length) {
+    acesso.territorios = autorizadas;
+    acesso.acoes = [...(acesso.acoes ?? []), 'prepararTerritorio', 'confirmarTerritorio'];
+  }
   const registros = ['registrar_presencas', 'registrar_visitantes'].filter(op => titular.escopos.includes(op) && permite(op));
   if (registros.length) {
     acesso.registros = registros;

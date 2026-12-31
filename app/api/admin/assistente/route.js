@@ -632,7 +632,7 @@ export async function POST(request) {
         signal.throwIfAborted();
         const previa = resultadoConsulta?.previa;
         let comprovante;
-        if (previa?.tipo === 'campo') comprovante = comprovanteDeCampo(pedidoConsultado, previa, publicadorId);
+        if (['campo','territorio'].includes(previa?.tipo)) comprovante = comprovanteDeCampo(pedidoConsultado, previa, publicadorId);
         else if (previa?.tipo === 'vida_ministerio') comprovante = criarComprovanteVidaMinisterio(previa, publicadorId);
         else if (previa) comprovante = criarComprovantePrevia(previa, publicadorId);
         if (resultadoConsulta?.periodoAgenda) pedidoConsultado = { ...pedidoConsultado, ...resultadoConsulta.periodoAgenda };

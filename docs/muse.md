@@ -61,11 +61,27 @@ Desde a versão 1.17.2, quando há links em `mapas_territorios`, o campo `format
 
 Em **Configurações → Integrações → Muse**, marque **Editar agenda de campo** e salve. A opção `editar_campo` inclui a consulta `agenda_campo`. A chave existente continua válida. No planejamento de outros perfis, a edição também exige acesso a Editar Serviço de Campo. O piloto continua fechado.
 
-1. Para criar, chame `POST /api/muse/v1/campo/preparar` com, por exemplo, `{"acao":"criar","data":"2030-01-10","horario":"09:00","modalidade":"territorio","territorios":[20],"semanas":2}`. A repetição inclui a primeira data e aceita até 12 semanas. A saída pode ficar sem dirigente ou local. Para sábado, quando houver dirigente, ele deve ser superintendente de grupo ativo.
+1. Para criar, chame `POST /api/muse/v1/campo/preparar` com, por exemplo, `{"acao":"criar","data":"2030-01-10","horario":"09:00","modalidade":"territorio","dirigente":"Ana Silva","territorios":[20],"semanas":2}`. A repetição inclui a primeira data e aceita até 12 semanas. Ao incluir territórios, informe o dirigente. O local é opcional. Para sábado, quando houver dirigente, ele deve ser superintendente de grupo ativo.
 2. Para alterar ou excluir, consulte a agenda e identifique a saída pelo ID. Se houver dúvida, pergunte. Envie ao mesmo endpoint `{"acao":"alterar","id":42,"horario":"10:00"}` ou `{"acao":"excluir","id":42}`. Campos omitidos são preservados. Use nomes para local, dirigente e grupos, e números para territórios. A exclusão é definitiva e afeta só a data selecionada.
 3. Mostre a prévia completa. Após nova mensagem explícita de aprovação, envie `propostaId` e `confirmar: true` a `POST /api/muse/v1/campo/confirmar`. Cada prévia vale 15 minutos e substitui a anterior. Se os dados mudarem, faça nova prévia. Apenas `confirmada: true` indica sucesso.
 
-As operações são para hoje ou datas futuras. Saídas com resultados ou entregas vinculadas ficam protegidas. Alterações na distribuição de territórios por grupo precisam ser feitas no aplicativo. A criação salva a agenda sem registrar entregas nem enviar notificações.
+As operações são para hoje ou datas futuras. Salvar uma saída com território registra a entrega automaticamente. Nas repetições, as próximas reservas aguardam a entrega anterior. Confira o responsável de cada território na prévia. É possível ajustar entregas sem progresso. Resultados e transferências ficam protegidos. Faça mudanças na distribuição por grupo no aplicativo.
+
+### Acompanhamento pelo JJ
+
+Depois de publicar, atualize o esquema do JJ com `/muse-openapi.json` e copie as instruções atuais em Configurações → Integrações → Muse. Habilite `territorios_campo` para consultar. A chave pode receber separadamente `registrar_resultado_campo`, `transferir_campo` e `lembrar_campo`. Confira as permissões efetivas em `acesso.territorios`.
+
+Use `POST /api/muse/v1/consulta` com `{"operacao":"territorios_campo","visao":"situacao","numero":14}` para saber como está o território agora. Para entender por que voltou a aparecer, consulte também `historico` pelo número e compare as datas das entregas. Uma conclusão anterior permanece registrada quando há nova designação.
+
+As demais visões são `pendencias`, `atrasados`, `parciais`, `disponiveis` (sem histórico primeiro, depois da conclusão mais antiga à mais recente), `reservados` e `revisao`. Revisão indica registros para conferência e pode incluir entregas que já constam das pendências. Filtre por `responsavel` ou `numero`. Histórico, reservas e revisão aceitam `inicio` e `fim` inclusivos. Siga `paginacao.proximaPagina` até o fim, com os mesmos filtros.
+
+Para alterar uma entrega aberta, consulte a situação e envie a ação a `POST /api/muse/v1/territorios/preparar`.
+
+- `{"acao":"resultado","numero":14,"resultado":"parcial","observacoes":"Faltam as quadras 3 e 4"}`. Aceita também `concluido` e `nao_trabalhado`. Parcial e não trabalhado exigem explicação.
+- `{"acao":"transferir","numero":21,"responsavel":"Ana Silva"}` preserva o progresso. Resultado e transferência usam a data de hoje quando `data` é omitida.
+- `{"acao":"lembrar","numero":14}` solicita um lembrete pelo aplicativo. Use `{"acao":"lembrar","todos":true}` somente para pedido explícito de todos os atrasados. O lote ignora entregas com lembrete manual no dia e aceita até 100 entregas.
+
+Mostre a prévia inteira, incluindo os destinatários. Aguarde uma nova mensagem de aprovação explícita antes de enviar `propostaId` e `confirmar: true` a `POST /api/muse/v1/territorios/confirmar`. Nunca confirme em automações. A prévia dura 15 minutos. Se a entrega ou o lote mudar, solicite nova aprovação. O registro do lembrete no aplicativo não garante que o aparelho recebeu a notificação.
 
 ## PDFs de designações
 

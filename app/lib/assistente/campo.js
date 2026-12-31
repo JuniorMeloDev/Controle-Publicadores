@@ -1,3 +1,4 @@
+import { prepararTerritorio, consultarTerritorios } from './territorios.js';
 import { createHash } from 'node:crypto';
 import jwt from 'jsonwebtoken';
 import { addCalendarDays, isCalendarDate } from '../meeting-calendar.js';
@@ -72,8 +73,50 @@ function pedidoDeHistorico(texto, anterior = null) {
   return { acao: 'historico-campo', numero: numero || numeroCurto ? Number(numero || numeroCurto) : anterior?.numero, limite };
 }
 
+function acompanharTerritorio(texto, original, hoje) {
+  if (!/\b(?:territorios?|pendencias? de campo|resultados? de campo)\b/.test(texto) || /\b(?:pdf|excel|relatorio|quadras? pendentes)\b/.test(texto)) return null;
+  const numero = Number(numeroDeTerritorio.exec(texto)?.[1]) || undefined;
+  const consulta = (visao, filtros = {}) => ({ acao: 'territorios-campo', visao, ...(numero && { numero }), ...filtros });
+  const acao = comando => ({ acao: 'atualizar-territorio-campo', comando });
+  const dia = texto.match(/\bdia (\d{1,2})\b(?!\/)/);
+  const data = periodoDoPedido(texto, hoje).inicio || (dia && hoje.slice(0,8) + dia[1].padStart(2,'0')) || (/\bontem\b/.test(texto) ? addCalendarDays(hoje,-1) : hoje);
+  if (!/\b(?:nao quero|nao envie|nao transfira|nao registre|nao marque|como faco|como posso)\b/.test(texto)) {
+    if (/\b(?:marque|registre|transfira|informe|marcar|registrar|transferir)\b/.test(texto) &&
+        /\b\d{1,2}\/\d{1,2}\b|\b20\d{2}-\d{2}-\d{2}\b/.test(texto) && !periodoDoPedido(texto, hoje).inicio)
+      return { acao: 'atualizar-territorio-campo', erro: 'Informe a data completa no formato DD/MM/AAAA.' };
+    if (/\b(?:envie|enviar|envia|mande|mandar|manda)\b.*\blembretes?\b/.test(texto)) {
+      if (numero && !/\bterritorios\b/.test(texto)) return acao({ acao: 'lembrar', numero });
+      if (!numero && /\btodos\b/.test(texto) && /\batrasados\b/.test(texto) && !/\b(?:grupo|exceto|menos|apenas|somente|do|da|para o|para a)\b|\d/.test(texto)) return acao({ acao: 'lembrar', todos: true });
+      return { acao: 'atualizar-territorio-campo', erro: 'Informe um território ou peça explicitamente todos os lembretes de resultados atrasados.' };
+    }
+    const transferir = texto.match(/\b(?:transfira|transferir|transfere|passe|passar)\b.*\bpara (?:o |a )?(.+?)(?: no dia \d+| hoje| ontem)?[.!?]*$/);
+    if (numero && transferir) return acao({ acao: 'transferir', numero, responsavel: transferir[1], data });
+    const resultado = /\bnao (?:foi )?trabalhado\b/.test(texto) ? 'nao_trabalhado' : /\bparcial\b/.test(texto) ? 'parcial' : /\bconcluid[oa]\b/.test(texto) ? 'concluido' : null;
+    if (numero && resultado && !texto.includes('?') && /\b(?:marque|marca|marcar|registre|registrar|informe|ficou parcial|nao foi trabalhado)\b/.test(texto)) {
+      const obs = original.split(/(?:porque |motivo[: ]+|parcial[.,: ]+|trabalhado[.,:] +)/i).slice(1).join(' ').trim();
+      return acao({ acao: 'resultado', numero, resultado, data, ...(obs && { observacoes: obs }) });
+    }
+  }
+  if (numero && /\bhistorico completo\b/.test(texto)) return consulta('historico');
+  if (numero && /\b(?:situacao|status|como esta)\b/.test(texto)) return consulta('situacao');
+  if (/\b(?:revisao|revisar)\b/.test(texto)) return consulta('revisao');
+  if (/\b(?:reservados?|programados?)\b/.test(texto) && !pedidoDePrevia.test(texto)) return consulta('reservados', periodoDoPedido(texto, hoje));
+  if (/\b(?:disponiveis|livres|ha mais tempo sem trabalhar)\b/.test(texto) && !pedidoDePrevia.test(texto)) return consulta('disponiveis');
+  if (!/\b(?:mes|ano|semana|periodo|grupo|sem conclusao|dias|comparar|quadras)\b/.test(texto)) {
+    const visao = /\batrasad[oa]s?\b/.test(texto) ? 'atrasados' : /\bparciais\b/.test(texto) ? 'parciais' :
+      /\b(?:pendencias?|pendentes?|sem resultado)\b/.test(texto) ? 'pendencias' : null;
+    if (visao) {
+      const responsavel = /(?:pendencias de campo|territorios pendentes) (?:do|da|de) (.+?)[?.!]*$/.exec(texto)?.[1];
+      return consulta(visao, responsavel ? { responsavel } : {});
+    }
+  }
+  return null;
+}
+
 export function pedidoDeCampo(pergunta, hoje, mensagens = []) {
   const texto = normalizar(pergunta);
+  const acompanhamento = acompanharTerritorio(texto, pergunta, hoje);
+  if (acompanhamento) return acompanhamento;
   if (mudancaDeCampo.test(texto) || /\bprevisao do tempo\b/.test(texto)) return null;
   const formatos = formatosRelatorio(texto);
   if (formatos.length && !/\b(?:importe|importar|anexo|anexado|extrair|ler|leia|converter|analise o arquivo)\b/.test(texto)) {
@@ -239,6 +282,18 @@ async function prioridadeDosTerritorios(db, dados, hoje, fim, limites) {
 export async function executarPedidoDeCampo(db, permissoes, pedido, publicadorId, hoje) {
   if (!podeConsultar(permissoes, pedido.acao)) return aviso(consultaNaoPermitida);
   const { inicio, fim, acao } = pedido;
+  if (acao === 'territorios-campo') return { acao, ...await consultarTerritorios(db, pedido, hoje) };
+  if (acao === 'atualizar-territorio-campo') {
+    if (pedido.erro) return aviso(pedido.erro);
+    try {
+      const plano = await prepararTerritorio(db, pedido.comando, hoje);
+      return { acao, texto: 'Confira a prévia antes de confirmar.\n' + plano.texto,
+        previa: { tipo: 'territorio', texto: plano.texto, assinatura: plano.assinatura } };
+    } catch (error) {
+      if (error.status === 422) return aviso(error.message);
+      throw error;
+    }
+  }
   if (acao === 'metricas-campo') return consultarMetricas(db, pedido, publicadorId, hoje);
   if (acao === 'historico-campo') {
     const { numero } = pedido;
@@ -304,6 +359,10 @@ export async function executarPedidoDeCampo(db, permissoes, pedido, publicadorId
   };
 }
 
+export function validarPreviaTerritorio(plano, token) {
+  return assinatura({ tipo: 'territorio', texto: plano.texto, assinatura: plano.assinatura }) === token.assinatura;
+}
+
 export function comprovanteDeCampo(pedido, previa, publicadorId) {
   return jwt.sign({ pedido, assinatura: assinatura(previa) }, process.env.JWT_SECRET, {
     algorithm: 'HS256', subject: String(publicadorId), audience, expiresIn: '15m',
@@ -311,10 +370,10 @@ export function comprovanteDeCampo(pedido, previa, publicadorId) {
 }
 
 export function verificarComprovanteDeCampo(token, publicadorId) {
-  if (typeof token !== 'string' || token.length > 2048) return null;
+  if (typeof token !== 'string' || token.length > 8192) return null;
   try {
     const dados = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'], audience, subject: String(publicadorId) });
-    return dados.pedido?.acao === 'planejar-campo' && /^[a-f0-9]{64}$/.test(dados.assinatura) ? dados : null;
+    return ['planejar-campo','atualizar-territorio-campo'].includes(dados.pedido?.acao) && /^[a-f0-9]{64}$/.test(dados.assinatura) ? dados : null;
   } catch {
     return null;
   }

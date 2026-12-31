@@ -2552,7 +2552,7 @@ test('o chat mostra cobertura e filtra os territórios no mesmo período sem pro
           assert.deepEqual(parametros, [['2029-12-01'], ['2029-12-31'], true]);
           return { rows: [{ indice: 1, nome: 'Grupo 1', grupo: 1, ativos: 4, cobertos: 3, total: 6 }] };
         }
-        if (sql.includes('FROM campo_saidas s')) return { rows: [] };
+        if (sql.includes('FROM campo_designacoes d JOIN campo_territorios t')) return { rows: [] };
         if (sql.startsWith('SELECT id, nome_grupo')) return { rows: [{ id: 17, nome_grupo: 'Opala' }] };
         assert.match(sql, /WITH historico AS/);
         assert.deepEqual(parametros.slice(0, 2), mensagens.length >= 6 ? ['2029-09-08', hoje] : ['2029-12-01', '2029-12-31']);

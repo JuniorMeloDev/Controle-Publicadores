@@ -1,3 +1,4 @@
+import { consultarTerritorios, prepararTerritorio } from '../app/lib/assistente/territorios.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { planoMuse, escoposValidos } from '../app/lib/muse.js';
@@ -27,9 +28,9 @@ test('agenda_campo aceita passado e futuro, dirigente e página, e rejeita filtr
   assert.equal(escoposValidos(['agenda_campo']), true);
 });
 
-test('agenda_campo aparece no OpenAPI 1.17.2 e nos recursos conforme a permissão', async () => {
+test('agenda_campo aparece no OpenAPI 1.18.0 e nos recursos conforme a permissão', async () => {
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
-  assert.equal(spec.info.version, '1.17.2');
+  assert.equal(spec.info.version, '1.18.0');
   const resposta = spec.paths['/api/muse/v1/consulta'].post.responses[200].content['application/json'].schema;
   assert.ok(!Object.hasOwn(resposta.properties, 'mapas'));
   assert.deepEqual(resposta.properties.formato.enum, ['bloco_codigo', 'texto_simples']);
@@ -174,4 +175,57 @@ test('um mapa avulso com apenas o cartão já vem pronto para encaminhar', async
   const db = { query: async () => ({ rows: [{ id: 1, numero: 9, disponivel: true, mapa_share_token: token }] }) };
   const { texto } = await mapasTerritoriosMuse(db, [9], 'https://example.test');
   assert.equal(texto, '🧭 *TERRITÓRIO 9*\n🗺️ *MAPA DO TERRITÓRIO:*\nhttps://example.test/mapa-territorio/' + token);
+});
+
+test('JJ separa consulta, resultado, transferência e lembrete de território', async () => {
+  const operacao = 'territorios_campo';
+  const escopos = [operacao, 'lembrar_campo'];
+  assert.ok(escoposValidos(escopos));
+  assert.equal(escoposValidos(['lembrar_campo']), false);
+  const acesso = await acessoMuse({}, { super_admin: true, escopos });
+  assert.deepEqual(acesso.consultas, [operacao]);
+  assert.deepEqual(acesso.territorios, ['lembrar_campo']);
+  assert.equal(plano({ operacao, visao: 'historico', numero: 14 }).numero, 14);
+  assert.equal(plano({ operacao, visao: 'reservados' }).inicio, '2030-01-01');
+  assert.ok(plano({ operacao, visao: 'historico' }).erro);
+  assert.ok(plano({ operacao, visao: 'pendencias' }).erro);
+  assert.ok(planoMuse({ operacao, visao: 'parciais', pagina: 0 }, hoje).erro);
+  for (const resultado of ['parcial', 'nao_trabalhado']) {
+    await assert.rejects(prepararTerritorio({}, { acao: 'resultado', numero: 14, resultado }, hoje), { status: 422 });
+  }
+});
+
+test('lembrete coletivo inclui somente atrasados sem lembrete manual hoje', async () => {
+  const ids = [12, 14, 16, 21];
+  const tabelas = {
+    campo_territorios: ids.map(id => ({ id, numero: id, ativo: true })),
+    campo_saidas: [],
+    campo_designacoes: ids.map(id => ({ id, territorio_id: id, publicador_id: 1, data_designacao: id === 12 ? hoje : '2030-01-08',
+      lembrete_manual: id === 16 ? hoje : null })),
+    campo_saida_resultados: [{ designacao_id: 21, territorio_id: 21, resultado: 'parcial', data: '2030-01-09' }],
+    publicadores: [{ id: 1, nome: 'Pessoa teste' }],
+  };
+  const db = { query: async sql => ({ rows: tabelas[sql.match(/FROM (\w+)/)[1]] }) };
+  const pedido = { acao: 'lembrar', todos: true };
+  const previa = await prepararTerritorio(db, pedido, hoje);
+  assert.deepEqual(previa.comandos.map(c => c.territorio_id), [14]);
+  assert.match(previa.texto, /Pessoa teste/);
+  await assert.rejects(prepararTerritorio(db, { ...pedido, numero: 14 }, hoje), { status: 422 });
+  tabelas.campo_designacoes[2].lembrete_manual = null;
+  assert.notEqual((await prepararTerritorio(db, pedido, hoje)).assinatura, previa.assinatura);
+});
+
+test('saída antiga sem entrega não aparece como atraso no histórico depois de uma conclusão', async () => {
+  const tabelas = {
+    campo_territorios: [{ id: 1, numero: 14, ativo: true, ultima_conclusao: '2030-01-09' }],
+    campo_saidas: [{ id: 28, territorios: [1], data: '2029-10-31' }],
+    campo_designacoes: [{ id: 199, territorio_id: 1, data_designacao: '2030-01-09', data_conclusao: '2030-01-09' }],
+    campo_saida_resultados: [], publicadores: [],
+  };
+  const db = { query: async sql => ({ rows: tabelas[sql.match(/FROM (\w+)/)[1]] }) };
+  const ler = async visao => (await consultarTerritorios(db, { visao, numero: 14 }, hoje)).texto;
+  assert.match(await ler('situacao'), /Disponível/);
+  const historico = await ler('historico');
+  assert.match(historico, /Sem entrega vinculada/);
+  assert.doesNotMatch(historico, /atrasado/);
 });

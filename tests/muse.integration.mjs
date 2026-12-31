@@ -1,5 +1,6 @@
 import { dadosPdfMuse, gerarPdfMuse } from '../app/lib/muse-pdf.js';
 import { agendaCampoMuse, mapasTerritoriosMuse, mensagemSaidaMuse } from '../app/lib/muse-campo.js';
+import { fieldTerritoryResponsible } from '../app/lib/field-territory-responsibility.js';
 import * as campoModelo from '../app/lib/field-service.js';
 import { fieldError, mutateFieldService } from '../app/lib/field-service-server.js';
 import { meetingVisitors, validateMeetingVisitors } from '../app/lib/meeting-visitors.js';
@@ -415,7 +416,7 @@ try {
     const fonteCampo = readFileSync(new URL('../app/lib/muse-saidas.js', import.meta.url), 'utf8')
       .replace(/^import .*;\r?\n/gm, '').replace(/export /g, '');
     const campo = vm.runInNewContext(fonteAcao + fonteCampo + '\nprocessarCampoMuse', {
-      ...contexto, ...campoModelo, fieldError, mutateFieldService, todayInBrazil: () => '2030-01-09',
+      ...contexto, ...campoModelo, fieldTerritoryResponsible, fieldError, mutateFieldService, todayInBrazil: () => '2030-01-09',
     });
     const prepararCampo = dados => campo(req('POST', dados, cred.chave), false);
     const gravarCampo = propostaId => campo(req('POST', { propostaId, confirmar: true }, cred.chave), true);
@@ -431,14 +432,15 @@ try {
     await db.query('CREATE TEMP TABLE campo_territorios(id int, numero int, ativo boolean, mapa_grupo_id int)');
     await db.query('INSERT INTO campo_territorios VALUES (7,20,true,null)');
     await db.query('CREATE TEMP TABLE campo_saida_resultados(saida_id int, territorio_id int, designacao_id int)');
-    await db.query(`CREATE TEMP TABLE campo_designacoes(id int, observacoes text, data_designacao date, data_conclusao date,
+    await db.query(`CREATE TEMP TABLE campo_designacoes(id serial, territorio_id int, publicador_id int, data_devolucao date, lembrete_manual date, observacoes text, data_designacao date, data_conclusao date,
       data_transferencia date, designacao_anterior_id int, quadras_concluidas int[])`);
     await db.query(`CREATE TEMP TABLE campo_saidas(id serial primary key, data date, horario text, modalidade text, local_id int,
       dirigente_id int, dirigente_publicador_id int, grupos int[], territorios int[], observacoes text,
-      dirigente_unico boolean, territorios_por_grupo jsonb)`);
+      dirigente_unico boolean, territorios_por_grupo jsonb, acompanhamento jsonb default '{}')`);
     const totalCampo = async () => (await db.query('SELECT COUNT(*)::int AS n FROM campo_saidas')).rows[0].n;
     assert.equal((await prepararCampo({ ...criar, dirigente: 'Perfil' })).status, 422);
     assert.equal((await prepararCampo({ ...criar, data: '2030-01-12' })).status, 422);
+    assert.equal((await prepararCampo({ ...criar, dirigente: null })).status, 422);
     const previaCampo = await (await prepararCampo(criar)).json();
     assert.deepEqual(previaCampo.datas, ['2030-01-10','2030-01-17']);
     assert.equal(await totalCampo(), 0);
@@ -446,6 +448,8 @@ try {
     assert.equal((await gravarCampo(previaCampo.propostaId)).status, 200);
     assert.equal((await gravarCampo(previaCampo.propostaId)).status, 200);
     assert.equal(await totalCampo(), 2);
+    assert.match(previaCampo.texto, /Entrega automática/);
+    assert.equal((await db.query('SELECT id FROM campo_designacoes WHERE territorio_id=7')).rowCount, 1);
     assert.equal((await prepararCampo(criar)).status, 409);
     const editar = { acao: 'alterar', id: 1, horario: '10:00' };
     const antiga = await (await prepararCampo(editar)).json();

@@ -1,5 +1,6 @@
 'use client';
 
+import { escoposTerritorio } from '@/app/lib/muse';
 import { useState } from 'react';
 import { ChevronDown, Search, Users } from 'lucide-react';
 import { recursosMuse } from '@/app/lib/muse-acessos';
@@ -55,11 +56,13 @@ export default function MuseAccessPanel() {
     const lista = new Set(marcados);
     if (valor) {
       lista.add(op);
+      if (escoposTerritorio.includes(op)) lista.add('territorios_campo');
       if (op === 'editar_campo') lista.add('agenda_campo');
       if (op === 'gravar_vida_ministerio') lista.add('sugerir_vida_ministerio');
       if (op.startsWith('substituir:')) lista.add(op.replace('substituir:', 'sugerir:'));
     } else {
       lista.delete(op);
+      if (op === 'territorios_campo') escoposTerritorio.forEach(item => lista.delete(item));
       if (op === 'agenda_campo') lista.delete('editar_campo');
       if (op === 'sugerir_vida_ministerio') lista.delete('gravar_vida_ministerio');
       if (op.startsWith('sugerir:')) lista.delete(op.replace('sugerir:', 'substituir:'));

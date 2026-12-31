@@ -1,5 +1,12 @@
 import { addCalendarDays, isCalendarDate } from './meeting-calendar.js';
 
+export const acoesTerritorio = {
+  resultado: 'registrar_resultado_campo',
+  transferir: 'transferir_campo',
+  lembrar: 'lembrar_campo',
+};
+export const escoposTerritorio = Object.values(acoesTerritorio);
+export const visoesTerritorio = ['pendencias', 'atrasados', 'parciais', 'disponiveis', 'reservados', 'historico', 'revisao', 'situacao'];
 export const escoposMuse = {
   designacoes: 'Designações por data, parte ou publicador',
   confirmacoes: 'Confirmações, recusas e pendências por publicador',
@@ -7,8 +14,12 @@ export const escoposMuse = {
   registrar_presencas: 'Abrir a lista da reunião e registrar presenças por nome, presencialmente ou pelo Zoom, após confirmação',
   assistencia: 'Assistência das reuniões em números gerais',
   horas: 'Horas de serviço de campo por grupo, sem nomes',
+  registrar_resultado_campo: 'Registrar resultados de território após confirmação',
+  transferir_campo: 'Transferir uma entrega de território após confirmação',
+  lembrar_campo: 'Enviar lembretes de resultados após confirmação',
   editar_campo: 'Criar, alterar e excluir saídas de campo após confirmação',
   agenda_campo: 'Agenda de serviço de campo — saídas, dirigentes e territórios',
+  territorios_campo: 'Consultar situação, pendências, histórico e revisão dos territórios',
   mapas_territorios: 'Consultar mapas dos territórios — links compartilháveis e localização no Google Maps',
   avisos_recusas: 'Sininho — recusas das áreas sob minha responsabilidade, com nome, parte e data',
   pdf_designacoes: 'Gerar PDFs das escalas, incluindo serviço de campo, por link temporário. Quem receber o link poderá baixar por 10 minutos.',
@@ -19,6 +30,7 @@ export const escoposMuse = {
 
 export function escoposValidos(lista) {
   return Array.isArray(lista) && lista.length > 0 &&
+    (!lista.some(op => escoposTerritorio.includes(op)) || lista.includes('territorios_campo')) &&
     (!lista.includes('editar_campo') || lista.includes('agenda_campo')) &&
     (!lista.includes('gravar_vida_ministerio') || lista.includes('sugerir_vida_ministerio')) && lista.length === new Set(lista).size &&
     lista.every(item => typeof item === 'string' && Object.hasOwn(escoposMuse, item));
@@ -30,6 +42,7 @@ const campos = {
   assistencia: ['tipo'],
   horas: ['grupo', 'modo'],
   agenda_campo: ['dirigente', 'pagina'],
+  territorios_campo: ['visao', 'numero', 'responsavel', 'pagina'],
   mapas_territorios: ['numeros', 'saidaId'],
   avisos_recusas: ['apos'],
   pdf_designacoes: ['area'],
@@ -39,6 +52,19 @@ const campos = {
 export function planoMuse(dados, hoje) {
   const op = dados?.operacao;
   if (!escoposValidos([op]) || !Object.hasOwn(campos, op)) return { erro: 'Qual consulta deseja fazer? Escolha ' + Object.keys(campos).join(', ') + '.' };
+  if (op === 'territorios_campo') {
+    const { visao, numero, responsavel, pagina = 1, inicio, fim } = dados;
+    if (Object.keys(dados).some(k => !['operacao','inicio','fim', ...campos[op]].includes(k)) ||
+        !visoesTerritorio.includes(visao) || !Number.isSafeInteger(pagina) || pagina < 1 ||
+        (numero !== undefined && (!Number.isInteger(numero) || numero < 1 || numero > 2147483647)) ||
+        (visao === 'historico' && !numero) ||
+        (responsavel !== undefined && (typeof responsavel !== 'string' || !/\p{L}/u.test(responsavel) || responsavel.length > 100)))
+      return { erro: 'Confira a visão, o número do território, o responsável e a página. Para histórico informe o número.' };
+    if ((inicio !== undefined || fim !== undefined) && (!['reservados','historico','revisao'].includes(visao) ||
+        !isCalendarDate(inicio) || !isCalendarDate(fim) || fim < inicio))
+      return { erro: 'Use início e fim válidos apenas para reservas, revisão ou histórico.' };
+    return { acao: op, visao, numero, responsavel, pagina, inicio, fim };
+  }
   if (op === 'mapas_territorios') {
     if (Object.hasOwn(dados, 'saidaId')) {
       if (Object.keys(dados).length !== 2 || !Number.isInteger(dados.saidaId) || dados.saidaId < 1 || dados.saidaId > 2147483647)
