@@ -189,6 +189,39 @@ function presencas(confirmar) {
   } };
 }
 
+function discursoPublico(confirmar) {
+  const nome = { type: 'string', minLength: 1, maxLength: 255 };
+  const numero = { type: 'integer', minimum: 1, maximum: 2147483647 };
+  return { post: {
+    operationId: confirmar ? 'confirmarDiscursoPublico' : 'prepararDiscursoPublico',
+    summary: confirmar ? 'Gravar o discurso público da prévia' : 'Preparar o cadastro de discurso público',
+    description: confirmar
+      ? 'Chame somente depois de o titular confirmar a prévia em uma nova mensagem. Exija aprovação da ação.'
+      : 'Use para cadastrar um discurso público em reunião de fim de semana, de hoje em diante. Peça a data e o orador quando faltarem. Informe somente os dados fornecidos. Use tema para o título ou numeroTema para localizar o título no cadastro. Mostre a prévia completa, indique os campos pendentes e aguarde confirmação em nova mensagem.',
+    requestBody: { required: true, content: { 'application/json': { schema: {
+      type: 'object', additionalProperties: false, required: confirmar ? ['propostaId', 'confirmar'] : ['data', 'orador'],
+      properties: confirmar ? { propostaId: { type: 'string', format: 'uuid' }, confirmar: { type: 'boolean', enum: [true] } } : {
+        data: { type: 'string', format: 'date' }, orador: nome, tema: nome, numeroTema: numero,
+        cantico: numero, congregacao: nome, presidente: nome,
+      },
+    } } } },
+    responses: {
+      200: { description: 'Prévia ou cadastro. Somente confirmada igual a true indica gravação.', content: { 'application/json': { schema: {
+        type: 'object', properties: {
+          data: { type: 'string', format: 'date' }, orador: nome, tema: { ...nome, nullable: true },
+          cantico: { ...numero, nullable: true }, congregacao: { ...nome, nullable: true },
+          presidente: { ...nome, nullable: true }, confirmada: { type: 'boolean' }, texto: { type: 'string' },
+          propostaId: { type: 'string', format: 'uuid' }, expiraEm: { type: 'string', format: 'date-time' }, id: { type: 'integer' },
+        },
+      } } } },
+      400: { description: 'Dados inválidos' }, 401: { description: 'Chave inválida' },
+      403: { description: 'Exige registrar_discursos' }, 409: { description: 'Prévia vencida, escala alterada ou discurso já cadastrado' },
+      422: { description: 'Confira a reunião, tema ou presidente' }, 429: { description: 'Limite de consultas' },
+      503: { description: 'Cadastro temporariamente indisponível' },
+    },
+  } };
+}
+
 export async function GET(request) {
   const oneOf = [
     {
@@ -279,6 +312,8 @@ export async function GET(request) {
       } },
       '/api/muse/v1/presencas/preparar': presencas(false),
       '/api/muse/v1/presencas/confirmar': presencas(true),
+      '/api/muse/v1/discursos/preparar': discursoPublico(false),
+      '/api/muse/v1/discursos/confirmar': discursoPublico(true),
       '/api/muse/v1/vida-ministerio/confirmar': { post: {
         operationId: 'confirmarEscalaVidaMinisterio', summary: 'Gravar a escala de Vida e Ministério após aprovação',
         description: 'Use somente após nova mensagem explícita do titular aprovando a prévia completa gerada por sugerir_vida_ministerio. Nunca execute em tarefas agendadas ou com base no pedido inicial. Se o usuário pediu ajustes, não grave a prévia anterior. A última proposta vale por 15 minutos. Em conflito, gere nova prévia e peça nova aprovação.',

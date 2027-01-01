@@ -17,6 +17,12 @@ As opções dependem das permissões do aplicativo e das áreas atribuídas em A
 
 Com avisos e substituições habilitados, `avisos_recusas` consulta o Assistente para as áreas de `areasSugestao`, em lotes de até três registros. O campo opcional `substituicao` informa alternativas, eventual requisito da parte e exceção de intervalo. Uma falha na seleção preserva o aviso sem sugerir nomes. Apenas `areasTroca` permite preparar e confirmar uma alteração.
 
+## Cadastro de discursos públicos
+
+Em **Configurações → Integrações → Muse**, habilite **Registrar discursos públicos após confirmação** e atualize o conector a partir de `/muse-openapi.json`. A ação `prepararDiscursoPublico` recebe a data da reunião de fim de semana e o nome do orador. O tema pode ser informado pelo título ou pelo número cadastrado. Cântico, congregação do orador e presidente são opcionais. Para o presidente, informe o nome completo ou apelido cadastrado.
+
+Mostre os dados retornados pela prévia e aguarde a confirmação em nova mensagem antes de chamar `confirmarDiscursoPublico` com `propostaId` e `confirmar: true`. A prévia vale por 15 minutos. A reunião precisa estar ativa e o cadastro exige uma vaga livre na escala de Discursos Públicos.
+
 ## Substituições no piloto
 
 O contrato 1.17.2 mantém as consultas em modo de leitura. A permissão independente `substituir` fica desmarcada inicialmente. Para instalar em outra base, aplique `scripts/sql/adicionar-muse.sql` antes de atualizar a aplicação. A coluna `muse_piloto.proposta` guarda a última proposta. Um novo candidato, a alteração de permissões ou a revogação da chave invalida a proposta anterior.

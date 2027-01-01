@@ -7,10 +7,12 @@ import MuseAccessPanel from './MuseAccessPanel';
 
 const botao = 'inline-flex items-center justify-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium disabled:opacity-50';
 const data = valor => new Date(valor).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' });
-const permiteGravacao = id => [...escoposTerritorio, 'editar_campo', 'substituir', 'gravar_vida_ministerio', 'registrar_presencas', 'registrar_visitantes'].includes(id);
+const permiteGravacao = id => [...escoposTerritorio, 'editar_campo', 'substituir', 'gravar_vida_ministerio', 'registrar_presencas', 'registrar_visitantes', 'registrar_discursos'].includes(id);
 const eventos = {
   territorios_campo: 'Consulta de territórios', preparar_territorio: 'Prévia de território', confirmar_territorio: 'Ação de território',
   registrar_visitantes: 'Registro de visitantes',
+  preparar_discurso: 'Prévia de discurso público',
+  confirmar_discurso: 'Confirmação de discurso público',
   mapas_territorios: 'Mapas dos territórios',
   preparar_campo: 'Prévia da saída de campo', confirmar_campo: 'Gravação de saída de campo',
   abrir_presencas: 'Abertura da lista de presença', registrar_presencas: 'Registro de presenças', preparar_presencas: 'Prévia de presenças', confirmar_presencas: 'Confirmação de presenças',

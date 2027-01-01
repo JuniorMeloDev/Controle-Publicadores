@@ -5,6 +5,7 @@ import { NextResponse } from 'next/server';
 import { getUserIdFromRequest, getUserPermissions } from '@/app/lib/server-access';
 import { isAllowed } from '@/app/lib/access-control';
 import { registerAuditLog } from '@/app/lib/audit-log';
+import { buscarDiscursosDaReuniao, inserirDiscursoPublico } from '@/app/lib/public-talk-save';
 import { getCalendarContext, withCalendarState, lockAssignmentMeeting } from '@/app/lib/meeting-calendar-service';
 
 export const dynamic = 'force-dynamic';
@@ -111,19 +112,20 @@ export async function POST(request) {
     if (reuniao_id) {
         const meeting = await lockAssignmentMeeting(client, reuniao_id, 'Fim de Semana');
         data = meeting.data;
-        const existing = await client.query('SELECT id FROM discursos_publicos WHERE reuniao_id = $1 OR (reuniao_id IS NULL AND data = $2)', [reuniao_id, data]);
+        const existing = await buscarDiscursosDaReuniao(client, reuniao_id, data);
         if (existing.rows.length > 1) throw new Error('Há discursos duplicados nesta data. Revise os registros antes de designar.');
         if (!id && existing.rows.length) throw new Error('Este discurso já foi preenchido. Atualize a lista antes de editar.');
     }
-    let res;
+    let salvo;
     if (id) {
         // Update
-        res = await client.query(`
+        const res = await client.query(`
             UPDATE discursos_publicos 
             SET data=$1, orador=$2, tema=$3, cantico=$4, congregacao=$5, presidente_id=$6, reuniao_id=$8
             WHERE id=$7
             RETURNING *
         `, [data, orador, tema, cantico || null, congregacao, presidente_id || null, id, reuniao_id || null]);
+        salvo = res.rows[0];
         await registerAuditLog(client, {
           userId,
           action: 'discurso_atualizado',
@@ -132,23 +134,11 @@ export async function POST(request) {
           details: { data, orador, tema, cantico, congregacao }
         });
     } else {
-        // Create
-        res = await client.query(`
-            INSERT INTO discursos_publicos (data, orador, tema, cantico, congregacao, presidente_id, reuniao_id)
-            VALUES ($1, $2, $3, $4, $5, $6, $7)
-            RETURNING *
-        `, [data, orador, tema, cantico || null, congregacao, presidente_id || null, reuniao_id || null]);
-        await registerAuditLog(client, {
-          userId,
-          action: 'discurso_criado',
-          entity: 'discurso',
-          entityId: res.rows[0]?.id,
-          details: { data, orador, tema, cantico, congregacao }
-        });
+        salvo = await inserirDiscursoPublico(client, userId, { data, orador, tema, cantico, congregacao, presidente_id, reuniao_id });
     }
 
     await client.query('COMMIT');
-    return NextResponse.json(res.rows[0], { status: 201 });
+    return NextResponse.json(salvo, { status: 201 });
   } catch (err) {
     await client.query('ROLLBACK');
     console.error('Erro ao salvar discurso:', err);

@@ -4,6 +4,7 @@ import { loadModule, loadRoute } from './helpers/load-source.mjs';
 
 const calendar = await loadModule('../../app/lib/meeting-calendar.js');
 const dates = await loadModule('../../app/lib/date-format.js');
+const discursos = await loadModule('../../app/lib/public-talk-save.js', { registerAuditLog: async () => {} });
 const { generationRange, resolveProgramMeeting, meetingCancellation } = calendar;
 
 test('active Tuesday visit meetings retain the event and changed-day notice', () => {
@@ -136,7 +137,7 @@ test('calendar pending speeches save using the canonical date, even with a stale
     const calls = [];
     const client = { query: async (sql, params) => { calls.push({ sql, params }); return { rows: sql.includes('INSERT INTO discursos_publicos') ? [{ id: 960001 }] : [] }; }, release() {} };
     const route = loadRoute('../../app/api/admin/discursos/route.js', {
-        Pool: class { connect() { return client; } }, ...permissionDependencies,
+        Pool: class { connect() { return client; } }, ...permissionDependencies, ...discursos,
         lockAssignmentMeeting: async () => meetings[1]
     });
     const response = await route.POST(request({ reuniao_id: 910002, data: '2030-01-12', orador: 'Orador fictício' }));

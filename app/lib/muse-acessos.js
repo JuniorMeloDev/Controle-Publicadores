@@ -11,6 +11,7 @@ export const recursosMuse = {
   pdf_designacoes: 'Gerar PDFs das escalas, incluindo serviço de campo, por link temporário',
   confirmacoes: 'Ver confirmações e recusas de todas as áreas',
   registrar_visitantes: 'Registrar visitantes por modalidade após confirmação',
+  registrar_discursos: 'Registrar discursos públicos após confirmação',
   registrar_presencas: 'Registrar presenças individuais após confirmação',
   assistencia: 'Ver assistência geral das reuniões',
   consultar_presencas: 'Ver os nomes dos publicadores presentes nas reuniões',
@@ -37,6 +38,7 @@ export function recursosDisponiveis(conta) {
   if (podeConsultar(permissoes, 'agenda-campo')) disponiveis.push('agenda_campo', 'mapas_territorios', 'territorios_campo');
   if (permissoes.pages.reunioes) disponiveis.push('consultar_presencas');
   if (permissoes.pages.reunioes && permissoes.actions.reunioes_editar) disponiveis.push('registrar_presencas', 'registrar_visitantes');
+  if (permissoes.pages.designacoes && permissoes.actions.discursos_publicos_editar) disponiveis.push('registrar_discursos');
   if (disponiveis.includes('designacoes') && permissoes.actions.designacoes_pdf) disponiveis.push('pdf_designacoes');
   if (conta.areas.length || permissoes.actions.designacoes_confirmacoes) disponiveis.push('avisos_recusas');
   for (const area of areasMuse) {
