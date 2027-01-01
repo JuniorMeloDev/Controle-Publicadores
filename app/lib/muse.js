@@ -13,6 +13,7 @@ export const escoposMuse = {
   registrar_visitantes: 'Registrar visitantes presenciais e pelo Zoom após confirmação',
   registrar_presencas: 'Abrir a lista da reunião e registrar presenças por nome, presencialmente ou pelo Zoom, após confirmação',
   assistencia: 'Assistência das reuniões em números gerais',
+  consultar_presencas: 'Consultar os nomes dos publicadores presentes em uma reunião',
   horas: 'Horas de serviço de campo por grupo, sem nomes',
   registrar_resultado_campo: 'Registrar resultados de território após confirmação',
   transferir_campo: 'Transferir uma entrega de território após confirmação',
@@ -40,6 +41,7 @@ const campos = {
   designacoes: ['pessoa', 'parte', 'pagina'],
   confirmacoes: ['pessoa', 'estado', 'pagina'],
   assistencia: ['tipo'],
+  consultar_presencas: ['data', 'tipo'],
   horas: ['grupo', 'modo'],
   agenda_campo: ['dirigente', 'pagina', 'incluirDistribuicao'],
   territorios_campo: ['visao', 'numero', 'responsavel', 'pagina'],
@@ -52,6 +54,15 @@ const campos = {
 export function planoMuse(dados, hoje) {
   const op = dados?.operacao;
   if (!escoposValidos([op]) || !Object.hasOwn(campos, op)) return { erro: 'Qual consulta deseja fazer? Escolha ' + Object.keys(campos).join(', ') + '.' };
+  if (op === 'consultar_presencas') {
+    const { data, tipo = null } = dados;
+    if (Object.keys(dados).some(k => !['operacao', ...campos[op]].includes(k)) ||
+        !isCalendarDate(data) || data < '1900-01-01' || data > hoje)
+      return { erro: 'Qual é a data da reunião? Escolha hoje ou uma data anterior.' };
+    if ('tipo' in dados && !['Meio de Semana', 'Fim de Semana'].includes(tipo))
+      return { erro: 'Quer a reunião de meio de semana, a de fim de semana ou ambas?' };
+    return { acao: op, data, tipo };
+  }
   if (op === 'territorios_campo') {
     const { visao, numero, responsavel, pagina = 1, inicio, fim } = dados;
     if (Object.keys(dados).some(k => !['operacao','inicio','fim', ...campos[op]].includes(k)) ||

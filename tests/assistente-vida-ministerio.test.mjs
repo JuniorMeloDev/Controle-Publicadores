@@ -957,7 +957,9 @@ test('prévia do Muse usa partes sem atribuição e respeita privilégios mecân
     [2, '2029-12-19', 'Parte B'],
     [2, '2030-01-02', 'Parte cancelada', true],
     [2, '2030-01-02', 'Comentários finais'],
-    [2, '2030-01-16', 'Parte futura'],
+    [2, '2030-01-16', 'Parte de janeiro'],
+    [2, '2030-02-06', 'Parte no mesmo dia'],
+    [2, '2030-02-13', 'Parte futura'],
     [1, '2030-01-02', 'Histórico de outra pessoa'],
   ].map(([publicador_id, data_reuniao, nome_parte, reuniao_cancelada]) =>
     ({ publicador_id, data_reuniao, nome_parte, reuniao_cancelada, origem: 'vida_ministerio' }));
@@ -970,7 +972,8 @@ test('prévia do Muse usa partes sem atribuição e respeita privilégios mecân
     },
     listarExclusoes: async () => [],
   });
-  const data = '2030-01-09';
+  const data = '2030-02-06';
+  const hoje = '2030-01-02';
   const db = { async query(sql, params) {
     assert.match(sql.trim(), /^SELECT/);
     if (sql.includes('FROM reunioes_registro r')) {
@@ -983,20 +986,20 @@ test('prévia do Muse usa partes sem atribuição e respeita privilégios mecân
       .map((nome_completo, i) => ({ id: i + 1, nome_completo, sexo: 'Masculino', privilegios: ['anciao'] })) };
     assert.fail(sql);
   } };
-  const resultado = await consultar(db, semSalvar, { acao: 'vida_ministerio', inicio: data, fim: data }, data,
+  const resultado = await consultar(db, semSalvar, { acao: 'vida_ministerio', inicio: data, fim: data }, hoje,
     { responsavelId: 7, somenteLeitura: true });
-  const proposta = bloquearReunioes => consultar(db, permissoes, { acao: 'vida_ministerio', inicio: data, fim: data }, data,
+  const proposta = bloquearReunioes => consultar(db, permissoes, { acao: 'vida_ministerio', inicio: data, fim: data }, hoje,
     { responsavelId: 7, somenteLeitura: true, proporEscala: true, bloquearReunioes });
   const { previa } = await proposta(false);
   assert.ok(previa.vagas.some(v => v.situacao === 'Sugestão'));
   assert.deepEqual((await proposta(true)).previa, previa);
   assert.deepEqual(Array.from(resultado.datas), [data]);
   assert.match(resultado.texto, /Parte fictícia/);
-  assert.match(resultado.texto, /\n\n📅 \*Reunião de 09\/01\/2030\*\n\n🔹 \*Presidente — /);
+  assert.match(resultado.texto, /\n\n📅 \*Reunião de 06\/02\/2030\*\n\n🔹 \*Presidente — /);
   assert.doesNotMatch(resultado.texto, /•|####/);
-  assert.match(resultado.texto, / — Perfil Livre\*\n\n📋 _Últimas designações_\n\n26\/12\/2029 · Parte C\n19\/12\/2029 · Parte B\n12\/12\/2029 · Parte A\n\n/);
+  assert.match(resultado.texto, / — Perfil Livre\*\n\n📋 _Últimas designações_\n\n16\/01\/2030 · Parte de janeiro\n26\/12\/2029 · Parte C\n19\/12\/2029 · Parte B\n\n/);
   assert.match(resultado.texto, /Perfil Alternativo\*\n\n📋 _Últimas designações_\n\nSem designações anteriores registradas/);
-  assert.doesNotMatch(resultado.texto, /Perfil Ocupado|Mais antiga|Parte cancelada|Comentários finais|Parte futura|Histórico de outra pessoa/);
+  assert.doesNotMatch(resultado.texto, /Perfil Ocupado|Mais antiga|Parte A|Parte cancelada|Comentários finais|Parte no mesmo dia|Parte futura|Histórico de outra pessoa/);
   assert.doesNotMatch(JSON.stringify(previa), /Parte C/);
   assert.equal(resultado.edicao, undefined);
   assert.equal(resultado.previa, undefined);

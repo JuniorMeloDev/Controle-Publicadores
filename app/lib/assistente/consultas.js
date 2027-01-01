@@ -337,10 +337,10 @@ async function consultarAgenda(client, plano, hoje, permissoes, { inicio, fim },
     (itens.length > limiteLinhas ? '\n\nMostrando os primeiros 40 registros. Reduza o período para refinar a consulta.' : '') + link;
 }
 
-function ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) {
+function ultimasDesignacoesVidaMinisterio(historico, ate, calendario) {
   const porPublicador = {};
   const recentes = historico.filter(item => item.origem === 'vida_ministerio' && item.publicador_id && !item.reuniao_cancelada &&
-    dateKey(item.data_reuniao) <= hoje && item.nome_parte?.trim() && !isChairmanshipPart(item.nome_parte))
+    dateKey(item.data_reuniao) <= ate && item.nome_parte?.trim() && !isChairmanshipPart(item.nome_parte))
     .sort((a, b) => dateKey(b.data_reuniao).localeCompare(dateKey(a.data_reuniao)));
   for (const item of recentes) {
     const partes = porPublicador[item.publicador_id] ??= [];
@@ -495,10 +495,10 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
   const ocupados = {};
   const elegiveis = {};
   const motivos = {};
-  // O histórico exibido vem das atribuições reais, sem incluir a simulação do mês.
-  const anteriores = somenteLeitura && !bloquearReunioes
-    ? ultimasDesignacoesVidaMinisterio(historico, hoje, calendario) : null;
+  const formatoMuse = somenteLeitura && !bloquearReunioes;
   const tabelas = programadas.map(reuniao => {
+    const anteriores = formatoMuse
+      ? ultimasDesignacoesVidaMinisterio(historico, addCalendarDays(reuniao.data, -1), calendario) : null;
     const schedule = reuniao.dados_json;
     const sem = calendarWeekStart(reuniao.data);
     const gravadasDaReuniao = gravadas.rows.filter(item => dateKey(item.data_reuniao) === reuniao.data);
@@ -579,7 +579,7 @@ async function simularVidaMinisterio(client, plano, hoje, { bloquearReunioes = f
     ? '\n\nReuniões sem programação importada: ' + semPrograma.map(item => formatDateBR(item.data)).join(', ') + '.'
     : '';
   const sugestoes = vagas.filter(vaga => vaga.situacao === 'Sugestão');
-  const texto = (anteriores ? '' : '### ') + `Prévia de Vida e Ministério\n\n${semana}\n\n` + tabelas.join('\n\n') +
+  const texto = (formatoMuse ? '' : '### ') + `Prévia de Vida e Ministério\n\n${semana}\n\n` + tabelas.join('\n\n') +
     mostrarCancelamentos(cancelamentos) + avisoSemPrograma +
     (sugestoes.length
       ? '\n\nAs novas sugestões precisam de confirmação para entrar na escala.'

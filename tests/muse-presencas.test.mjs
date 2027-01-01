@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { identificarPresencas, validarPresencas, previaVisitantes } from '../app/lib/muse-presencas.js';
 import { recursosDisponiveis } from '../app/lib/muse-acessos.js';
 import { acessoMuse } from '../app/lib/muse-server.js';
+import { planoMuse } from '../app/lib/muse.js';
+import { consultarPresencasMuse } from '../app/lib/muse-consulta-presencas.js';
 import { GET } from '../app/muse-openapi.json/route.js';
 
 const cadastro = [
@@ -41,6 +43,48 @@ test('a consulta geral não autoriza lançamentos e o planejamento exige ediçã
   assert.deepEqual(acesso.consultas, ['assistencia']);
   const spec = await (await GET(new Request('https://example.test/muse-openapi.json'))).json();
   assert.deepEqual(acesso.acoes, ['preparar', 'confirmar', 'abrir'].map(op => spec.paths['/api/muse/v1/presencas/' + op].post.operationId));
+});
+
+test('a consulta nominal exige escopo próprio e uma data de reunião até hoje', async () => {
+  const hoje = '2030-01-09';
+  const operacao = 'consultar_presencas';
+  const titular = { super_admin: true, escopos: ['assistencia', 'registrar_presencas'] };
+  assert.deepEqual((await acessoMuse(null, titular)).consultas, ['assistencia']);
+  const leitura = await acessoMuse(null, { ...titular, escopos: [operacao] });
+  assert.deepEqual(leitura.consultas, [operacao]);
+  assert.equal(leitura.acoes, undefined);
+  for (const campos of [{}, { data: '2030-01-10' }, { data: hoje, tipo: 'Outro' }, { data: hoje, pessoa: 'Teste' }])
+    assert.ok(planoMuse({ operacao, ...campos }, hoje).erro);
+  assert.deepEqual(planoMuse({ operacao, data: hoje, tipo: 'Meio de Semana' }, hoje),
+    { acao: operacao, data: hoje, tipo: 'Meio de Semana' });
+});
+
+test('a consulta nominal mostra modalidades por reunião ativa e indica lista sem registros', async () => {
+  const data = '2030-01-09';
+  const db = { async query(sql, params) {
+    if (sql.includes('FROM reunioes_registro')) {
+      assert.deepEqual(params, [data, null]);
+      return { rows: [
+        { id: 1, data, tipo: 'Meio de Semana' },
+        { id: 2, data, tipo: 'Fim de Semana' },
+        { id: 3, data, tipo: 'Meio de Semana', cancelada: true },
+      ] };
+    }
+    if (sql.includes('FROM assistencia_detalhe')) {
+      assert.deepEqual(params, [[1, 2]]);
+      assert.match(sql, /a\.modalidade IN \('Presencial', 'Zoom'\)/);
+      return { rows: [
+        { reuniao_id: 1, nome_completo: 'Perfil Fictício Um', modalidade: 'Zoom' },
+        { reuniao_id: 1, nome_completo: 'Perfil Fictício Dois', modalidade: 'Presencial' },
+      ] };
+    }
+    assert.match(sql, /FROM (configuracoes_gerais|eventos_especiais)/);
+    return { rows: [] };
+  } };
+  const { texto } = await consultarPresencasMuse(db, { data, tipo: null });
+  assert.match(texto, /\*Presencial \(1\)\*\n• Perfil Fictício Dois/);
+  assert.match(texto, /\*Zoom \(1\)\*\n• Perfil Fictício Um/);
+  assert.match(texto, /Fim de Semana\*\n\nSem presenças individuais registradas/);
 });
 
 test('visitantes exigem modalidade, modo e quantidades inteiras não negativas', () => {

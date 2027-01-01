@@ -5,6 +5,7 @@ import { dadosPdfMuse } from '@/app/lib/muse-pdf';
 import { consultarTerritorios } from '@/app/lib/assistente/territorios';
 import { agendaCampoMuse, mapasTerritoriosMuse, mensagemSaidaMuse } from '@/app/lib/muse-campo';
 import { sugerirParaAvisoMuse } from '@/app/lib/muse-substituicoes';
+import { consultarPresencasMuse } from '@/app/lib/muse-consulta-presencas';
 import { todayInBrazil } from '@/app/lib/alerts';
 import { getRefusalUpdates } from '@/app/lib/assignment-refusals';
 import { executarConsultaAssistente } from '@/app/lib/assistente/consultas';
@@ -68,6 +69,7 @@ export async function POST(request) {
     const campo = evento === 'agenda_campo';
     const mapas = evento === 'mapas_territorios';
     const resultado = evento === 'territorios_campo' ? await consultarTerritorios(db, plano, hoje)
+      : evento === 'consultar_presencas' ? await consultarPresencasMuse(db, plano)
       : compartilhar ? await mensagemSaidaMuse(db, plano.saidaId)
       : mapas ? await mapasTerritoriosMuse(db, plano.numeros) : pdf ? await dadosPdfMuse(db, plano) : campo
       ? await agendaCampoMuse(db, plano, dados.pagina ?? 1) : sininho

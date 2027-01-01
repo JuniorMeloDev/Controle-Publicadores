@@ -205,6 +205,15 @@ export async function GET(request) {
     consulta('assistencia', 'Assistência geral até hoje, intervalo máximo de 366 dias.', {
       tipo: { type: 'string', enum: ['Meio de Semana', 'Fim de Semana'] },
     }),
+    {
+      type: 'object', additionalProperties: false, required: ['operacao', 'data'],
+      description: 'Use para saber quem esteve presente em uma reunião. Informe a data local, até hoje. Mostre os nomes por modalidade conforme o texto retornado. Lista vazia indica ausência de registros individuais.',
+      properties: {
+        operacao: { type: 'string', enum: ['consultar_presencas'] },
+        data: { type: 'string', format: 'date' },
+        tipo: { type: 'string', enum: ['Meio de Semana', 'Fim de Semana'] },
+      },
+    },
     consulta('horas', 'Horas agregadas. Use o primeiro e último dia dos meses consultados, até 366 dias.', {
       grupo: { type: 'string', enum: ['todos', 'regular', 'auxiliar', 'especial', 'anciao', 'servo_ministerial'] },
       modo: { type: 'string', enum: ['total', 'mensal'] },
@@ -240,7 +249,7 @@ export async function GET(request) {
     consulta('pdf_designacoes', 'Para gerar o PDF oficial de uma escala salva em até 31 dias. Para PDF de serviço de campo, dirigentes ou saídas, use servico_campo. Use o mês completo quando solicitado. Se faltar a área ou o período, pergunte. Entregue o link exato de download apenas ao solicitante e informe a validade. Quem tiver o link poderá baixar. Não envie a terceiros.', {
       area: { type: 'string', enum: ['vida_ministerio', 'privilegios_mecanicos', 'limpeza', 'servico_campo'] },
     }, ['area']),
-    consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Envie uma mensagem por reunião. Preserve a formatação do WhatsApp com 📅 *Reunião de DD/MM/AAAA*, 🔹 *Parte — Nome* e 📋 _Últimas designações_. Deixe uma linha em branco entre esses blocos, antes do histórico e entre pessoas. Cada data deve iniciar uma linha própria. Abaixo de cada pessoa sugerida, inclusive ajudantes e leitores, mantenha as últimas três designações com data e parte ou a indicação de histórico ausente. Use apenas os dados retornados. Não peça a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
+    consulta('sugerir_vida_ministerio', 'Use para sugerir ou montar a escala de Vida e Ministério das reuniões de hoje em diante, até 31 dias. Consulta as partes importadas mesmo sem pessoas designadas. Use o mês inteiro para uma sugestão mensal. Envie uma mensagem por reunião. Preserve a formatação do WhatsApp com 📅 *Reunião de DD/MM/AAAA*, 🔹 *Parte — Nome* e 📋 _Últimas designações_. Deixe uma linha em branco entre esses blocos, antes do histórico e entre pessoas. Cada data deve iniciar uma linha própria. Abaixo de cada pessoa sugerida, inclusive ajudantes e leitores, mantenha as últimas três designações salvas anteriores à reunião sugerida, com data e parte ou a indicação de histórico ausente. Use apenas os dados retornados. Não peça a apostila. Preserve as partes já preenchidas. A prévia não grava. Quando houver propostaId, mostre a prévia completa e aguarde nova mensagem de confirmação antes de usar confirmarEscalaVidaMinisterio.', {}),
   ];
   return Response.json({
     openapi: '3.0.3', info: { title: 'Piloto Muse', version: '1.19.0' },
