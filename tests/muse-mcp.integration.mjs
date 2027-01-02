@@ -69,7 +69,10 @@ try {
     const params = { ...pedido, grant_type: 'authorization_code', code, code_verifier: verifier };
     assert.equal(await trocar(db, { ...params, code_verifier: 'z'.repeat(64) }), null);
     assert.equal(await trocar(db, { ...params, resource: 'https://example.com' }), null);
-    const { access_token } = await trocar(db, params);
+    const resposta = await trocar(db, params);
+    assert.ok(!('expires_in' in resposta));
+    const { access_token } = resposta;
+    assert.equal((await db.query('SELECT isfinite(expira_em) AS finita FROM muse_mcp WHERE publicador_id=$1', [id])).rows[0].finita, false);
     assert.equal(await trocar(db, params), null);
     tokens.push(access_token);
     const ops = await acessoSetorial(db, id);

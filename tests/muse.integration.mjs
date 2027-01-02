@@ -74,8 +74,11 @@ try {
   id = 1;
   const ativacao = await criar();
   assert.equal(ativacao.status, 200);
-  const { chave, expira_em } = await ativacao.json();
-  const editar = (escopos, anteriores = ['designacoes']) => admin.PATCH(req('PATCH', { escopos, anteriores, expira_em }));
+  const { chave, expira_em, versao_chave } = await ativacao.json();
+  assert.equal(expira_em, null);
+  assert.ok(versao_chave);
+  assert.equal((await admin.PATCH(req('PATCH', { escopos: ['assistencia'], anteriores: ['designacoes'], versao_chave: 'antiga' }))).status, 409);
+  const editar = (escopos, anteriores = ['designacoes']) => admin.PATCH(req('PATCH', { escopos, anteriores, versao_chave }));
   id = 2;
   assert.equal((await editar(['assistencia'])).status, 403);
   id = 1;
@@ -239,7 +242,7 @@ try {
   const pedido = { data: atual.data_reuniao, pessoa: atual.nome_completo, parte: atual.nome_parte };
   const responsavel = async () => (await db.query('SELECT publicador_id FROM reunioes_privilegios')).rows[0].publicador_id;
   assert.equal((await trocar(pedido)).status, 403);
-  const permitir = escopos => admin.PATCH(req('PATCH', { escopos, anteriores: ['designacoes'], expira_em: credencial.expira_em }));
+  const permitir = escopos => admin.PATCH(req('PATCH', { escopos, anteriores: ['designacoes'], versao_chave: credencial.versao_chave }));
   assert.equal((await permitir(['designacoes', 'substituir'])).status, 200);
   assert.equal((await trocar({ ...pedido, confirmar: true })).status, 400);
   ambiguo = true;
@@ -314,7 +317,7 @@ try {
   const leitura = ['sugerir_vida_ministerio'];
   const escrita = [...leitura, 'gravar_vida_ministerio'];
   const alterar = async (anteriores, escopos) => assert.equal((await admin.PATCH(req('PATCH',
-    { anteriores, escopos, expira_em: cred.expira_em }))).status, 200);
+    { anteriores, escopos, versao_chave: cred.versao_chave }))).status, 200);
   await alterar(['designacoes'], leitura);
   assert.equal((await escalar()).propostaId, undefined);
   assert.equal((await gravar({ propostaId: randomUUID(), confirmar: true })).status, 403);

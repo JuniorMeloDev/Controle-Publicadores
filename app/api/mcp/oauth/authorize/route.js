@@ -52,7 +52,7 @@ async function atender(request) {
       const { rows: [pessoa] } = await db.query('SELECT nome_completo FROM publicadores WHERE id=$1', [id]);
       const nome = pessoa.nome_completo.replaceAll('&','&amp;').replaceAll('<','&lt;');
       return pagina(`<p><b>${nome}</b>, você iniciou esta conexão em <b>${destino.hostname}</b>?</p>
-        <p>Por 30 dias o Muse poderá consultar dados dos seus perfis, inclusive nomes. As permissões acompanham as mudanças dos setores.</p>
+        <p>O Muse poderá consultar dados dos seus perfis, inclusive nomes, até você ou o super admin desconectar. A autorização não tem prazo de validade. As permissões acompanham as mudanças dos setores.</p>
         <ul>${ops.map(op => '<li>' + recursosMuse[op] + '</li>').join('')}</ul>
         <p>Esta autorização substitui sua conexão anterior. Você pode desconectar em Minhas configurações.</p>
         <form method="post"><button name="permitir" value="${id}">Autorizar consultas</button><button name="cancelar" value="1">Cancelar</button></form>`);

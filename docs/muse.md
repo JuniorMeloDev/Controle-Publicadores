@@ -8,7 +8,7 @@ Aplique `scripts/sql/adicionar-muse-mcp.sql` após a migração dos setores. Pub
 
 1. Em **Minhas configurações → Muse**, ative um perfil com pelo menos uma consulta disponível e toque em **Copiar mensagem para o Muse**.
 2. Cole no Muse e siga o link de autorização. Confira o domínio do aplicativo, a conta e as consultas antes de aprovar. O texto copiado é público e não identifica a conta.
-3. Volte ao Muse e peça para testar o acesso. No aplicativo, use **Verificar conexão**. A autorização dura 30 dias. Cada conta mantém uma conexão por vez. **Desconectar** revoga o acesso e preserva os perfis.
+3. Volte ao Muse e peça para testar o acesso. No aplicativo, use **Verificar conexão**. A autorização individual não vence automaticamente. O super admin pode encerrá-la em **Perfis por setor → Conexões individuais**. Para impedir nova autorização, remova a pessoa dos perfis. Cada conta mantém uma conexão por vez. **Desconectar** revoga o acesso e preserva os perfis.
 
 O MCP oferece designações, confirmações, assistência, presenças por nome, horas, agenda de campo, territórios, mapas e avisos de recusas, conforme a conta. Edições, PDFs e sugestões de escala continuam exclusivas do piloto. A autorização acompanha os perfis ativos e as permissões atuais do aplicativo.
 
@@ -16,12 +16,16 @@ O registro aceita um cliente público com uma URL de retorno HTTPS e PKCE S256. 
 
 ## Funcionamento do piloto OpenAPI
 
+A chave do super admin permanece válida até a revogação. Para manter a chave ativa de uma instalação anterior sem prazo, aplique `scripts/sql/muse-chave-sem-vencimento.sql`. Chaves vencidas ou revogadas permanecem inválidas.
+
 - A operação `acesso` de `POST /api/muse/v1/consulta` recebe apenas `{"operacao":"acesso"}` com a chave no cabeçalho de autenticação. Retorna as consultas permitidas e as áreas de recusa que a chave pode acompanhar. As consultas de dados também retornam o acesso vigente.
 - O servidor cruza o titular autenticado, as permissões da conta e as opções habilitadas para a chave. O cliente nunca escolhe o titular, o perfil nem a área de responsabilidade.
 - O super admin e quem tem a permissão geral de gerenciar confirmações recebem as recusas de todas as áreas no sininho. Os demais responsáveis recebem as das áreas atribuídas no aplicativo. A leitura confere novamente a responsabilidade e a validade da designação.
 - O agendamento periódico no Muse é independente da autorização. No piloto, a tarefa externa deve ser confirmada no Muse. A primeira leitura sem cursor não reenvia o histórico. Guardar o cursor por conta e conexão.
 
 ## Acessos ao Muse
+
+Os códigos de setor não vencem. Renovar o código impede novas ativações com o anterior e preserva as conexões existentes. O código OAuth de uso único para concluir o login dura cinco minutos. A credencial individual emitida em seguida não vence.
 
 Em **Perfis por setor → Criar perfil → Usar modelo Publicador**, o modelo seleciona apenas quatro consultas pessoais. É possível desmarcar qualquer uma antes de salvar. A identidade vem da autorização OAuth. Nenhuma dessas ferramentas aceita nome ou identificador de outra conta.
 

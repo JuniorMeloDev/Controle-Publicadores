@@ -50,10 +50,10 @@ export async function trocar(db, p) {
   if (p.grant_type !== 'authorization_code' || !p.code || !/^[A-Za-z0-9._~-]{43,128}$/.test(p.code_verifier) ||
       !p.client_id || p.client_id !== clientePara(p.redirect_uri) || (p.resource && p.resource !== recurso())) return null;
   const token = segredo();
-  const r = await db.query(`UPDATE muse_mcp SET token_hash=$1,codigo_hash=NULL,desafio=NULL,expira_em=now()+interval '30 days'
+  const r = await db.query(`UPDATE muse_mcp SET token_hash=$1,codigo_hash=NULL,desafio=NULL,expira_em='infinity'
     WHERE codigo_hash=$2 AND desafio=$3 AND retorno=$4 AND cliente=$5 AND recurso=$6 AND expira_em>now()`,
     [hash(token),hash(p.code),hash(p.code_verifier),p.redirect_uri,p.client_id,recurso()]);
-  return r.rowCount ? { access_token: token, token_type: 'Bearer', expires_in: 2592000, scope: 'muse.read' } : null;
+  return r.rowCount ? { access_token: token, token_type: 'Bearer', scope: 'muse.read' } : null;
 }
 
 export async function autenticar(db, token, contar = true) {

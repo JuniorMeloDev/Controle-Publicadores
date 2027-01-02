@@ -4,6 +4,10 @@ import { getUserIdFromRequest } from '@/app/lib/server-access';
 import { escoposValidos } from '@/app/lib/muse';
 import { auditarMuse, hashMuse, lerPedidoMuse, poolMuse, respostaMuse } from '@/app/lib/muse-server';
 
+const estadoChave = `escopos, CASE WHEN isfinite(expira_em) THEN expira_em END AS expira_em,
+  encode(sha256(convert_to(chave_hash, 'UTF8')), 'hex') AS versao_chave,
+  chave_hash IS NOT NULL AND expira_em > now() AS ativa`;
+
 async function gerenciar(request, metodo) {
   const negado = await authorizeRequest(request, metodo);
   if (negado) return negado;
@@ -17,7 +21,7 @@ async function gerenciar(request, metodo) {
   try {
     db = await poolMuse.connect();
     await db.query('BEGIN');
-    const { rows: [piloto] } = await db.query(`SELECT p.escopos, p.expira_em, p.chave_hash IS NOT NULL AND p.expira_em > now() AS ativa
+    const { rows: [piloto] } = await db.query(`SELECT ${estadoChave}
       FROM muse_piloto p JOIN acessos_app a USING (publicador_id)
       WHERE p.publicador_id = $1 AND a.super_admin IS TRUE FOR UPDATE OF p`, [titular]);
     if (!piloto || (metodo === 'POST' && piloto.ativa)) {
@@ -27,8 +31,7 @@ async function gerenciar(request, metodo) {
     }
     let chave;
     if (editar) {
-      const mesmaChave = piloto.ativa && typeof dados.expira_em === 'string' &&
-        new Date(piloto.expira_em).getTime() === Date.parse(dados.expira_em);
+      const mesmaChave = piloto.ativa && piloto.versao_chave === dados.versao_chave;
       const mesmosEscopos = JSON.stringify(piloto.escopos) === JSON.stringify(dados.anteriores);
       const jaSalvo = JSON.stringify(piloto.escopos) === JSON.stringify(escopos);
       if (!mesmaChave || (!mesmosEscopos && !jaSalvo)) {
@@ -43,8 +46,8 @@ async function gerenciar(request, metodo) {
     } else if (metodo !== 'GET') {
       if (metodo === 'POST') chave = 'muse_' + randomBytes(32).toString('hex');
       const { rows: [estado] } = await db.query(`UPDATE muse_piloto SET chave_hash = $1, escopos = $2,
-        expira_em = CASE WHEN $1::text IS NULL THEN NULL ELSE now() + interval '30 days' END,
-        minuto = NULL, consultas = 0, proposta = NULL RETURNING escopos, expira_em, chave_hash IS NOT NULL AS ativa`,
+        expira_em = CASE WHEN $1::text IS NULL THEN NULL ELSE 'infinity'::timestamptz END,
+        minuto = NULL, consultas = 0, proposta = NULL RETURNING ${estadoChave}`,
       [chave ? hashMuse(chave) : null, escopos]);
       Object.assign(piloto, estado);
       await auditarMuse(db, chave ? 'ativacao' : 'revogacao', 200);

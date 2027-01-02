@@ -76,7 +76,7 @@ export default function MuseSettingsCard() {
     setAviso('');
     setErro('');
     try {
-      const dados = metodo === 'PATCH' ? { escopos, anteriores: estado.escopos, expira_em: estado.expira_em }
+      const dados = metodo === 'PATCH' ? { escopos, anteriores: estado.escopos, versao_chave: estado.versao_chave }
         : metodo === 'POST' ? { escopos } : null;
       let novo;
       try {
@@ -90,7 +90,7 @@ export default function MuseSettingsCard() {
       setEstado(anterior => metodo === 'PATCH' ? { ...novo, chave: anterior.chave } : novo);
       setRascunho(null);
       if (metodo !== 'PATCH') setSecao('conexao');
-      if (metodo === 'PATCH') setAviso('Permissões salvas. A chave e a data de validade continuam as mesmas.');
+      if (metodo === 'PATCH') setAviso('Permissões salvas. A chave continua a mesma.');
     }
     catch (e) {
       setAviso('');
@@ -100,7 +100,7 @@ export default function MuseSettingsCard() {
       }
       try {
         const salvo = await configurar('GET');
-        const mesmaChave = salvo.ativa && salvo.expira_em === estado.expira_em;
+        const mesmaChave = salvo.ativa && salvo.versao_chave === estado.versao_chave;
         setEstado(anterior => mesmaChave ? { ...salvo, chave: anterior.chave } : salvo);
         if (mesmaChave && salvo.escopos.length === escopos.length && escopos.every(id => salvo.escopos.includes(id))) {
           setAviso('Permissões confirmadas no servidor.');
@@ -179,7 +179,7 @@ export default function MuseSettingsCard() {
         <p className="text-xs text-gray-500">Conexão do super admin · Piloto fechado</p>
       </div>
       {estado && <div className="sm:ml-auto sm:text-right">
-        <p className="font-medium">{ativa ? 'Chave válida até ' + data(estado.expira_em) : 'Sem chave ativa'}</p>
+        <p className="font-medium">{ativa ? (estado.expira_em ? 'Chave válida até ' + data(estado.expira_em) : 'Chave ativa · Sem vencimento') : 'Sem chave ativa'}</p>
         {ativa && <p className="text-xs text-gray-500">{estado.escopos.some(permiteGravacao) ? 'Alterações habilitadas' : 'Somente leitura'}</p>}
       </div>}
     </header>
@@ -199,7 +199,7 @@ export default function MuseSettingsCard() {
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 p-4">
           <div>
             <h3 className="font-semibold">{ativa ? 'Permissões da chave' : 'Configurar conexão'}</h3>
-            <p className="text-gray-500">{ativa ? `${estado.escopos.length} de ${Object.keys(escoposMuse).length} permissões ativas` : 'Escolha as permissões para gerar uma chave válida por 30 dias.'}</p>
+            <p className="text-gray-500">{ativa ? `${estado.escopos.length} de ${Object.keys(escoposMuse).length} permissões ativas` : 'Escolha as permissões para gerar uma chave sem vencimento.'}</p>
             {alterado && <p>Há alterações pendentes. Salve ou cancele para copiar as instruções.</p>}
           </div>
           <button type="button" className={botao} onClick={() => abrir('permissoes')}>{ativa ? 'Gerenciar permissões' : 'Escolher permissões'}</button>
@@ -233,7 +233,7 @@ export default function MuseSettingsCard() {
       <div hidden={secao !== 'permissoes'}>
         <div className="space-y-4">
           <h3 className="font-semibold">Permissões do Muse · {escopos.length} de {Object.keys(escoposMuse).length} selecionadas{alterado && ' · Alterações pendentes'}</h3>
-          <p>O Muse poderá receber os dados das consultas selecionadas, inclusive nomes nas designações e confirmações. {ativa ? 'As alterações valem assim que você salvar, sem trocar a chave.' : 'A chave vale por 30 dias.'}</p>
+          <p>O Muse poderá receber os dados das consultas selecionadas, inclusive nomes nas designações e confirmações. {ativa ? 'As alterações valem assim que você salvar, sem trocar a chave.' : 'A chave fica ativa até você revogá-la.'}</p>
           <fieldset disabled={ocupado} className="min-w-0 space-y-2">
             <legend className="sr-only">Permissões da chave</legend>
             {grupos.map(([nome, ids]) => <details key={nome} className="group rounded-xl border border-gray-200">

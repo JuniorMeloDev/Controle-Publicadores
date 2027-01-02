@@ -91,7 +91,8 @@ export default function MuseSetores({ admin = false }) {
       } else setLista(resposta);
       setPerfil(null);
       setCodigo('');
-      setAviso(!dados ? (resposta.conexao ? 'Conexão autorizada.' : 'Aguardando autorização no Muse.') : admin ? 'Perfis atualizados.' : dados.acao === 'desconectar' ? 'Muse desconectado.' : 'Perfil ativado nesta conta.');
+      setAviso(!dados ? (admin ? 'Conexões atualizadas.' : resposta.conexao ? 'Conexão autorizada.' : 'Aguardando autorização no Muse.') :
+        dados.acao === 'desconectar' ? 'Muse desconectado.' : admin ? 'Perfis atualizados.' : 'Perfil ativado nesta conta.');
     } catch (e) { setErro(e.message); }
     finally { setOcupado(false); }
   }
@@ -174,7 +175,8 @@ export default function MuseSetores({ admin = false }) {
         </div>}
       </>}
       {lista.conexao && <div className="space-y-2">
-        <p>Autorização válida até {new Date(lista.conexao.expira_em).toLocaleDateString('pt-BR')}.</p>
+        <p>{lista.conexao.expira_em ? 'Autorização válida até ' + new Date(lista.conexao.expira_em).toLocaleDateString('pt-BR')
+          : 'Conexão sem vencimento. Você ou o super admin pode desconectar a qualquer momento.'}</p>
         <p>{lista.conexao.ultimo_uso ? 'Último uso em ' + new Date(lista.conexao.ultimo_uso).toLocaleString('pt-BR') : 'Aguardando o primeiro teste no Muse.'}</p>
         <button type="button" className={botao + ' text-red-600'} disabled={ocupado}
           onClick={() => { if (window.confirm('Encerrar o acesso do Muse nesta conta?')) enviar({ acao: 'desconectar' }); }}>Desconectar</button>
@@ -183,13 +185,25 @@ export default function MuseSetores({ admin = false }) {
     {lista && admin && <fieldset disabled={ocupado} className="min-w-0 space-y-3">
       {lista.codigo ? <div className="space-y-3 rounded-xl border border-purple-300 p-4">
         <h3 className="break-words text-base font-semibold">Código de ativação{lista.nomePerfil && ' · ' + lista.nomePerfil}</h3>
-        <p>Copie o código agora. Depois de fechar, será preciso renovar o código para enviar outro convite.</p>
+        <p>Este código não vence. Ele vale até você renová-lo ou excluir o perfil. Copie agora, pois ele só aparece uma vez.</p>
         <code className="block break-all font-bold">{lista.codigo}</code>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={principal} onClick={copiar}>Copiar convite</button>
           <button type="button" className={botao} onClick={() => { setLista({ ...lista, codigo: null }); setAviso(''); }}>Concluir</button>
         </div>
       </div> : !perfil ? <>
+        <details className="rounded-lg border p-3">
+          <summary className="cursor-pointer font-medium">Conexões individuais ({lista.conexoes.length})</summary>
+          <p className="my-2">Desconectar encerra o acesso em todos os setores. Para impedir uma nova autorização, remova a pessoa dos perfis.</p>
+          <button type="button" className={botao} onClick={() => enviar()}>Atualizar conexões</button>
+          {lista.conexoes.map(p => <div key={p.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+            <span>{p.nome}</span>
+            <button type="button" className={botao + ' text-red-600'} onClick={() => {
+              if (window.confirm('Desconectar o Muse de ' + p.nome + ' em todos os setores?'))
+                enviar({ acao: 'desconectar', id: p.id });
+            }}>Desconectar</button>
+          </div>)}
+        </details>
         <button type="button" className={principal} onClick={() => editar({ nome: '', recursos: [], membros: [], ativos: [] })}>Criar perfil</button>
         {lista.setores.map(s => <div key={s.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-gray-200 p-4">
           <div className="min-w-0 break-words"><strong>{s.nome}</strong>
