@@ -10,6 +10,11 @@ const botao = 'rounded-lg border px-3 py-2 font-medium disabled:opacity-50';
 const principal = botao + ' bg-purple-700 text-white';
 const campo = 'w-full min-w-0 rounded-lg border bg-transparent p-2';
 
+function formatarCodigo(valor) {
+  const caracteres = valor.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 20);
+  return caracteres.match(/.{1,4}/g)?.join('-') ?? '';
+}
+
 async function consultar(url, dados, signal) {
   const r = await fetch(url, {
     method: dados ? 'POST' : 'GET', cache: 'no-store', signal,
@@ -27,6 +32,19 @@ export default function MuseSetores({ admin = false }) {
   const [perfil, setPerfil] = useState(null);
   const [busca, setBusca] = useState('');
   const [codigo, setCodigo] = useState('');
+  const codigoInvalido = /[^0-9A-F-]/.test(codigo);
+
+  function digitarCodigo(evento) {
+    const input = evento.target;
+    const valor = formatarCodigo(input.value);
+    const posicao = formatarCodigo(input.value.slice(0, input.selectionStart)).length;
+    // Preserve o cursor ao corrigir um grupo ou apagar um hífen automático.
+    input.value = valor;
+    input.setSelectionRange(posicao, posicao);
+    setCodigo(valor);
+    setErro('');
+    setAviso('');
+  }
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
   const [ocupado, setOcupado] = useState(false);
@@ -82,8 +100,12 @@ export default function MuseSetores({ admin = false }) {
     {lista && !admin && <>
       <form className="flex flex-wrap gap-2" onSubmit={e => { e.preventDefault(); enviar({ codigo }); }}>
         <input className={campo + ' flex-1 basis-48'} aria-label="Código de ativação" placeholder="Código de ativação" autoComplete="off"
-          value={codigo} onChange={e => setCodigo(e.target.value)} maxLength={64} disabled={ocupado} />
-        <button className={principal} disabled={ocupado || !codigo.trim()}>Ativar perfil</button>
+          value={codigo} onChange={digitarCodigo} autoCapitalize="characters" spellCheck={false}
+          aria-invalid={codigoInvalido} aria-describedby="muse-formato" disabled={ocupado} />
+        <button className={principal} disabled={ocupado || codigoInvalido || codigo.length !== 24}>Ativar perfil</button>
+        <p id="muse-formato" className="w-full text-xs text-gray-500" aria-live="polite">
+          {codigoInvalido ? 'Confira o código. Use apenas números de 0 a 9 e letras de A a F.' : 'Digite os 5 grupos de 4 caracteres. Os hífens aparecem automaticamente.'}
+        </p>
       </form>
       {!!lista.setores.length && <>
         <div className="flex flex-wrap gap-2">{lista.setores.map(s => <span className="rounded-full bg-purple-100 px-3 py-1 text-purple-900" key={s.id}>{s.nome}</span>)}</div>
