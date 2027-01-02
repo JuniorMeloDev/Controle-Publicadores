@@ -19,7 +19,18 @@ function pagina(conteudo, status = 200) {
 async function atender(request) {
   const url = new URL(request.url);
   const p = Object.fromEntries(url.searchParams);
-  if (!pedidoValido(p) || url.origin !== origem()) return pagina('Pedido inválido. Reinicie a conexão no Muse.', 400);
+  if (!pedidoValido(p) || url.origin !== origem()) {
+    console.warn('muse.oauth.authorize', {
+      origemValida: url.origin === origem(),
+      clientePresente: !!p.client_id,
+      retornoPresente: !!p.redirect_uri,
+      codigo: p.response_type === 'code',
+      pkce: p.code_challenge_method === 'S256' && /^[\w-]{43}$/.test(p.code_challenge),
+      escopo: !p.scope || p.scope === 'muse.read',
+      recurso: !p.resource || p.resource === origem() + '/api/mcp',
+    });
+    return pagina('Pedido inválido. Reinicie a conexão no Muse.', 400);
+  }
   const id = getUserIdFromRequest(request);
   if (!id) {
     const login = new URL('/', origem());

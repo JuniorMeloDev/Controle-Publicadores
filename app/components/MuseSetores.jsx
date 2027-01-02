@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { consultasPessoais, marcarRecurso, recursosMuse } from '@/app/lib/muse-acessos';
 
 const pessoais = Object.keys(consultasPessoais);
@@ -29,6 +29,17 @@ async function consultar(url, dados, signal) {
 export default function MuseSetores({ admin = false }) {
   const url = '/api/admin/muse/' + (admin ? 'setores' : 'meus-setores');
   const [lista, setLista] = useState(null);
+  const campoMensagem = useRef(null);
+  const mensagem = [
+    'Crie um conector personalizado para o servidor MCP remoto do Controle de Publicadores.',
+    '',
+    'Nome: Controle de Publicadores',
+    'Transporte: Streamable HTTP',
+    'URL: ' + (lista?.endereco || ''),
+    'Autenticação: OAuth',
+    '',
+    'Mostre o link para eu autorizar minha conta no site. Depois da autorização, use a ferramenta acesso para testar a conexão e me explicar o que posso consultar.',
+  ].join('\n');
   const [perfil, setPerfil] = useState(null);
   const [busca, setBusca] = useState('');
   const [codigo, setCodigo] = useState('');
@@ -116,15 +127,24 @@ export default function MuseSetores({ admin = false }) {
         {!!lista.consultas.length && !lista.conexao && <div className="space-y-3 rounded-lg border border-purple-300 p-3">
           <h3 className="font-semibold">Conectar ao Muse</h3>
           <p>Cole a mensagem em uma nova conversa no Muse. Abra o link de autorização e confirme sua conta no site. Nunca envie sua senha no chat.</p>
-          {lista.endereco ? <button type="button" className={principal} onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(
-                'Crie um conector personalizado MCP remoto chamado Controle de Publicadores. Transporte Streamable HTTP. URL ' +
-                lista.endereco + ' com autenticação OAuth. Abra a autorização da minha conta. Depois, use a ferramenta acesso para testar a conexão e explicar minhas consultas disponíveis.');
-              setAviso('Mensagem copiada. Cole no Muse.');
-              setErro('');
-            } catch { setErro('Permita copiar a mensagem no navegador.'); }
-          }}>Copiar mensagem para o Muse</button> : <p>O administrador precisa configurar o endereço público HTTPS.</p>}
+          {lista.endereco ? <>
+            <label className="block font-medium">Mensagem para o Muse
+              <textarea ref={campoMensagem} readOnly value={mensagem} rows={10}
+                className={campo + ' mt-2 block font-normal'} onFocus={e => e.target.select()} />
+            </label>
+            <button type="button" className={principal} onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(mensagem);
+                setAviso('Mensagem copiada. Cole no Muse.');
+                setErro('');
+              } catch {
+                campoMensagem.current?.focus();
+                campoMensagem.current?.select();
+                setAviso('');
+                setErro('Não foi possível copiar automaticamente. Use a opção Copiar no texto selecionado.');
+              }
+            }}>Copiar mensagem para o Muse</button>
+          </> : <p>O administrador precisa configurar o endereço público HTTPS.</p>}
           <button type="button" className={botao} disabled={ocupado} onClick={() => enviar()}>Verificar conexão</button>
         </div>}
       </>}
