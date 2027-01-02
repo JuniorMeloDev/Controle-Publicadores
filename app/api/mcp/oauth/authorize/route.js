@@ -8,13 +8,23 @@ const headers = {
   'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'Referrer-Policy': 'same-origin',
   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'",
 };
-function pagina(conteudo, status = 200) {
+function pagina(conteudo, status = 200, retorno = null) {
+  const link = retorno?.href.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;');
+  const titulo = link ? 'Autorização salva' : 'Conectar ao Muse';
   return new Response(`<!doctype html><html lang="pt-BR"><meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Autorizar Muse</title><style>body{font:16px/1.5 system-ui;background:#f6f5fa;color:#262332;margin:0 auto;max-width:32rem;padding:5vh 1rem}
+    ${link ? `<meta http-equiv="refresh" content="4; url=${link}">` : ''}
+    <title>${titulo}</title><style>body{font:16px/1.5 system-ui;background:#f6f5fa;color:#262332;margin:0 auto;max-width:32rem;padding:5vh 1rem}
     main{background:white;border-radius:18px;padding:1.5rem}h1{font-size:1.5rem}button{font:inherit;border:0;padding:.8rem;border-radius:10px;cursor:pointer}
-    button:first-child{background:#7026ac;color:white}form{display:flex;gap:.5rem;flex-wrap:wrap}</style>
-    <main>Controle de Publicadores<h1>Conectar ao Muse</h1>${conteudo}</main></html>`, { headers, status });
+    button:first-child,a{background:#7026ac;color:white}form{display:flex;gap:.5rem;flex-wrap:wrap}
+    .sucesso{text-align:center;box-shadow:0 8px 32px #36135910}
+    .marca{display:grid;place-items:center;margin:1.4rem auto 0;width:64px;height:64px;border-radius:50%;background:#dcfce7;color:#157347;font-size:36px}
+    a{display:block;text-decoration:none;padding:.8rem;border-radius:10px;font-weight:600;margin-top:1.2rem}
+    small{color:#655d73}</style>
+    <main class="${link ? 'sucesso' : ''}"><small>Controle de Publicadores</small>
+    ${link ? '<div class="marca" aria-hidden="true">✓</div>' : ''}
+    <h1>${titulo}</h1>${conteudo}
+    ${link ? `<a href="${link}" rel="noreferrer">Voltar ao Muse agora</a>` : ''}</main></html>`, { headers, status });
 }
 
 async function atender(request) {
@@ -73,6 +83,10 @@ async function atender(request) {
     }
     if (p.state) destino.searchParams.set('state',p.state);
     diagnosticar('Autorização', form.has('cancelar') ? 'Cancelada' : 'Aprovada');
+    if (!form.has('cancelar')) {
+      return pagina(`<p>Você autorizou o Muse a consultar seus dados. Vamos voltar ao Muse em 4 segundos para concluir a conexão.</p>
+        <p>Se a conversa ficar em silêncio, envie<br><strong>“Teste minha conexão e mostre o que posso consultar.”</strong></p>`, 200, destino);
+    }
     return new Response(null, { status: 303, headers: { ...headers, Location: destino.href } });
   } catch {
     diagnosticar('Autorização', 'Falha ao validar a conta ou registrar autorização');

@@ -27,8 +27,10 @@ A chave do super admin permanece válida até a revogação. Para manter a chave
 
 Os códigos de setor não vencem. Renovar o código impede novas ativações com o anterior e preserva as conexões existentes. O código OAuth de uso único para concluir o login dura cinco minutos. A credencial individual emitida em seguida não vence.
 
-Em **Perfis por setor → Criar perfil → Usar modelo Publicador**, o modelo seleciona apenas quatro consultas pessoais. É possível desmarcar qualquer uma antes de salvar. A identidade vem da autorização OAuth. Nenhuma dessas ferramentas aceita nome ou identificador de outra conta.
+Em **Perfis por setor → Criar perfil → Usar modelo Publicador**, o modelo seleciona seis consultas básicas. É possível desmarcar qualquer uma antes de salvar. A identidade vem da autorização OAuth. Nenhuma dessas ferramentas aceita nome ou identificador de outra conta.
 
+- `visao_geral` mostra até seis próximas reuniões em 90 dias, partes, leitura bíblica, temas, cancelamentos da semana, seis próximos eventos e mural geral ou do grupo. Não inclui avisos exclusivos de anciãos ou servos nem confirma leituras.
+- `campo_fim_de_semana` mostra saídas de sábado e domingo do grupo da conta e saídas gerais, com horário, local, dirigente e mapas disponíveis. Sem datas, considera o fim de semana atual ou o próximo.
 - `meu_cadastro` mostra nome, apelido e grupo.
 - `minhas_designacoes` mostra as partes e respostas da conta nos próximos 30 dias ou no intervalo informado de até 63 dias.
 - `meus_relatorios` mostra os relatórios mensais de um ano de serviço ou dos dois mais recentes com registros, sem observações.

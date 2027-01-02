@@ -41,7 +41,7 @@ export async function autorizar(db, id, p) {
     VALUES($1,$2,$3,$4,$5,$6,now()+interval '5 minutes')
     ON CONFLICT(publicador_id) DO UPDATE SET codigo_hash=EXCLUDED.codigo_hash,desafio=EXCLUDED.desafio,
     retorno=EXCLUDED.retorno,cliente=EXCLUDED.cliente,recurso=EXCLUDED.recurso,expira_em=EXCLUDED.expira_em,
-    token_hash=NULL,ultimo_uso=NULL`, [id,hash(codigo),p.code_challenge,p.redirect_uri,p.client_id,recurso()]);
+    token_hash=NULL,ultimo_uso=NULL,verificado_em=NULL`, [id,hash(codigo),p.code_challenge,p.redirect_uri,p.client_id,recurso()]);
   await registerAuditLog(db, { userId: id, action: 'muse_mcp_autorizar', entity: 'muse_mcp' });
   return codigo;
 }
@@ -54,6 +54,12 @@ export async function trocar(db, p) {
     WHERE codigo_hash=$2 AND desafio=$3 AND retorno=$4 AND cliente=$5 AND recurso=$6 AND expira_em>now()`,
     [hash(token),hash(p.code),hash(p.code_verifier),p.redirect_uri,p.client_id,recurso()]);
   return r.rowCount ? { access_token: token, token_type: 'Bearer', scope: 'muse.read' } : null;
+}
+
+export async function confirmarConsulta(db, token) {
+  const resultado = await db.query(`UPDATE muse_mcp SET verificado_em=now()
+    WHERE token_hash=$1 AND recurso=$2 AND expira_em>now()`, [hash(token), recurso()]);
+  return resultado.rowCount === 1;
 }
 
 export async function autenticar(db, token, contar = true) {

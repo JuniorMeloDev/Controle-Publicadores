@@ -9,6 +9,7 @@ const gerais = Object.entries(recursosMuse).filter(([op]) => !pessoais.includes(
 const botao = 'rounded-lg border px-3 py-2 font-medium disabled:opacity-50';
 const principal = botao + ' bg-purple-700 text-white';
 const campo = 'w-full min-w-0 rounded-lg border bg-transparent p-2';
+const teste = 'Use a ferramenta acesso do Controle de Publicadores agora e me diga se estou conectado e o que posso consultar.';
 
 function formatarCodigo(valor) {
   const caracteres = valor.replace(/[^a-z0-9]/gi, '').toUpperCase().slice(0, 20);
@@ -29,6 +30,7 @@ async function consultar(url, dados, signal) {
 export default function MuseSetores({ admin = false }) {
   const url = '/api/admin/muse/' + (admin ? 'setores' : 'meus-setores');
   const [lista, setLista] = useState(null);
+  const [aguardando, setAguardando] = useState(false);
   const [eventos, setEventos] = useState(null);
   const [atualizando, setAtualizando] = useState(false);
   async function atualizarDiagnostico() {
@@ -48,7 +50,8 @@ export default function MuseSetores({ admin = false }) {
     'URL: ' + (lista?.endereco || ''),
     'Autenticação: OAuth',
     '',
-    'Mostre o link para eu autorizar minha conta no site. Depois da autorização, use a ferramenta acesso para testar a conexão e me explicar o que posso consultar.',
+    'Se já houver uma conexão, teste a ferramenta acesso antes de pedir uma nova autorização. Se necessário, mostre o link para eu autorizar minha conta no site.',
+    'Depois de conectar, use a ferramenta acesso. Mostre a mensagem de boas-vindas completa nesta conversa, explicando tudo o que você pode consultar por mim com um exemplo de pergunta para cada assunto. Não mostre nomes técnicos.',
   ].join('\n');
   const [perfil, setPerfil] = useState(null);
   const [busca, setBusca] = useState('');
@@ -78,12 +81,49 @@ export default function MuseSetores({ admin = false }) {
     return () => controller.abort();
   }, [url]);
 
+  const acompanhar = aguardando || (lista?.conexao && !lista.conexao.verificado_em);
+  useEffect(() => {
+    if (admin || ocupado) return;
+    const controller = new AbortController();
+    let timer, emCurso = false, tentativas = 0;
+    async function verificar() {
+      if (document.hidden || emCurso || controller.signal.aborted) return;
+      clearTimeout(timer);
+      emCurso = true;
+      try {
+        const atual = await consultar(url, null, controller.signal);
+        if (controller.signal.aborted) return;
+        setLista(atual);
+        if (atual.conexao) {
+          setAguardando(false);
+          setAviso('');
+        }
+      } catch {
+        // Uma falha de rede não significa que o usuário foi desconectado.
+      } finally {
+        emCurso = false;
+        if (acompanhar && !controller.signal.aborted && ++tentativas < 12)
+          timer = setTimeout(verificar, 5000);
+      }
+    }
+    if (acompanhar) timer = setTimeout(verificar, 4000);
+    document.addEventListener('visibilitychange', verificar);
+    window.addEventListener('pageshow', verificar);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+      document.removeEventListener('visibilitychange', verificar);
+      window.removeEventListener('pageshow', verificar);
+    };
+  }, [url, admin, ocupado, acompanhar]);
+
   async function enviar(dados) {
     setErro('');
     setAviso('');
     setOcupado(true);
     try {
       const resposta = await consultar(url, dados);
+      if (dados?.acao === 'desconectar') setAguardando(false);
       if (resposta.codigo) {
         const setor = resposta.setores.find(s => dados.acao === 'criar'
           ? s.nome === dados.nome.trim() : s.id === dados.id);
@@ -91,7 +131,7 @@ export default function MuseSetores({ admin = false }) {
       } else setLista(resposta);
       setPerfil(null);
       setCodigo('');
-      setAviso(!dados ? (admin ? 'Conexões atualizadas.' : resposta.conexao ? 'Conexão autorizada.' : 'Aguardando autorização no Muse.') :
+      setAviso(!dados ? (admin ? 'Conexões atualizadas.' : resposta.conexao ? '' : 'Aguardando autorização no Muse.') :
         dados.acao === 'desconectar' ? 'Muse desconectado.' : admin ? 'Perfis atualizados.' : 'Perfil ativado nesta conta.');
     } catch (e) { setErro(e.message); }
     finally { setOcupado(false); }
@@ -161,6 +201,7 @@ export default function MuseSetores({ admin = false }) {
             <button type="button" className={principal} onClick={async () => {
               try {
                 await navigator.clipboard.writeText(mensagem);
+                setAguardando(true);
                 setAviso('Mensagem copiada. Cole no Muse.');
                 setErro('');
               } catch {
@@ -174,10 +215,29 @@ export default function MuseSetores({ admin = false }) {
           <button type="button" className={botao} disabled={ocupado} onClick={() => enviar()}>Verificar conexão</button>
         </div>}
       </>}
-      {lista.conexao && <div className="space-y-2">
-        <p>{lista.conexao.expira_em ? 'Autorização válida até ' + new Date(lista.conexao.expira_em).toLocaleDateString('pt-BR')
-          : 'Conexão sem vencimento. Você ou o super admin pode desconectar a qualquer momento.'}</p>
-        <p>{lista.conexao.ultimo_uso ? 'Último uso em ' + new Date(lista.conexao.ultimo_uso).toLocaleString('pt-BR') : 'Aguardando o primeiro teste no Muse.'}</p>
+      {lista.conexao && <div className="space-y-3 rounded-xl border p-4">
+        <div role="status">
+          {!lista.consultas.length ? <strong>Sem consultas habilitadas</strong>
+            : lista.conexao.pendente ? <><strong>Autorização salva</strong><p>Volte ao Muse para concluir a conexão.</p></>
+            : lista.conexao.verificado_em ? <>
+              <strong className="text-base text-green-600">✓ Muse conectado · Conexão testada</strong>
+              <p>Última consulta bem-sucedida em {new Date(lista.conexao.verificado_em).toLocaleString('pt-BR')}.</p>
+            </> : <><strong>✓ Muse conectado</strong><p>Aguardando a primeira consulta.</p></>}
+        </div>
+        {!lista.conexao.pendente && <p>{lista.conexao.expira_em ? 'Autorização válida até ' + new Date(lista.conexao.expira_em).toLocaleDateString('pt-BR')
+          : 'Conexão sem vencimento. Você ou o super admin pode desconectar a qualquer momento.'}</p>}
+        {!!lista.consultas.length && !lista.conexao.verificado_em && <>
+          <p>Se o Muse não responder, envie esta mensagem antes de reconectar.</p>
+          <blockquote className="border-l-2 border-purple-400 pl-3">{teste}</blockquote>
+          <button type="button" className={principal} onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(teste);
+              setAviso('Teste copiado. Cole na conversa do Muse.');
+              setErro('');
+            } catch { setErro('Selecione e copie a mensagem de teste acima.'); }
+          }}>Copiar mensagem de teste</button>
+          <button type="button" className={botao} disabled={ocupado} onClick={() => enviar()}>Verificar conexão</button>
+        </>}
         <button type="button" className={botao + ' text-red-600'} disabled={ocupado}
           onClick={() => { if (window.confirm('Encerrar o acesso do Muse nesta conta?')) enviar({ acao: 'desconectar' }); }}>Desconectar</button>
       </div>}
@@ -222,11 +282,11 @@ export default function MuseSetores({ admin = false }) {
           <input className={campo} maxLength={80} placeholder="Ex. Som e vídeo" value={perfil.nome} onChange={e => setPerfil({ ...perfil, nome: e.target.value })} />
         </label>
         <fieldset className="min-w-0 space-y-3 rounded-xl border border-purple-300 p-4">
-          <legend className="px-1 font-semibold">Somente dados pessoais · Consulta</legend>
-          <p>Cada publicador vê apenas os próprios dados nestas consultas. Permissões de outros perfis ativos se somam a estas.</p>
+          <legend className="px-1 font-semibold">Publicador · Consultas básicas</legend>
+          <p>Visão Geral, dados pessoais e saídas de campo do fim de semana para o próprio grupo ou para toda a congregação. Outros perfis ativos podem ampliar o acesso.</p>
           <button type="button" className={botao} onClick={() => {
             if (perfil.recursos.some(op => !pessoais.includes(op)) &&
-                !window.confirm('Substituir as permissões deste perfil pelas quatro consultas pessoais?')) return;
+                !window.confirm('Substituir as permissões deste perfil pelas consultas básicas de publicador?')) return;
             setPerfil({ ...perfil, nome: perfil.nome.trim() || 'Publicador', recursos: pessoais });
           }}>Usar modelo Publicador</button>
           <div className="grid gap-3 sm:grid-cols-2">

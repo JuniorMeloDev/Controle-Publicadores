@@ -5,10 +5,12 @@ import { buildAllPermissions, normalizePermissions } from './access-control.js';
 
 export const areasMuse = Object.keys(REFUSAL_ASSIGNMENT_TYPES).filter(acaoParaSubstituirRecusa);
 export const consultasPessoais = {
+  visao_geral: 'Visão Geral · reuniões, partes, eventos especiais, alterações e mural dos publicadores',
   meu_cadastro: 'Meu cadastro · nome, apelido e grupo',
   minhas_designacoes: 'Minhas designações e respostas às confirmações',
   meus_relatorios: 'Meus relatórios mensais de serviço de campo (S-21)',
   meus_territorios: 'Meus territórios em aberto e situação das entregas',
+  campo_fim_de_semana: 'Serviço de campo do fim de semana · meu grupo e saídas gerais, com dirigente, local, horário, territórios e mapas',
 };
 export const recursosMuse = {
   ...consultasPessoais,

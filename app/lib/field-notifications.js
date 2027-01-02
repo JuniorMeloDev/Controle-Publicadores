@@ -19,7 +19,7 @@ export function fieldNotificationContent(outing, group, territories) {
   const numbers = assigned.map(t => t.numero);
   const groupName = group?.nome || 'Congregação';
   const work = outing.modalidade === 'territorio'
-    ? `${numbers.length === 1 ? 'Território' : 'Territórios'} ${numbers.join(', ')}`
+    ? !numbers.length ? 'Territórios a definir' : `${numbers.length === 1 ? 'Território' : 'Territórios'} ${numbers.join(', ')}`
     : FIELD_MODES[outing.modalidade];
   return {
     title: `Serviço de Campo · ${groupName}`,
@@ -85,13 +85,8 @@ export async function readFieldNotifications(client, publisherId, today) {
   }
 }
 
-// Read the live schedule so reassignment or deletion immediately removes the old notice.
-export async function readOutingAlerts(client, userId, today, settings, { leaders = true, groups = true, ids = null } = {}) {
-  const leader = leaders && settings.fieldLeaderEnabled;
-  const saturday = groups && settings.fieldSaturdayEnabled;
-  if (!leader && !saturday) return [];
-  try {
-    const { rows } = await client.query(`SELECT s.id, s.data::text AS data, s.horario, s.modalidade, s.dirigente_unico,
+async function lerSaidas(client, filtro, parametros) {
+  const { rows } = await client.query(`SELECT s.id, s.data::text AS data, s.horario, s.modalidade, s.dirigente_unico,
         s.territorios, s.grupos, s.territorios_por_grupo, l.nome AS local, g.id AS grupo_id, g.nome_grupo AS grupo,
         COALESCE(NULLIF(TRIM(p.nome_chamado),''), p.nome_completo) AS dirigente,
         ($3 AND s.dirigente_publicador_id=$1) AS lider,
@@ -103,12 +98,35 @@ export async function readOutingAlerts(client, userId, today, settings, { leader
       LEFT JOIN grupos g ON g.id=usuario.grupo_id AND COALESCE(g.ativo,true)
       LEFT JOIN publicadores p ON p.id=s.dirigente_publicador_id
       LEFT JOIN campo_locais l ON l.id=s.local_id
-      WHERE s.data >= $2::date AND ($6::int[] IS NULL OR s.id=ANY($6))
+      WHERE ${filtro}
+      ORDER BY s.data,s.horario,s.id`, parametros);
+  return rows;
+}
+
+// Consulta sob demanda, independente do envio ou da leitura do aviso no sininho.
+export async function campoFimDeSemana(client, userId, inicio, fim) {
+  const rows = await lerSaidas(client, `s.data BETWEEN $2::date AND $4::date
+    AND EXTRACT(DOW FROM s.data) IN (0,6)
+    AND (g.id=ANY(s.grupos) OR cardinality(s.grupos)=0)`, [userId, inicio, false, fim]);
+  return rows.map(s => {
+    const grupo = s.grupos.length ? { id: s.grupo_id, nome: s.grupo } : null;
+    const mapas = new Map(s.mapas.map(t => [t.id, t]));
+    const aviso = fieldNotificationContent(s, grupo, mapas);
+    return { data: s.data, titulo: aviso.title, detalhes: aviso.detail, mapas: aviso.links };
+  });
+}
+
+// Read the live schedule so reassignment or deletion immediately removes the old notice.
+export async function readOutingAlerts(client, userId, today, settings, { leaders = true, groups = true, ids = null } = {}) {
+  const leader = leaders && settings.fieldLeaderEnabled;
+  const saturday = groups && settings.fieldSaturdayEnabled;
+  if (!leader && !saturday) return [];
+  try {
+    const rows = await lerSaidas(client, `s.data >= $2::date AND ($6::int[] IS NULL OR s.id=ANY($6))
         AND (($3 AND s.dirigente_publicador_id=$1) OR
           ($4 AND s.dirigente_publicador_id IS DISTINCT FROM $1 AND s.data <= $2::date + $5::int
            AND EXTRACT(DOW FROM s.data)=6 AND g.id=ANY(s.grupos)
-           AND NOT EXISTS (SELECT FROM campo_saida_notificacoes n WHERE n.saida_id=s.id AND n.publicador_id=$1)))
-      ORDER BY s.data,s.horario,s.id`, [userId, today, leader, saturday, settings.fieldSaturdayDays, ids]);
+           AND NOT EXISTS (SELECT FROM campo_saida_notificacoes n WHERE n.saida_id=s.id AND n.publicador_id=$1)))`, [userId, today, leader, saturday, settings.fieldSaturdayDays, ids]);
     return rows.flatMap(s => {
       const maps = new Map(s.mapas.map(t => [t.id, t]));
       const group = { id: s.grupo_id, nome: s.grupo };

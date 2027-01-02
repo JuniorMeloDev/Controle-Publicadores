@@ -232,7 +232,7 @@ test('visible board query filters by publisher group, publication dates and outi
 });
 
 test('overview excludes cancelled meetings and publishes programme titles without private metadata', async () => {
-  const { addCalendarDays } = await loadModule('../../app/lib/meeting-calendar.js');
+  const { overviewCalendar } = await import('../app/lib/overview-calendar.js');
   let userId = 10;
   let reads = 0;
   const route = loadRoute('../../app/api/visao-geral/route.js', {
@@ -249,8 +249,7 @@ test('overview excludes cancelled meetings and publishes programme titles withou
       return { rows: [] };
     } }; } },
     getUserIdFromRequest: () => userId, getUserAccess: async () => ({ user: { privilegios: [] } }),
-    addCalendarDays, getCalendarContext: async () => ({}),
-    withCalendarState: row => ({ ...row, cancelado: row.cancelada }),
+    overviewCalendar,
     ensureBoardTables: async () => {}, getVisiblePosts: async () => [],
     getPublisherAssignments: async (_client, options) => { assert.equal(options.publisherId, 10); return []; },
     recordOverviewChanges: async (_client, id) => { assert.equal(id, 10); return []; },
