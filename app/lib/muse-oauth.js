@@ -15,11 +15,15 @@ export async function acessoSetorial(db, id) {
   return conta.recursos.filter(op => leituras.includes(op));
 }
 
+export function origemMusePermitida(valor) {
+  const origens = process.env.MUSE_CALLBACK_ORIGINS || 'https://agent.meta.ai,https://muse.ai,https://www.muse.ai';
+  return origens.split(',').some(item => item.trim() === valor);
+}
+
 export function clientePara(retorno) {
   if (typeof retorno !== 'string' || retorno.length > 1024 || !URL.canParse(retorno)) return null;
   const url = new URL(retorno);
-  const permitidos = (process.env.MUSE_CALLBACK_ORIGINS || 'https://muse.ai,https://www.muse.ai').split(',').map(s => s.trim());
-  if (url.protocol !== 'https:' || !permitidos.includes(url.origin) || url.username || url.password ||
+  if (url.protocol !== 'https:' || !origemMusePermitida(url.origin) || url.username || url.password ||
       retorno.includes('#') || ['code','state','error'].some(k => url.searchParams.has(k))) return null;
   return 'mcp_' + hash(retorno);
 }

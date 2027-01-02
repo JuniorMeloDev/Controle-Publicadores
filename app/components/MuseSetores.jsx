@@ -29,6 +29,16 @@ async function consultar(url, dados, signal) {
 export default function MuseSetores({ admin = false }) {
   const url = '/api/admin/muse/' + (admin ? 'setores' : 'meus-setores');
   const [lista, setLista] = useState(null);
+  const [eventos, setEventos] = useState(null);
+  const [atualizando, setAtualizando] = useState(false);
+  async function atualizarDiagnostico() {
+    setAtualizando(true);
+    try {
+      const resultado = await consultar(url + '?diagnostico=1');
+      setEventos(resultado.eventos ?? null);
+    } catch { setEventos(null); }
+    finally { setAtualizando(false); }
+  }
   const campoMensagem = useRef(null);
   const mensagem = [
     'Crie um conector personalizado para o servidor MCP remoto do Controle de Publicadores.',
@@ -103,6 +113,21 @@ export default function MuseSetores({ admin = false }) {
 
   return <section className={admin ? 'space-y-4' : 'space-y-3 rounded-xl border border-gray-200 bg-white p-4 text-sm'}>
     <h2 className="text-lg font-semibold">{admin ? 'Perfis por setor' : 'Muse'}</h2>
+    {admin && <details className="rounded-lg border p-3" onToggle={e => {
+      if (e.currentTarget.open) atualizarDiagnostico();
+    }}>
+      <summary className="cursor-pointer font-medium">Diagnóstico da conexão</summary>
+      <p className="my-2">Últimas etapas recebidas de todas as contas nas últimas 24 horas. Compare pelo horário da tentativa.</p>
+      <button type="button" className={botao} disabled={atualizando} onClick={atualizarDiagnostico}>
+        {atualizando ? 'Atualizando…' : 'Atualizar diagnóstico'}
+      </button>
+      {!atualizando && !eventos?.length && <p>{eventos ? 'Nenhuma etapa de autorização registrada.' : 'Diagnóstico indisponível.'}</p>}
+      <ul className="divide-y">{eventos?.map((item, i) => <li className="break-words py-2" key={i}>
+        <strong>{new Date(item.instante).toLocaleString('pt-BR')} · {item.etapa}</strong>
+        <p>{item.resultado}</p>
+        {item.origem && <p className="text-xs">{item.origem}</p>}
+      </li>)}</ul>
+    </details>}
     <p className="text-gray-500">{admin
       ? 'Só as pessoas selecionadas podem ativar o código. As permissões de cada conta e as responsabilidades em Alertas continuam valendo.'
       : 'Ative um perfil com o código recebido do administrador. Você pode adicionar mais de um perfil.'}</p>

@@ -1,4 +1,4 @@
-import { acessoSetorial, autenticar, origem } from '@/app/lib/muse-oauth';
+import { acessoSetorial, autenticar, origem, origemMusePermitida } from '@/app/lib/muse-oauth';
 import { ferramentas, chamar } from '@/app/lib/muse-mcp';
 import { lerPedidoMuse, poolMuse, respostaMuse } from '@/app/lib/muse-server';
 
@@ -17,7 +17,7 @@ export function GET(request) {
 
 export async function POST(request) {
   const origin = request.headers.get('origin');
-  if (origin && origin !== origem() && !(process.env.MUSE_CALLBACK_ORIGINS || 'https://muse.ai,https://www.muse.ai').split(',').map(s => s.trim()).includes(origin))
+  if (origin && origin !== origem() && !origemMusePermitida(origin))
     return new Response(null, { status: 403 });
   const token = /^Bearer ([\w-]{43})$/i.exec(request.headers.get('authorization') || '')?.[1];
   if (!token) return login();

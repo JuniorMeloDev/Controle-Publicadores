@@ -12,7 +12,7 @@ Aplique `scripts/sql/adicionar-muse-mcp.sql` após a migração dos setores. Pub
 
 O MCP oferece designações, confirmações, assistência, presenças por nome, horas, agenda de campo, territórios, mapas e avisos de recusas, conforme a conta. Edições, PDFs e sugestões de escala continuam exclusivas do piloto. A autorização acompanha os perfis ativos e as permissões atuais do aplicativo.
 
-O registro aceita um cliente público com uma URL de retorno HTTPS e PKCE S256. As origens iniciais `https://muse.ai` e `https://www.muse.ai` são hipóteses para o teste externo. Se o registro falhar com `invalid_redirect_uri`, confirme a origem oficial usada pelo Muse antes de ajustar `MUSE_CALLBACK_ORIGINS` (origens exatas separadas por vírgula, sem barra final). A variável substitui a lista inicial. Não inclua domínios de terceiros. Teste primeiro com uma conta de leitura antes de distribuir convites.
+O registro aceita um cliente público com uma URL de retorno HTTPS e PKCE S256. OAuth e MCP aceitam por padrão `https://agent.meta.ai`, `https://muse.ai` e `https://www.muse.ai`. A variável `MUSE_CALLBACK_ORIGINS` substitui essa lista. Se estiver configurada, inclua `https://agent.meta.ai` entre as origens exatas, separadas por vírgula e sem barra final.
 
 ## Funcionamento do piloto OpenAPI
 

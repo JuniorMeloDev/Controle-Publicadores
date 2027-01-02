@@ -1,4 +1,5 @@
-import { acessoSetorial, autorizar, origem, pedidoValido } from '@/app/lib/muse-oauth';
+import { acessoSetorial, autorizar, origem, pedidoValido, clientePara } from '@/app/lib/muse-oauth';
+import { diagnosticar } from '@/app/lib/muse-diagnostico';
 import { recursosMuse } from '@/app/lib/muse-acessos';
 import { getUserIdFromRequest } from '@/app/lib/server-access';
 import { poolMuse } from '@/app/lib/muse-server';
@@ -20,19 +21,23 @@ async function atender(request) {
   const url = new URL(request.url);
   const p = Object.fromEntries(url.searchParams);
   if (!pedidoValido(p) || url.origin !== origem()) {
-    console.warn('muse.oauth.authorize', {
+    const verificacoes = {
       origemValida: url.origin === origem(),
-      clientePresente: !!p.client_id,
+      clienteValido: !!p.client_id && p.client_id === clientePara(p.redirect_uri),
       retornoPresente: !!p.redirect_uri,
       codigo: p.response_type === 'code',
       pkce: p.code_challenge_method === 'S256' && /^[\w-]{43}$/.test(p.code_challenge),
       escopo: !p.scope || p.scope === 'muse.read',
       recurso: !p.resource || p.resource === origem() + '/api/mcp',
-    });
+    };
+    console.warn('muse.oauth.authorize', verificacoes);
+    const falhas = Object.keys(verificacoes).filter(k => !verificacoes[k]);
+    diagnosticar('Autorização', 'Pedido recusado · ' + (falhas.join(', ') || 'estado inválido'), [p.redirect_uri]);
     return pagina('Pedido inválido. Reinicie a conexão no Muse.', 400);
   }
   const id = getUserIdFromRequest(request);
   if (!id) {
+    diagnosticar('Autorização', 'Login solicitado');
     const login = new URL('/', origem());
     login.searchParams.set('muse', url.search);
     return Response.redirect(login, 303);
@@ -42,6 +47,7 @@ async function atender(request) {
     const destino = new URL(p.redirect_uri);
     if (request.method === 'GET') {
       const ops = await acessoSetorial(db, id);
+      diagnosticar('Autorização', ops.length ? 'Confirmação solicitada' : 'Sem consultas habilitadas');
       if (!ops.length) return pagina('Ative um perfil com permissões de consulta em Minhas configurações → Muse.', 403);
       const { rows: [pessoa] } = await db.query('SELECT nome_completo FROM publicadores WHERE id=$1', [id]);
       const nome = pessoa.nome_completo.replaceAll('&','&amp;').replaceAll('<','&lt;');
@@ -66,8 +72,10 @@ async function atender(request) {
       destino.searchParams.set('code', code);
     }
     if (p.state) destino.searchParams.set('state',p.state);
+    diagnosticar('Autorização', form.has('cancelar') ? 'Cancelada' : 'Aprovada');
     return new Response(null, { status: 303, headers: { ...headers, Location: destino.href } });
   } catch {
+    diagnosticar('Autorização', 'Falha ao validar a conta ou registrar autorização');
     await db.query('ROLLBACK').catch(() => {});
     return pagina('Não foi possível autorizar. Confira seu perfil e tente novamente.', 403);
   } finally { db.release(); }

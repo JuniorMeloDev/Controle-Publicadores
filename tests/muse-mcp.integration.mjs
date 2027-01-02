@@ -14,8 +14,11 @@ const hooks = registerHooks({ resolve(s,c,next) {
 } });
 const { chamar, ferramentas } = await import('../app/lib/muse-mcp.js');
 hooks.deregister();
-process.env.MUSE_CALLBACK_ORIGINS = 'https://muse.ai';
-const redirect_uri = 'https://muse.ai/example';
+delete process.env.MUSE_CALLBACK_ORIGINS;
+const redirect_uri = 'https://agent.meta.ai/example';
+assert.ok(clientePara(redirect_uri));
+assert.equal(clientePara('https://agent.meta.ai.example.org/example'), null);
+assert.equal(clientePara('http://agent.meta.ai/example'), null);
 const verifier = 'v'.repeat(64);
 const pedido = { redirect_uri, client_id: clientePara(redirect_uri), resource: recurso(), response_type: 'code',
   code_challenge_method: 'S256', code_challenge: hash(verifier) };
