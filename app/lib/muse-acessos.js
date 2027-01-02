@@ -4,7 +4,14 @@ import { escoposMuse, escoposTerritorio } from './muse.js';
 import { buildAllPermissions, normalizePermissions } from './access-control.js';
 
 export const areasMuse = Object.keys(REFUSAL_ASSIGNMENT_TYPES).filter(acaoParaSubstituirRecusa);
+export const consultasPessoais = {
+  meu_cadastro: 'Meu cadastro · nome, apelido e grupo',
+  minhas_designacoes: 'Minhas designações e respostas às confirmações',
+  meus_relatorios: 'Meus relatórios mensais de serviço de campo (S-21)',
+  meus_territorios: 'Meus territórios em aberto e situação das entregas',
+};
 export const recursosMuse = {
+  ...consultasPessoais,
   designacoes: 'Consultar a escala da congregação',
   sugerir_vida_ministerio: 'Sugerir a escala de Vida e Ministério',
   gravar_vida_ministerio: 'Gravar a escala de Vida e Ministério após confirmação',
@@ -30,7 +37,7 @@ export const recursosMuse = {
 export function recursosDisponiveis(conta) {
   if (!conta.ativa) return [];
   const permissoes = conta.super_admin ? buildAllPermissions() : normalizePermissions(conta.permissoes);
-  const disponiveis = [];
+  const disponiveis = Object.keys(consultasPessoais);
   for (const op of ['designacoes', 'confirmacoes', 'assistencia', 'horas']) {
     if (podeConsultar(permissoes, op === 'horas' ? 'horas-servico' : op)) disponiveis.push(op);
   }
@@ -73,4 +80,22 @@ export async function listarPerfisMuse(db, id = null) {
     id: conta.id, nome: conta.nome_completo, apelido: conta.nome_chamado, ativa: conta.ativa,
     areas: conta.areas, disponiveis: recursosDisponiveis(conta), salvos: conta.salvos, revisao: conta.revisao,
   }));
+}
+
+export function marcarRecurso(marcados, op, valor) {
+  const lista = new Set(marcados);
+  if (valor) {
+    lista.add(op);
+    if (escoposTerritorio.includes(op)) lista.add('territorios_campo');
+    if (op === 'editar_campo') lista.add('agenda_campo');
+    if (op === 'gravar_vida_ministerio') lista.add('sugerir_vida_ministerio');
+    if (op.startsWith('substituir:')) lista.add(op.replace('substituir:', 'sugerir:'));
+  } else {
+    lista.delete(op);
+    if (op === 'territorios_campo') escoposTerritorio.forEach(item => lista.delete(item));
+    if (op === 'agenda_campo') lista.delete('editar_campo');
+    if (op === 'sugerir_vida_ministerio') lista.delete('gravar_vida_ministerio');
+    if (op.startsWith('sugerir:')) lista.delete(op.replace('sugerir:', 'substituir:'));
+  }
+  return [...lista];
 }

@@ -50,6 +50,11 @@ export default function LoginPage() {
         // Redireciona para o dashboard após login (o middleware vai pegar)
         const { pushRevoked } = await response.json();
         if (pushRevoked) await clearDevicePush();
+        const muse = new URLSearchParams(window.location.search).get('muse');
+        if (muse?.startsWith('?')) {
+          window.location.assign('/api/mcp/oauth/authorize' + muse);
+          return;
+        }
         const meeting = new URLSearchParams(window.location.search).get('assistencia');
         if (/^[1-9]\d{0,9}$/.test(meeting)) {
           router.push('/admin/reunioes/' + meeting + '?modo=compacto');

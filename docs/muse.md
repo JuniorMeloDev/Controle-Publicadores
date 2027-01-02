@@ -2,7 +2,19 @@
 
 O piloto aceita apenas a chave do super admin vinculado em `muse_piloto`. A autorização de cada consulta pertence ao servidor. Mensagens, textos de configuração do conector e respostas anteriores do Muse não concedem acesso.
 
-## Funcionamento
+## Conexão individual por MCP
+
+Aplique `scripts/sql/adicionar-muse-mcp.sql` após a migração dos setores. Publique o aplicativo com `APP_URL` apontando para a origem HTTPS pública. O conector usa Streamable HTTP em `/api/mcp` e descoberta OAuth em `/.well-known/oauth-protected-resource/api/mcp` e `/.well-known/oauth-authorization-server`.
+
+1. Em **Minhas configurações → Muse**, ative um perfil com pelo menos uma consulta disponível e toque em **Copiar mensagem para o Muse**.
+2. Cole no Muse e siga o link de autorização. Confira o domínio do aplicativo, a conta e as consultas antes de aprovar. O texto copiado é público e não identifica a conta.
+3. Volte ao Muse e peça para testar o acesso. No aplicativo, use **Verificar conexão**. A autorização dura 30 dias. Cada conta mantém uma conexão por vez. **Desconectar** revoga o acesso e preserva os perfis.
+
+O MCP oferece designações, confirmações, assistência, presenças por nome, horas, agenda de campo, territórios, mapas e avisos de recusas, conforme a conta. Edições, PDFs e sugestões de escala continuam exclusivas do piloto. A autorização acompanha os perfis ativos e as permissões atuais do aplicativo.
+
+O registro aceita um cliente público com uma URL de retorno HTTPS e PKCE S256. As origens iniciais `https://muse.ai` e `https://www.muse.ai` são hipóteses para o teste externo. Se o registro falhar com `invalid_redirect_uri`, confirme a origem oficial usada pelo Muse antes de ajustar `MUSE_CALLBACK_ORIGINS` (origens exatas separadas por vírgula, sem barra final). A variável substitui a lista inicial. Não inclua domínios de terceiros. Teste primeiro com uma conta de leitura antes de distribuir convites.
+
+## Funcionamento do piloto OpenAPI
 
 - A operação `acesso` de `POST /api/muse/v1/consulta` recebe apenas `{"operacao":"acesso"}` com a chave no cabeçalho de autenticação. Retorna as consultas permitidas e as áreas de recusa que a chave pode acompanhar. As consultas de dados também retornam o acesso vigente.
 - O servidor cruza o titular autenticado, as permissões da conta e as opções habilitadas para a chave. O cliente nunca escolhe o titular, o perfil nem a área de responsabilidade.
@@ -11,7 +23,20 @@ O piloto aceita apenas a chave do super admin vinculado em `muse_piloto`. A auto
 
 ## Acessos ao Muse
 
-Em Configurações → Integrações → Muse → Acessos ao Muse, o titular pesquisa por nome ou apelido e salva um planejamento por pessoa. A seleção é armazenada em `muse_acessos_planejados`. Salvar ou limpar o planejamento não cria uma conexão, não envia convites e não modifica a chave do piloto. A API administrativa rejeita edições concorrentes da mesma revisão.
+Em **Perfis por setor → Criar perfil → Usar modelo Publicador**, o modelo seleciona apenas quatro consultas pessoais. É possível desmarcar qualquer uma antes de salvar. A identidade vem da autorização OAuth. Nenhuma dessas ferramentas aceita nome ou identificador de outra conta.
+
+- `meu_cadastro` mostra nome, apelido e grupo.
+- `minhas_designacoes` mostra as partes e respostas da conta nos próximos 30 dias ou no intervalo informado de até 63 dias.
+- `meus_relatorios` mostra os relatórios mensais de um ano de serviço ou dos dois mais recentes com registros, sem observações.
+- `meus_territorios` mostra número, data e situação das entregas abertas na área pessoal.
+
+O modelo substitui a seleção do perfil em edição. Outros perfis ativos da mesma conta continuam concedendo suas próprias permissões.
+
+Para habilitar perfis por setor em outra base, aplique `scripts/sql/adicionar-muse-setores.sql` depois de `scripts/sql/adicionar-muse.sql`. Em **Configurações → Integrações → Muse → Perfis por setor**, o titular cria um perfil, marca os recursos e seleciona as contas autorizadas. Copie o convite ao gerar o código. O banco guarda apenas o hash. Renovar invalida o código anterior e preserva os vínculos já ativados.
+
+Cada pessoa entra em **Minhas configurações → Muse** e ativa o código. A prévia reúne os recursos dos perfis ativados que a conta pode usar no aplicativo. Desmarcar uma pessoa e salvar remove o vínculo com aquele setor. A ativação não gera credenciais externas nem conecta o Muse. O planejamento da aba **Por pessoa** permanece separado dos perfis.
+
+Em Configurações → Integrações → Muse → Por pessoa, o titular pesquisa por nome ou apelido e salva um planejamento por pessoa. A seleção é armazenada em `muse_acessos_planejados`. Salvar ou limpar o planejamento não cria uma conexão, não envia convites e não modifica a chave do piloto. A API administrativa rejeita edições concorrentes da mesma revisão.
 
 As opções dependem das permissões do aplicativo e das áreas atribuídas em Alertas. Receber recusas não autoriza sugerir nem gravar trocas. A opção de confirmar trocas inclui a de sugerir na mesma área. A prévia considera apenas recursos ainda disponíveis. Antes de abrir o piloto, será necessário habilitar autenticação individual, consentimento por conta e revogação por conexão. O servidor deve continuar validando as permissões sem depender de instruções pessoais ao Muse.
 

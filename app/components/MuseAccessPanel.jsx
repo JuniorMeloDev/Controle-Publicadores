@@ -1,9 +1,8 @@
 'use client';
 
-import { escoposTerritorio } from '@/app/lib/muse';
-import { useState } from 'react';
-import { ChevronDown, Search, Users } from 'lucide-react';
-import { recursosMuse } from '@/app/lib/muse-acessos';
+import { useEffect, useState } from 'react';
+import { Search } from 'lucide-react';
+import { recursosMuse, marcarRecurso } from '@/app/lib/muse-acessos';
 import { REFUSAL_ASSIGNMENT_TYPES } from '@/app/lib/assignment-refusal-responsibles';
 
 const normalizar = valor => valor.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
@@ -21,12 +20,22 @@ async function requisitar(dados) {
 }
 
 export default function MuseAccessPanel() {
-  const [aberto, setAberto] = useState(false);
+  useEffect(() => {
+    let ativo = true;
+    requisitar().then(resultado => {
+      if (ativo) setPerfis(resultado.perfis);
+    }).catch(e => {
+      if (ativo) setErro(e.message);
+    }).finally(() => {
+      if (ativo) setOcupado(false);
+    });
+    return () => { ativo = false; };
+  }, []);
   const [perfis, setPerfis] = useState([]);
   const [busca, setBusca] = useState('');
   const [id, setId] = useState(null);
   const [marcados, setMarcados] = useState([]);
-  const [ocupado, setOcupado] = useState(false);
+  const [ocupado, setOcupado] = useState(true);
   const [erro, setErro] = useState('');
   const [aviso, setAviso] = useState('');
   const perfil = perfis.find(p => p.id === id);
@@ -53,21 +62,7 @@ export default function MuseAccessPanel() {
   }
 
   function marcar(op, valor) {
-    const lista = new Set(marcados);
-    if (valor) {
-      lista.add(op);
-      if (escoposTerritorio.includes(op)) lista.add('territorios_campo');
-      if (op === 'editar_campo') lista.add('agenda_campo');
-      if (op === 'gravar_vida_ministerio') lista.add('sugerir_vida_ministerio');
-      if (op.startsWith('substituir:')) lista.add(op.replace('substituir:', 'sugerir:'));
-    } else {
-      lista.delete(op);
-      if (op === 'territorios_campo') escoposTerritorio.forEach(item => lista.delete(item));
-      if (op === 'agenda_campo') lista.delete('editar_campo');
-      if (op === 'sugerir_vida_ministerio') lista.delete('gravar_vida_ministerio');
-      if (op.startsWith('sugerir:')) lista.delete(op.replace('sugerir:', 'substituir:'));
-    }
-    setMarcados([...lista]);
+    setMarcados(marcarRecurso(marcados, op, valor));
     setAviso('');
   }
 
@@ -78,21 +73,14 @@ export default function MuseAccessPanel() {
       const resultado = await requisitar({ id, recursos: marcados, revisao: perfil.revisao });
       setPerfis(lista => lista.map(p => p.id === id ? resultado.perfil : p));
       selecionar(resultado.perfil);
-      setAviso('Planejamento salvo. A conta continua sem conexão com o Muse.');
+      setAviso('Planejamento salvo. Os perfis por setor permanecem iguais.');
     } catch (e) { setErro(e.message); }
     finally { setOcupado(false); }
   }
 
-  return <section className="rounded-xl border">
-    <button type="button" aria-expanded={aberto} disabled={ocupado} className="flex w-full items-center gap-3 p-4 text-left"
-      onClick={() => { if (!aberto && !perfis.length) carregar(); setAberto(!aberto); }}>
-      <Users size={19} className="text-purple-600" />
-      <span className="flex-1 font-semibold">Acessos ao Muse</span>
-      <span className="text-xs font-medium">Piloto fechado</span>
-      <ChevronDown size={18} className={aberto ? 'rotate-180' : ''} />
-    </button>
-    {aberto && <div className="space-y-4 border-t p-4">
-      <p>Planeje o acesso dos demais publicadores. Só a sua conta pode conectar o Muse durante o piloto. Salvar aqui não cria chaves nem altera as permissões do aplicativo.</p>
+  return <section className="space-y-4">
+      <h3 className="font-semibold">Acessos ao Muse · Planejamento por pessoa</h3>
+      <p>Planeje permissões individuais. Para liberar consultas no Muse, use Perfis por setor. Salvar aqui não modifica conexões existentes.</p>
       <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(220px,1fr)_2fr]">
         <div className="min-w-0 space-y-2">
           <label className="flex items-center gap-2 rounded-lg border px-3">
@@ -134,6 +122,5 @@ export default function MuseAccessPanel() {
       </div>
       {erro && <p role="alert" className="text-red-600">{erro}</p>}
       {aviso && <p role="status">{aviso}</p>}
-    </div>}
   </section>;
 }

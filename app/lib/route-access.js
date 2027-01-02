@@ -34,6 +34,8 @@ const matches = (route, prefix) => route === prefix || route.startsWith(prefix +
 export function canAccessRoute(access, pathname, method = 'GET') {
   if (!access) return false;
   const { permissions, isSuperAdmin } = access;
+  if (pathname === '/api/admin/muse/setores') return isSuperAdmin && ['GET', 'POST'].includes(method);
+  if (pathname === '/api/admin/muse/meus-setores') return ['GET', 'POST'].includes(method);
   if (pathname === '/api/admin/muse') return isSuperAdmin && ['GET', 'POST', 'PATCH', 'DELETE'].includes(method);
   if (pathname === '/api/admin/muse/acessos') return isSuperAdmin && ['GET', 'PUT'].includes(method);
   if (pathname === '/admin/gestao-acessos' || pathname === '/api/admin/gestao-acessos') return isSuperAdmin;
